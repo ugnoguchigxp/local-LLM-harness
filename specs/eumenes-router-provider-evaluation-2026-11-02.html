@@ -1,0 +1,312 @@
+<article lang="ja">
+  <h1>Eumenes Router Providerの実装候補と実機測定</h1>
+  <p>
+    2026-11-01の依頼に基づき、2026-11-02に中断から再開した作業記録。RouterのAPI・CPU判定器・評価データ処理・配備候補を実装した。本番の設定適用、再配備、Providerの再起動、Eumenesのコード・設定変更は行っていない。精度、校正、会話生成への影響の受入れは未完了であり、本番利用可能とは判定しない。
+  </p>
+  <section id="deployment-preparation">
+    <h2>本番配備の承認と準備（2026-11-02）</h2>
+    <p>
+      初期評価の報告後、利用者から本番配備の承認を受けた。上記の未校正・精度未評価・会話への影響未評価を残した明示選択の試用版として、稼働用catalogのsourceへeumenes-routerを追加した。既存のprofile・route・runtimeの定義とモデルを変えない。次の節以降の未配備という記述は初期評価完了時点の記録である。
+    </p>
+    <p>
+      専用Python環境を固定lockで作成し、公開revisionとSHA-256が一致するtokenizerと公式INT8グラフを本番用のモデル配置へ準備した。校正manifestはartifact
+      snapshotの外に置く。systemd unitはCPU専用、MemoryMax=2G、GPU deviceを非公開にし、warm
+      floorは0、最終利用後120秒で停止する。stateを2000/1000/1000文字にした1候補のCPU実測は119.05ms、peak
+      RSSは381568KiBで、切捨てなしだった。全128候補・最大stateの同時条件の遅延を保証する値ではない。
+    </p>
+    <p>
+      本番の意図判定と表情判定を配備前に同じ固定入力で取得し、配備後にmodel・answers・usage・head/calibration
+      revisionの一致を照合するsmokeを用意した。Routerは本番の発見→接続→claim→128候補→extractの400拒否→解放後credential失効を確認する。Eumenesのコード・設定は変更しない。
+    </p>
+    <p>
+      新しいunitと狭い起動停止権限の登録にはホストの管理者認証が必要で、通常のsudoは現在認証を要求する。署名済みreleaseの検証・作成を先に完了し、登録と既存activatorによる切替を最後に行う。現時点では本番切替の完了を主張しない。
+    </p>
+  </section>
+  <section id="candidate-and-connection">
+    <h2>選択した評価候補と接続</h2>
+    <p>
+      第一候補はhotchpotch/japanese-reranker-xsmall-v2の公式INT8 AVX512 VNNIグラフ、実行はONNX
+      Runtime 1.30.0のCPUExecutionProvider、4推論スレッド、組ごとのbatch
+      1。GPUを使わず、測定済みの候補数すべてで要求された単体の遅延に収まる。これは速度・資源による暫定選択であり、振り分け精度による採用決定ではない。
+    </p>
+    <p>
+      配備承認後にEumenesが保存するprofile名は<code>eumenes-router</code>。GET
+      /v3/agent-profiles?profile=eumenes-router、POST
+      /v1/agent-connectionsのproviders=["system-one"]、claimの順で取得する。Providerはsystem-one、capabilityはdecision.system-one、protocolはlarm.system-one.v1。endpoint・credential・modelはclaimの値を使い、モデル名をEumenesの設定へ記載しない。
+    </p>
+    <p>
+      profile → system-one-router route → router-system-one runtime → 独立したsystemd
+      Providerという候補を用意した。routeはexplicitOnly、warm
+      floorは0、保持120秒、同時推論1、待ち4件・100ms。既存のRuri意図・表情判定とruntime、route、モデル、swap
+      groupを共有しない。
+    </p>
+    <aside>
+      <p>
+        候補はdeploy/local-node/router/candidate.yamlにあり、稼働用catalogには追加していない。テストと評価用daemonだけがメモリ内で候補を合成する。このため現在の本番catalogでprofileを検索しても利用できない。
+      </p>
+    </aside>
+  </section>
+  <section id="api-contract">
+    <h2>API契約と対応範囲</h2>
+    <table>
+      <caption>
+        larm.system-one.v1へのRouter専用追加
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">実装</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">state</th>
+          <td>
+            textは2000文字以内、previous_agent・previous_userは各1000文字以内。履歴は省略または空文字可。超過時は400。送信側でtextの先頭、履歴の末尾を採る。サーバーは黙って切らない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">criteria</th>
+          <td>
+            choiceごとに1〜128件。名前は96文字以内のASCII英数字と . : _
+            -、説明は日本語を含む300文字以内。挿入順と全候補を維持する。JavaScriptの数値だけのキーはJSON実装の整数順になるため、順が必要な候補には名前付きIDを使う。予約名__proto__は共通パーサーによる欠落を防ぐため400で拒否する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">probabilities</th>
+          <td>
+            候補の生logitに温度付きsoftmaxを適用して全件返し、合計1。head_revision・calibration_revisionを返す。現在は温度1の未校正版であり、calibration_status=provisional-unfitted。依頼の「版ごとに校正済み」は未達。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">scores</th>
+          <td>
+            各logitの独立sigmoidを0〜1で返す。他候補の追加でsoftmaxの分母が変わってもscoresは変わらない。混合依頼の検出性能は未評価。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">extract</th>
+          <td>
+            共通契約はobject一段・string/number/boolean/string
+            enum・description・requiredを認識する。現在のRouter実行はchoice専用なので、有効なextract要求は400
+            unsupported_question_type。choiceとの混在でも部分応答せず全体を拒否する。値の推測や生成LLMへの内部フォールバックはしない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">上限と失敗</th>
+          <td>
+            名前・説明・state・質問形の不正、token上限超過は400。組ごとの入力を全件事前検査し、tokenizerによる切捨てを無効化する。空きなしは503
+            resource_exhausted。欠落した候補・順違い・不正な確率・版なし・truncated=trueの成功応答はGatewayが拒否する。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      queryは判断指示、直前の利用者、直前のエージェント、現在の利用者を区別した文章。passageはcriteriaの説明だけで、criteriaのIDをモデルの入力に使わない。conversation.respondも同じ方法で採点する。既存の意図判定・表情判定は従来の要求検証と応答を維持する。
+    </p>
+  </section>
+  <section id="cpu-measurement">
+    <h2>完了した単体測定</h2>
+    <p>
+      実機はAMD Ryzen AI MAX+
+      395、メモリ約121GiB。添付されたEumenesの説明文を使用し、不足分は説明を短縮せず複製した。合成発言は20〜60文字で呼出しごとに変えた。各条件でwarmup
+      10回の後に100回、固定候補を先、動的候補を後に置いた。以下はCPU判定器の呼出し時間であり、Gateway・ネットワーク・前段検索の時間を含まない。数値は推定ではなく実測。
+    </p>
+    <table>
+      <caption>
+        xsmall-v2・CPU・4推論スレッド・batch 1の実測
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">候補数</th>
+          <th scope="col">P50</th>
+          <th scope="col">P95</th>
+          <th scope="col">RSS</th>
+          <th scope="col">100回のCPU時間</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">20</th>
+          <td>57.77ms</td>
+          <td>63.60ms</td>
+          <td>237712KiB</td>
+          <td>23.01秒</td>
+        </tr>
+        <tr>
+          <th scope="row">40</th>
+          <td>141.90ms</td>
+          <td>150.01ms</td>
+          <td>239924KiB</td>
+          <td>57.19秒</td>
+        </tr>
+        <tr>
+          <th scope="row">64</th>
+          <td>227.86ms</td>
+          <td>240.04ms</td>
+          <td>239980KiB</td>
+          <td>92.06秒</td>
+        </tr>
+        <tr>
+          <th scope="row">128</th>
+          <td>474.14ms</td>
+          <td>676.56ms</td>
+          <td>240192KiB</td>
+          <td>200.61秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      プロセスのOSスレッド数は5。ロード時間は526.04ms（Python依存のimport、ハッシュ検査、tokenizer、ONNX
+      session作成を含み、warmupを除く）。データはホスト内の/srv/ai/evidence/router-20261101/xsmall-cpu.jsonに保存した。推定値の表は作成していない。
+    </p>
+    <table>
+      <caption>
+        Ruri 310M・CPU・4推論スレッド・batch 1の実測
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">候補数</th>
+          <th scope="col">P50</th>
+          <th scope="col">P95</th>
+          <th scope="col">RSS</th>
+          <th scope="col">100回のCPU時間</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">20</th>
+          <td>677.56ms</td>
+          <td>694.54ms</td>
+          <td>870760KiB</td>
+          <td>271.79秒</td>
+        </tr>
+        <tr>
+          <th scope="row">40</th>
+          <td>1519.61ms</td>
+          <td>1927.12ms</td>
+          <td>871028KiB</td>
+          <td>639.66秒</td>
+        </tr>
+        <tr>
+          <th scope="row">64</th>
+          <td>2389.59ms</td>
+          <td>2769.52ms</td>
+          <td>871040KiB</td>
+          <td>975.55秒</td>
+        </tr>
+        <tr>
+          <th scope="row">128</th>
+          <td>4865.90ms</td>
+          <td>5058.43ms</td>
+          <td>871092KiB</td>
+          <td>1960.40秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      Ruri 310Mのロードは1146.52ms、OSスレッド数5。各条件はwarmup
+      10回後の100回。結果は/srv/ai/evidence/router-20261101/ruri310-cpu.jsonに保存した。小型モデルのCPU実行を暫定候補とし、この比較で振り分け精度を判断しない。候補runtimeの2GiBのメモリ割当は設計上の見積りであり、最大長のstateに対する常駐メモリの実測値ではない。
+    </p>
+  </section>
+  <section id="comparisons-and-interruption">
+    <h2>比較候補と中断の扱い</h2>
+    <table>
+      <caption>
+        比較の完了状況
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">候補</th>
+          <th scope="col">確認済み</th>
+          <th scope="col">未完了</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">LiquidAI/d1-2B Q8_0</th>
+          <td>
+            評価専用llama.cpp b11960をビルド。CPUを明示したN=40の予備1回は20.83秒。warm
+            P95ではない。iGPUではN=20の固定候補先行100回のP50/P95は271.07/273.73ms、動的候補先行は272.75/319.27ms。N=40の固定候補先行100回は728.22/741.84ms。
+          </td>
+          <td>
+            CPU全条件の100回、N=64・128のiGPU、cache
+            on/offの比較、会話生成への影響。未完了の表から受入れやキャッシュ有効性を断定しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">cl-nagoya/ruri-v3-reranker-310m</th>
+          <td>
+            公開revisionを固定してローカルに準備。FP32 ONNXを書き出し、元のFP32
+            logitとの一致を確認した。その後、比較用INT8グラフを作成した。20・40・64・128候補の各100回CPU測定を完了し、N=40と64は許容遅延を超えた。
+          </td>
+          <td>
+            iGPU試験、会話生成への影響、精度検証は未完了。INT8と元FP32のlogit差は抽出試験で最大2.51あり、精度の同等性を主張しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Qwen/Qwen3-Reranker-0.6B</th>
+          <td>比較候補として記録。</td>
+          <td>実測未実施。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      d1の最初の-ngl
+      0指定だけの実行ではVulkan割当が見つかったため、CPU値から除外した。CPU専用の予備値は--device
+      none・--no-op-offload・--fit
+      offを明示して取り直した。iGPUの値は別の検証やモデル準備と重なった参考測定であり、正式な受入れ値には使わない。iGPUのRSSはGPU割当を含まないため総使用メモリと解釈しない。
+    </p>
+    <p>
+      ローカルのGGUFに埋め込まれたSystem
+      Oneテンプレートも確認した。stateが先、質問とcriteriaが後という順である。このため、毎回変わる発言を含むstateの後に固定criteriaを置いても、そのcriteriaまで通常の共通prefixが延びるわけではない。候補順だけで大きなKV再利用効果が得られるとは推定しない。cache
+      on/offの実測比較は未完了。
+    </p>
+    <p>
+      2026-11-01
+      23時台に評価が中断し、2026-11-02にホスト再起動後の状態を確認した。カーネルログと停止直前の記録から停止原因は特定できていない。独立した会話モデルの評価プロセスとd1のiGPU測定を同時実行していたため、この組合せを直ちには再実行していない。会話モデルの複製は起動引数だけをコピーしており、オンデマンドKVに関わる実効環境の一致を検証していなかった。この準備方法を受入れ試験に使わず、再試験は起動定義全体と資源上限から組み直す。既存の稼働Providerを変更した記録はない。会話生成への影響は未測定として残し、5%以下とは主張しない。
+    </p>
+  </section>
+  <section id="evaluation-data">
+    <h2>校正・精度・学習データ</h2>
+    <p>
+      正解付き400〜600件は未提供。精度、混合依頼検出率、leave-one-criterion-outの値を作成していない。JSONL検証はtrain/calibration/testを会話group単位で分離し、重複IDとsplitをまたぐgroupを拒否する。校正用CLIはcalibrationだけで温度をfitする。予測用CLIはtestだけを推論し、id・全確率・scores・所要時間・モデルと校正の版をJSONLで返す。
+    </p>
+    <p>
+      CrossEncoder本体の学習と、criteriaを一つずつ外した再学習はまだ実装・実施していない。d1を学習する経路は追加していない。温度校正の旧manifestを残しておけば、配備時にmanifestを明示選択して旧版へ戻せる。版の切替えと再起動は別途承認の対象。
+    </p>
+    <p>
+      会話を含むJSONL、予測、校正manifestはリポジトリ外のホスト内だけに置く。出力は既存ファイルを上書きせず権限0600で作成する。学習・評価本文をログへ書かない。テストにも実会話は含めない。削除依頼時は元データだけでなく、会話由来の校正manifestや出力も対象にする。今回は削除APIやデータの自動収集を追加していない。
+    </p>
+  </section>
+  <section id="validation-and-rollout">
+    <h2>検証と配備前の残件</h2>
+    <p>
+      128件・上限・Unicode・順序・全件確率・独立scores・未対応extract・503拒否の単体検証、catalog候補の独立性、発見→接続→claim→推論→credential失効の結合検証を実施した。実際のCPU
+      HTTP
+      endpointでもchoice成功、extractの400、state上限の400を確認した。前回の全体checkログは最後まで成功していた。再開後の最終コードでもbun
+      run checkを完走し、失敗0、文書診断0を確認した。
+    </p>
+    <p>
+      再開後、実際のCPU endpointに対し隔離したLARM
+      daemonで発見・接続・claim・推論を通し、128候補の全件・順序・合計1を確認した。単発の呼出しは504.69msで、warm
+      P95の値ではない。extractも実endpointから400
+      unsupported_question_typeになった。数値だけの候補IDの送信順と重複IDの400拒否も実endpointまで検証した。稼働Providerの再起動は行っていない。
+    </p>
+    <ol>
+      <li>
+        小型モデルとRuri
+        310MのCPU比較は完了。残るd1/Qwenの比較、最大長stateの資源検証、GPU・会話生成影響試験は、停止原因の調査と資源上限を踏まえて再計画する。
+      </li>
+      <li>Eumenesから正解データを受け取り、必要な学習・校正・test予測・未見criteria評価を行う。</li>
+      <li>確率校正、会話token/s低下5%以下、既存Provider互換性を含む受入れを確定する。</li>
+      <li>
+        モデルmanifest、候補catalog、systemd
+        unit、狭い起動停止権限、署名releaseへの登録を具体化したうえで担当者の配備承認を得る。
+      </li>
+    </ol>
+    <p>
+      現在の完了範囲は、コードと配備候補の準備、CPU第一候補の単体速度測定まで。Routerの本番提供と依頼全体の受入れ完了は保留する。
+    </p>
+  </section>
+</article>

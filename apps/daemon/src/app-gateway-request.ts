@@ -5,6 +5,7 @@ import {
   visualPerceptionRequestSchema,
   type VisualPerceptionRequest,
   decisionGeneralLimitError,
+  isRouterModel,
   type AudioSpeechRequest,
   type EmbeddingRequest,
   type RuntimeProtocol,
@@ -115,7 +116,10 @@ export async function prepareGatewayRequestBody(input: {
         };
       }
       body.systemOneRequest = parsed.data;
-      body.systemOneRequestBytes = new TextEncoder().encode(JSON.stringify(parsed.data));
+      // Keep the caller's JSON property order, including integer-like IDs, and
+      // let the Router reject duplicate keys rather than erasing them here.
+      body.systemOneRequestBytes = isRouterModel(parsed.data.model)
+        ? bytes : new TextEncoder().encode(JSON.stringify(parsed.data));
     } catch (error) {
       return { ok: false, error: larmError(error) };
     }

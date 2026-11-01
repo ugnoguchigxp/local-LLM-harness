@@ -545,6 +545,16 @@ agentProfiles:
         publicModel: ruri-v3-30m-speaking-attitude
         publishModel: false
         readiness: system-one
+  eumenes-router:
+    description: Eumenes担当振り分けRouter。CPUで動的criteriaを採点。試用版・確率未校正、精度と会話生成への影響は未評価。
+    providers:
+      - name: system-one
+        capability: decision.system-one
+        route: system-one-router
+        publicModel: eumenes-router-v1
+        publishModel: false
+        readiness: system-one
+        description: larm.system-one.v1。stateはtext先頭2000字・previous_agentとprevious_user末尾1000字以内。choiceは名前→説明のcriteriaを1〜128件、名前96字ASCII英数字と.:_-・説明300字まで。全候補のprobabilities（合計1）と独立scores、head_revision・calibration_revisionを返す。extractは400 unsupported_question_type。超過入力は400、空きなしは503 resource_exhausted。model・endpoint・credentialはclaimから取得する。 現在は未校正の試用版（calibration_status=provisional-unfitted）。
 profileSelectors:
   ruri-user-intent:
     agentProfile: ruri-user-intent
@@ -618,4 +628,6 @@ profileSelectors:
     agentProfile: lfm3.1.7b
   ornith1.5Strix-vision:
     agentProfile: ornith1.5Strix-vision
+  eumenes-router:
+    agentProfile: eumenes-router
 compatibilityAliases: {}

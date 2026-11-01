@@ -324,3 +324,10 @@ routes:
     candidates:
       - runtime: qwen38-rocmfp4-fast-conversation
         purpose: primary
+  system-one-router:
+    capabilities:
+      - decision.system-one
+    explicitOnly: true
+    candidates:
+      - runtime: router-system-one
+        purpose: primary

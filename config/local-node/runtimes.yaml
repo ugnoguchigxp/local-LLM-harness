@@ -1008,3 +1008,28 @@ runtimes:
       principalMaxEntries: 16
       idleTtlMs: 300000
       maxAgeMs: 1800000
+  router-system-one:
+    artifacts:
+      - router-xsmall-v2-int8
+    capability:
+      - decision.system-one
+    protocol: larm.system-one.v1
+    backend: systemd
+    node: local-node
+    policy:
+      class: preferred
+      lifecycle: managed
+      warm:
+        minInstances: 0
+        idleTtlSeconds: 120
+    resources:
+      estimatedMemoryGB: 2
+      maxConcurrentAllocations: 4
+      maxConcurrentRequests: 1
+      maxQueuedRequests: 4
+      queueTimeoutMs: 100
+    deployment:
+      service: router-system-one.service
+      healthPort: 8098
+      healthPath: /health
+      endpoint: http://127.0.0.1:8098

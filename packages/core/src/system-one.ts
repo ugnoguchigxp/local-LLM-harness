@@ -1,19 +1,32 @@
 import { z } from "zod";
+import { isRouterModel, routerCriteriaSchema, routerExtractSchema, routerStateSchema } from "./system-one-router";
 
 const questionIdSchema = z.string().min(1).max(128)
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
 const criterionSchema = z.string().min(1).max(4_096);
+const namedCriteriaSchema = z.preprocess((value, context) => {
+  // Zod deliberately strips __proto__ from records. Reject it explicitly so a
+  // candidate can never disappear while the request appears to succeed.
+  if (value && typeof value === "object" && Object.hasOwn(value, "__proto__")) {
+    context.addIssue({ code: "custom", message: "reserved criterion identifier" });
+  }
+  return value;
+}, z.record(z.string().min(1).max(128).regex(/^[a-zA-Z0-9.:_-]+$/), criterionSchema));
 
 export const systemOneQuestionSchema = z.object({
-  type: z.enum(["choice", "score", "noul"]),
+  type: z.enum(["choice", "score", "noul", "extract"]),
   instructions: z.string().min(1).max(16_384),
   criteria: z.union([
     z.array(criterionSchema).min(1).max(100),
-    z.record(questionIdSchema, criterionSchema),
+    namedCriteriaSchema,
   ]).optional(),
+  schema: routerExtractSchema.optional(),
 }).strict().superRefine((question, context) => {
-  if (question.type !== "noul" && question.criteria === undefined) {
+  if ((question.type === "choice" || question.type === "score") && question.criteria === undefined) {
     context.addIssue({ code: "custom", path: ["criteria"], message: `${question.type} requires criteria` });
+  }
+  if (question.type === "extract" ? (!question.schema || question.criteria !== undefined) : question.schema !== undefined) {
+    context.addIssue({ code: "custom", message: "extract requires schema and no criteria; other types cannot use schema" });
   }
 });
 
@@ -35,6 +48,23 @@ export const systemOneRequestSchema = z.object({
     .refine((questions) => Object.keys(questions).length > 0, "at least one question is required")
     .refine((questions) => Object.keys(questions).length <= 64, "at most 64 questions are allowed"),
 }).strict().superRefine((request, context) => {
+  if (isRouterModel(request.model)) {
+    if (!routerStateSchema.safeParse(request.state).success || request.images || request.adapter || request.questionSet) {
+      context.addIssue({ code: "custom", path: ["state"], message: "router requires bounded text, previous_agent and previous_user only" });
+    }
+    for (const [id, question] of Object.entries(request.questions)) {
+      if (question.type !== "extract" && (question.type !== "choice" || !routerCriteriaSchema.safeParse(question.criteria).success)) {
+        context.addIssue({ code: "custom", path: ["questions", id], message: "router requires one to 128 named criteria with bounded descriptions" });
+      }
+    }
+  } else {
+    for (const [id, question] of Object.entries(request.questions)) {
+      if (question.type === "extract" || (question.criteria && !Array.isArray(question.criteria)
+        && Object.keys(question.criteria).some(key => !questionIdSchema.safeParse(key).success))) {
+        context.addIssue({ code: "custom", path: ["questions", id], message: "question extension requires the router model" });
+      }
+    }
+  }
   if ((request.adapter || request.questionSet) && request.model !== "d1-3b-general") {
     context.addIssue({ code: "custom", message: "adapter and questionSet require the general decision model" });
   }
@@ -48,19 +78,24 @@ export const systemOneRequestSchema = z.object({
 
 const probabilitySchema = z.number().finite().min(0).max(1);
 const answerSchema = z.object({
-  type: z.enum(["choice", "score", "noul"]),
-  confidence: probabilitySchema,
+  type: z.enum(["choice", "score", "noul", "extract"]),
+  confidence: z.union([probabilitySchema, z.record(z.string(), probabilitySchema)]),
   answer_confidence: probabilitySchema.optional(),
   choice: z.string().optional(),
   score: z.number().finite().optional(),
   noul: probabilitySchema.optional(),
   probabilities: z.record(z.string(), probabilitySchema).optional(),
+  scores: z.record(z.string(), probabilitySchema).optional(),
+  value: z.record(z.string(), z.union([z.string(), z.number().finite(), z.boolean(), z.null()])).optional(),
   legend: z.record(z.string(), z.string()).optional(),
   action: z.object({ act_probability: probabilitySchema }).passthrough().optional(),
 }).passthrough().superRefine((answer, context) => {
-  const field = answer.type === "choice" ? "choice" : answer.type === "score" ? "score" : "noul";
+  const field = answer.type === "choice" ? "choice" : answer.type === "score" ? "score" : answer.type === "extract" ? "value" : "noul";
   if (answer[field] === undefined) {
     context.addIssue({ code: "custom", path: [field], message: `${answer.type} answer requires ${field}` });
+  }
+  if (answer.type === "extract" ? typeof answer.confidence === "number" : typeof answer.confidence !== "number") {
+    context.addIssue({ code: "custom", path: ["confidence"], message: "confidence must match the answer type" });
   }
 });
 
@@ -84,6 +119,12 @@ export function inspectSystemOneResponse(input: {
   const parsed = systemOneResponseSchema.safeParse(input.value);
   if (!parsed.success) return { ok: false, reason: "schema_mismatch" };
   if (parsed.data.model !== input.request.model) return { ok: false, reason: "model_mismatch" };
+  if (isRouterModel(input.request.model)) {
+    const routing = parsed.data.routing;
+    if (typeof routing?.head_revision !== "string" || !routing.head_revision
+      || typeof routing.calibration_revision !== "string" || !routing.calibration_revision
+      || parsed.data.truncated !== false) return { ok: false, reason: "router_revision_or_truncation_missing" };
+  }
   if (input.request.model === "d1-3b-general" && !("adapter" in parsed.data)) return { ok: false, reason: "adapter_identity_missing" };
   const expected = Object.keys(input.request.questions).sort();
   const actual = Object.keys(parsed.data.answers).sort();
@@ -93,6 +134,30 @@ export function inspectSystemOneResponse(input: {
   for (const [id, question] of Object.entries(input.request.questions)) {
     if (parsed.data.answers[id]?.type !== question.type) {
       return { ok: false, reason: "answer_type_mismatch" };
+    }
+    if (isRouterModel(input.request.model)) {
+      const answer = parsed.data.answers[id]!;
+      if (question.type === "choice") {
+        const labels = Object.keys(question.criteria!);
+        const keysMatch = (value: Record<string, number> | undefined) => value
+          && JSON.stringify(Object.keys(value)) === JSON.stringify(labels);
+        if (!keysMatch(answer.probabilities) || (answer.scores && !keysMatch(answer.scores))
+          || Math.abs(Object.values(answer.probabilities!).reduce((sum, p) => sum + p, 0) - 1) > 1e-4) {
+          return { ok: false, reason: "answer_probabilities_mismatch" };
+        }
+        if (!labels.includes(answer.choice!) || answer.probabilities![answer.choice!] !== Math.max(...Object.values(answer.probabilities!))) {
+          return { ok: false, reason: "answer_choice_mismatch" };
+        }
+      } else if (question.type === "extract") {
+        const fields = question.schema!.properties;
+        if (!answer.value || typeof answer.confidence === "number"
+          || JSON.stringify(Object.keys(answer.value).sort()) !== JSON.stringify(Object.keys(fields).sort())
+          || JSON.stringify(Object.keys(answer.confidence).sort()) !== JSON.stringify(Object.keys(fields).sort())
+          || Object.entries(answer.value).some(([key, value]) => value !== null
+            && (typeof value !== fields[key]!.type || (fields[key]!.enum && !fields[key]!.enum!.includes(value as string))))) {
+          return { ok: false, reason: "answer_extract_mismatch" };
+        }
+      }
     }
     if (input.request.model === "d1-3b-general" && question.type !== "noul") {
       const answer = parsed.data.answers[id]!;
@@ -104,7 +169,7 @@ export function inspectSystemOneResponse(input: {
         return { ok: false, reason: "answer_probabilities_mismatch" };
       }
       const best = Math.max(...Object.values(probabilities));
-      if (Math.abs(answer.confidence - best) > 1e-4 || (question.type === "choice"
+      if (typeof answer.confidence !== "number" || Math.abs(answer.confidence - best) > 1e-4 || (question.type === "choice"
         && (!labels.includes(answer.choice!) || Math.abs(probabilities[answer.choice!]! - best) > 1e-4))) {
         return { ok: false, reason: "answer_choice_mismatch" };
       }

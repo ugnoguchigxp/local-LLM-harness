@@ -356,3 +356,11 @@ runtimeReleases:
     estimatedMemoryGB: 8
     healthPath: /health
     default: true
+  router-xsmall-v1:
+    runtime: router-system-one
+    artifacts:
+      - router-xsmall-v2-int8
+    providerConfigRevision: router-xsmall-int8-cpu4-unfitted-v1
+    estimatedMemoryGB: 2
+    healthPath: /health
+    default: true

@@ -155,3 +155,13 @@ sources:
     prepareScript: deploy/local-node/scripts/prepare-qwen38-mtp-engine.py
     patch: deploy/local-node/patches/llama-prompt-retention-rocmfpx-120141f-mtp-v1.patch
     patchSha256: d84ce56cb258e9816fbaf3cfaa26ba2d307c493b88d3e351afec1a9d61f1de50
+  router-system-one:
+    repository: https://huggingface.co/hotchpotch/japanese-reranker-xsmall-v2
+    revision: de99fd2f16c7b5df1df1bcc1d9ad2c16d88ce93a
+    path: /srv/ai/apps/router-system-one
+    python: "3.13"
+    runtime: onnxruntime-1.30.0-cpu
+    requirementsSha256: 8c640529c1d0db08b1a5e7f83859d123348c4dfbbb125dd53571225d183281e3
+    assetManifestSha256: 86fcbe3bc8adbc9bc8b216338323ae7d617e5f57005ec6fa6111c2103a2b5119
+    headRevision: xsmall-v2-de99fd2-int8-vnni
+    calibrationRevision: unfitted-temperature-1-v1

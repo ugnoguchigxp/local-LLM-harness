@@ -28,6 +28,7 @@ export const agentProviderEndpointSchema = z.enum([
 ]);
 
 export const agentProfileSelectorIdSchema = z.enum([
+  "eumenes-router",
   "ruri-user-intent",
   "lfm2.5",
   "lfm3.1.7b",

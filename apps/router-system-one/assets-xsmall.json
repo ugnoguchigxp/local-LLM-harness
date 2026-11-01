@@ -1,0 +1,22 @@
+{
+  "repository": "hotchpotch/japanese-reranker-xsmall-v2",
+  "revision": "de99fd2f16c7b5df1df1bcc1d9ad2c16d88ce93a",
+  "graph": "onnx/model_qint8_avx512_vnni.onnx",
+  "max_pair_tokens": 8192,
+  "head_revision": "xsmall-v2-de99fd2-int8-vnni",
+  "calibration_revision": "unfitted-temperature-1-v1",
+  "calibration_status": "provisional-unfitted",
+  "temperature": 1.0,
+  "files": [
+    {
+      "path": "tokenizer.json",
+      "bytes": 6724873,
+      "sha256": "0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062"
+    },
+    {
+      "path": "onnx/model_qint8_avx512_vnni.onnx",
+      "bytes": 37367189,
+      "sha256": "7a4bb85d2149dc863d9e7f741d1ea7977f6d2ee520a03af8896638b4ea95d4b0"
+    }
+  ]
+}

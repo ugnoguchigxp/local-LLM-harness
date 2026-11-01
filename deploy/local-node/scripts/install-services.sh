@@ -120,6 +120,7 @@ else
     laya-system-one.service
     ruri-system-one.service
     d1-system-one.service
+    router-system-one.service
     voicevox-tts.service
     kittentts-tts.service
     larm-music-ace-step.service
@@ -236,6 +237,7 @@ for unit in "${units[@]}"; do
 done
 safe_install_target "${polkit_dir}/50-larm-runtime-control.rules" "polkit target"
 if [[ "${install_scope}" == "all" ]]; then
+  safe_install_target "${polkit_dir}/56-larm-router-runtime-control.rules" "router polkit target"
   safe_install_target "${polkit_dir}/60-larm-media-control.rules" "media polkit target"
 fi
 safe_install_target "${credential_path}" "credential target"
@@ -290,6 +292,9 @@ install -o "${system_owner}" -g "${system_group}" -m 0644 \
   "${repo_root}/deploy/local-node/polkit/50-larm-runtime-control.rules" \
   "${polkit_dir}/50-larm-runtime-control.rules"
 if [[ "${install_scope}" == "all" ]]; then
+  install -o "${system_owner}" -g "${system_group}" -m 0644 \
+    "${repo_root}/deploy/local-node/polkit/56-larm-router-runtime-control.rules" \
+    "${polkit_dir}/56-larm-router-runtime-control.rules"
   install -o "${system_owner}" -g "${system_group}" -m 0644 \
     "${repo_root}/deploy/local-node/polkit/60-larm-media-control.rules" \
     "${polkit_dir}/60-larm-media-control.rules"
@@ -388,7 +393,7 @@ systemctl_run enable "${enabled_units[@]}"
 if [[ "${install_scope}" == "all" ]]; then
   systemctl_run disable llama-server.service qwen-asr.service whisper-asr.service \
     voicevox-tts.service qwen-tts.service larm-embedding.service laya-system-one.service ruri-system-one.service d1-system-one.service \
-    larm-music-ace-step.service larm-image-qwen21.service larm-mesh-trellis2.service larm-audio-stable.service kittentts-tts.service granite-asr.service larm-image-flux3.service
+    larm-music-ace-step.service larm-image-qwen21.service larm-mesh-trellis2.service larm-audio-stable.service kittentts-tts.service granite-asr.service larm-image-flux3.service router-system-one.service
 fi
 
 if [[ "${install_scope}" == "gateway" ]]; then

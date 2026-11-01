@@ -45,6 +45,7 @@ export function decisionLabels(question: DecisionQuestionSet["questions"][string
 
 export function validateDecisionQuestions(questions: DecisionQuestionSet["questions"]): boolean {
   return Object.values(questions).every(q => {
+    if (q.type === "extract") return false;
     if (q.type === "score") return Array.isArray(q.criteria) && q.criteria.length >= 2 && q.criteria.length <= 10;
     if (q.type === "choice") return q.criteria !== undefined && !Array.isArray(q.criteria) && Object.keys(q.criteria).length >= 2 && Object.keys(q.criteria).length <= 100;
     return q.criteria === undefined || (!Array.isArray(q.criteria) && Object.keys(q.criteria).sort().join(",") === "false,true");

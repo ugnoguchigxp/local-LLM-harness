@@ -101,3 +101,12 @@ test("speech without a body does not attempt JSON parsing", async () => {
   });
   expect(result).toEqual({ ok: true, body: {} });
 });
+
+test("Router forwarding preserves the original JSON candidate order and duplicate-key evidence", async () => {
+  for (const criteria of ['"2":"second","1":"first"', '"same":"first","same":"duplicate"']) {
+    const raw = `{"model":"eumenes-router-v1","state":{"text":"担当を選んで"},"questions":{"route":{"type":"choice","instructions":"担当を選ぶ","criteria":{${criteria}}}}}`;
+    const prepared = await prepareGatewayRequestBody({ ...defaults, protocol: "larm.system-one.v1", request: request(raw) });
+    expect(prepared.ok).toBe(true);
+    if (prepared.ok) expect(new TextDecoder().decode(prepared.body.systemOneRequestBytes)).toBe(raw);
+  }
+});

@@ -12,6 +12,7 @@ import {
   type AgentProviderProfile,
   type Registry,
   type SystemOneRequest,
+  isRouterModel,
 } from "@larm/core";
 import type { ControlPlane } from "./controller";
 import type { ExecutionGate } from "./execution-gate";
@@ -34,6 +35,12 @@ const JSON_LIMIT = 65_536;
 type ProbeFormat = "json" | "sse" | "default" | "query" | "passage";
 
 function systemOneProbe(model: string, capability: string): SystemOneRequest {
+  if (isRouterModel(model)) {
+    return { model, state: { text: "明日の天気を教えてください。", previous_user: "", previous_agent: "" }, questions: { route: {
+      type: "choice", instructions: "利用者の発言をどこへ渡すか選んでください",
+      criteria: { "conversation.respond": "雑談や気持ちに返事する", "weather.forecast": "今日・明日・明後日の天気を調べる" },
+    } } };
+  }
   if (model === "in" || model === "ruri-v3-30m-user-intent-v1") {
     return { model, state: { text: "明日の天気を調べてください。", previous_agent: null }, questions: { intent: {
       type: "choice", instructions: "最新のユーザー発言の意図を分類してください",

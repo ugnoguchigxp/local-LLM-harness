@@ -721,3 +721,20 @@ models:
       - path: tokenizer_config.json
         bytes: 860832
         sha256: b8d149343ae425b0da67e6708686aceb51be7815d9792f265fc12ff04d5e9856
+  router-xsmall-v2-int8:
+    kind: snapshot
+    role: dynamic-router-cross-encoder
+    source: https://huggingface.co/hotchpotch/japanese-reranker-xsmall-v2
+    revision: de99fd2f16c7b5df1df1bcc1d9ad2c16d88ce93a
+    path: /srv/ai/models/router-xsmall-v2-int8
+    totalBytes: 44092062
+    maxFiles: 2
+    snapshotDigest: 4deb6bd0b22aad2f26d371b57659e50f742cd1340d809cd952e9297d87114fd8
+    runtime: router-ort-1.30.0-cpu
+    files:
+      - path: onnx/model_qint8_avx512_vnni.onnx
+        bytes: 37367189
+        sha256: 7a4bb85d2149dc863d9e7f741d1ea7977f6d2ee520a03af8896638b4ea95d4b0
+      - path: tokenizer.json
+        bytes: 6724873
+        sha256: 0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062

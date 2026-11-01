@@ -1,0 +1,45 @@
+# Router definition shared by the installed catalog and isolated evaluation harness.
+agentProfile:
+  description: Eumenes担当振り分けRouter。CPUで動的criteriaを採点。試用版・確率未校正、精度と会話生成への影響は未評価。
+  providers:
+    - name: system-one
+      capability: decision.system-one
+      route: system-one-router
+      publicModel: eumenes-router-v1
+      publishModel: false
+      readiness: system-one
+      description: larm.system-one.v1。stateはtext先頭2000字・previous_agentとprevious_user末尾1000字以内。choiceは名前→説明のcriteriaを1〜128件、名前96字ASCII英数字と.:_-・説明300字まで。全候補のprobabilities（合計1）と独立scores、head_revision・calibration_revisionを返す。extractは400
+        unsupported_question_type。超過入力は400、空きなしは503
+        resource_exhausted。model・endpoint・credentialはclaimから取得する。
+        現在は未校正の試用版（calibration_status=provisional-unfitted）。
+route:
+  capabilities: [ decision.system-one ]
+  explicitOnly: true
+  candidates:
+    - runtime: router-system-one
+      purpose: primary
+runtime:
+  artifacts: [ router-xsmall-v2-int8 ]
+  capability: [ decision.system-one ]
+  protocol: larm.system-one.v1
+  backend: systemd
+  node: local-node
+  policy:
+    class: preferred
+    lifecycle: managed
+    warm:
+      minInstances: 0
+      idleTtlSeconds: 120
+  resources:
+    # Planning allowance, not a measured worst-case bound. Long history inputs
+    # still need a capacity check before activation; short-input RSS is ~0.23GiB.
+    estimatedMemoryGB: 2
+    maxConcurrentAllocations: 4
+    maxConcurrentRequests: 1
+    maxQueuedRequests: 4
+    queueTimeoutMs: 100
+  deployment:
+    service: router-system-one.service
+    healthPort: 8098
+    healthPath: /health
+    endpoint: http://127.0.0.1:8098
