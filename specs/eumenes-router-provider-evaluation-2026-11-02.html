@@ -1,17 +1,38 @@
 <article lang="ja">
   <h1>Eumenes Router Providerの実装候補と実機測定</h1>
   <p>
-    2026-11-01の依頼に基づき、2026-11-02に中断から再開した作業記録。RouterのAPI・CPU判定器・評価データ処理・配備候補を実装した。本番の設定適用、再配備、Providerの再起動、Eumenesのコード・設定変更は行っていない。精度、校正、会話生成への影響の受入れは未完了であり、本番利用可能とは判定しない。
+    2026-11-01の依頼に基づき、2026-11-02に中断から再開した作業記録。RouterのAPI・CPU判定器・評価データ処理を実装し、利用者の承認を受けて本番へ試用版を配備した。精度、校正、会話生成への影響の受入れは未完了であり、評価済みの正式版とは判定しない。Eumenesのコード・設定は変更していない。
   </p>
+  <section id="production-deployment">
+    <h2>本番配備の完了（2026-11-02 07:34 JST）</h2>
+    <p>
+      署名済みrelease
+      b59987f70942bbcc5a80887688785b6ceba16b20へ切り替えた。依存関係の監査、全体チェック、重要経路のテスト網羅率を含むrelease
+      gateは通過し、既存activatorもcontract_verified・succeededを記録した。本番のhealthはready=trueで、同じcommitを返す。既存登録195項目は変更せず、Routerの6登録を追加した。
+    </p>
+    <p>
+      本番でeumenes-routerの発見、system-oneだけの接続、claim、128候補の全件・順序・確率合計1・切捨てなしを確認した。単発のGateway経由の呼出し時間は247.23msであり、P95測定ではない。extractは400
+      unsupported_question_type、接続解放後のcredentialは401を返した。モデルはeumenes-router-v1、headはxsmall-v2-de99fd2-int8-vnni、校正版はunfitted-temperature-1-v1、calibration_statusはprovisional-unfittedである。
+    </p>
+    <p>
+      配備前後の固定入力で、既存の意図・表情判定のmodel、answers、usage、head/calibration
+      revisionが完全一致した。RuriのプロセスIDは4092のままで、再起動していない。Router専用unitのCPU専用設定、PrivateDevices=yes、MemoryMax=2GiBを確認した。結果はホスト内の/srv/ai/evidence/router-20261101/production-after.jsonに保存した。
+    </p>
+    <p>
+      接続解放後、07:35:02
+      JSTにRouterが正常停止し、LARMはactiveWorkloads=0のidleへ戻った。unitの起動から停止までは約62秒、peak
+      memoryは221.1MiBだった。catalogのidleTtlSecondsは120だが、preferredクラスにはdaemon共通のidleTtlMsが優先されるため、この本番環境では実際の待機猶予は60秒となる。120秒保持を実測したとは扱わない。
+    </p>
+  </section>
   <section id="deployment-preparation">
     <h2>本番配備の承認と準備（2026-11-02）</h2>
     <p>
-      初期評価の報告後、利用者から本番配備の承認を受けた。上記の未校正・精度未評価・会話への影響未評価を残した明示選択の試用版として、稼働用catalogのsourceへeumenes-routerを追加した。既存のprofile・route・runtimeの定義とモデルを変えない。次の節以降の未配備という記述は初期評価完了時点の記録である。
+      初期評価の報告後、利用者から本番配備の承認を受けた。上記の未校正・精度未評価・会話への影響未評価を残した明示選択の試用版として、稼働用catalogのsourceへeumenes-routerを追加した。既存のprofile・route・runtimeの定義とモデルを変えない。後続の比較・初期評価で未配備と記す箇所は、その評価時点の履歴である。
     </p>
     <p>
       専用Python環境を固定lockで作成し、公開revisionとSHA-256が一致するtokenizerと公式INT8グラフを本番用のモデル配置へ準備した。校正manifestはartifact
       snapshotの外に置く。systemd unitはCPU専用、MemoryMax=2G、GPU deviceを非公開にし、warm
-      floorは0、最終利用後120秒で停止する。stateを2000/1000/1000文字にした1候補のCPU実測は119.05ms、peak
+      floorは0、catalogの待機猶予は120秒とした（本番の実効値は上記の60秒）。stateを2000/1000/1000文字にした1候補のCPU実測は119.05ms、peak
       RSSは381568KiBで、切捨てなしだった。全128候補・最大stateの同時条件の遅延を保証する値ではない。
     </p>
     <p>
@@ -19,7 +40,7 @@
       revisionの一致を照合するsmokeを用意した。Routerは本番の発見→接続→claim→128候補→extractの400拒否→解放後credential失効を確認する。Eumenesのコード・設定は変更しない。
     </p>
     <p>
-      新しいunitと狭い起動停止権限の登録にはホストの管理者認証が必要で、通常のsudoは現在認証を要求する。署名済みreleaseの検証・作成を先に完了し、登録と既存activatorによる切替を最後に行う。現時点では本番切替の完了を主張しない。
+      署名済みreleaseの検証・作成を先に完了した後、利用者が指定した認証方法で管理者認証を行い、新しいunitと狭い起動停止権限を登録した。既存activatorによる切替と本番smokeを完了した。認証情報は配備記録に保存していない。
     </p>
   </section>
   <section id="candidate-and-connection">
@@ -30,19 +51,19 @@
       1。GPUを使わず、測定済みの候補数すべてで要求された単体の遅延に収まる。これは速度・資源による暫定選択であり、振り分け精度による採用決定ではない。
     </p>
     <p>
-      配備承認後にEumenesが保存するprofile名は<code>eumenes-router</code>。GET
+      Eumenesが保存するprofile名は<code>eumenes-router</code>。GET
       /v3/agent-profiles?profile=eumenes-router、POST
       /v1/agent-connectionsのproviders=["system-one"]、claimの順で取得する。Providerはsystem-one、capabilityはdecision.system-one、protocolはlarm.system-one.v1。endpoint・credential・modelはclaimの値を使い、モデル名をEumenesの設定へ記載しない。
     </p>
     <p>
       profile → system-one-router route → router-system-one runtime → 独立したsystemd
       Providerという候補を用意した。routeはexplicitOnly、warm
-      floorは0、保持120秒、同時推論1、待ち4件・100ms。既存のRuri意図・表情判定とruntime、route、モデル、swap
+      floorは0、catalogの保持設定120秒、同時推論1、待ち4件・100ms。実際の保持時間にはdaemon共通設定も適用される。既存のRuri意図・表情判定とruntime、route、モデル、swap
       groupを共有しない。
     </p>
     <aside>
       <p>
-        候補はdeploy/local-node/router/candidate.yamlにあり、稼働用catalogには追加していない。テストと評価用daemonだけがメモリ内で候補を合成する。このため現在の本番catalogでprofileを検索しても利用できない。
+        共通定義はdeploy/local-node/router/candidate.yamlにあり、稼働用catalogにも追加済み。本番catalogでeumenes-routerを検索して利用できる。テストと評価用daemonもこの定義を再利用する。
       </p>
     </aside>
   </section>
