@@ -3,8 +3,9 @@
   <p>
     2026-11-03
     JST。利用者はFP32でのProvider常駐とAPI配備、Eumenesからの要求にAPI情報を付けることを依頼した。
-    本書は配備する契約と確認結果を記録する。現時点では配備前の検証中で、完了後に稼働情報を追記する。
-    学習・精度形式比較の経緯は<a href="./ruri-provider-resident-memory-2026-11-03.html"
+    本書は配備した契約と確認結果を記録する。2026-11-03 14:58
+    JSTまでに署名済みreleaseの配備と本番API検証を完了した。 学習・精度形式比較の経緯は<a
+      href="./ruri-provider-resident-memory-2026-11-03.html"
       >常駐メモリの測定記録</a
     >を参照する。
   </p>
@@ -94,6 +95,36 @@
       unitを登録し、LARMのactivityがidleであることを切替前に確認する。
       配備後にEumenesの接続・claim・公開API経由の実推論を確認し、APIの情報と稼働モデルの一致を記録する。
       配備の失敗時は既存activatorのrollbackを使用する。
+    </p>
+  </section>
+  <section id="deployed">
+    <h2>本番配備の結果</h2>
+    <p>
+      稼働releaseは<code>d7dbcf76aa47f636f0d5eff62ba04f74bf494f7b</code>、configRevisionは
+      <code>71c703a8896e6d8d443a5f1d2eb6086fcaf6be84f29acd4c8920ebb599089626</code>。
+      builderのinstall・audit・check・coverageとproduction依存監査が全てpassed。
+      署名済み要求は一度保留し、activityがidle・activeWorkloads=0であることを確認してから既存activatorへ渡した。
+      activatorの結果はsuccessで、新releaseのhealth・readyを確認した。
+    </p>
+    <p>
+      ruri-context.serviceはユーザーsystemdでenabled・active。127.0.0.1:8099のhealthはready=true、
+      precision=fp32、device=rocm、training_enabled=falseを返す。
+      Eumenesと同じprofile=eumenes-router、providers=[system-one]の接続作成・状態確認・claim・認証付き推論を実行した。
+      discovery・最初の接続応答・claimのapiが一致し、claimの例をそのまま公開APIへ送って応答を取得できた。
+      例の天気候補が選ばれ、応答のinference_msは約24.0
+      msだった。単一例の確認値であり負荷試験ではない。
+    </p>
+    <p>
+      未登録networkの指定は400、接続を解除した認証情報は401。 接続解除後に60秒のidle
+      TTLを超えても、同じProvider PID 1203772の常駐が維持された。 14:58 JSTのプロセスPSSは約1.615
+      GB、GPUテンソルは約1.341 GB。GPU管理領域との共有については測定記録の注意に従う。
+      既存表情Providerのhealthもokで、公開OpenAPIに新しいAPI情報の型が含まれることを確認した。
+    </p>
+    <p>
+      証跡はリポジトリ外の<code>/srv/ai/evidence/ruri-context-20261103/</code>に保存した。
+      release-gate.json、pre-activation-activity.json、live-smoke.json、live-residency.jsonを含み、
+      live-smoke.jsonには認証トークンを保存していない。配備後の確認には作業checkoutのsmoke-ruri.tsを使用した。
+      この配備はAPIと常駐の確認であり、会話へ戻す閾値の校正やルーティング精度の受入れを完了したという意味ではない。
     </p>
   </section>
 </article>

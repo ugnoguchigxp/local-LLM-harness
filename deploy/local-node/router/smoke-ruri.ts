@@ -11,7 +11,7 @@ const controlToken = env.match(/^LARM_API_TOKEN=(.+)$/m)?.[1]?.replace(/^["']|["
 if (!controlToken) throw new Error("control credential unavailable");
 async function request(path: string, body?: unknown, token = controlToken!, method = body === undefined ? "GET" : "POST") {
   return fetch(base + path, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json",
-    "idempotency-key": randomUUID() }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    ...(path.endsWith("/claim") ? {} : { "idempotency-key": randomUUID() }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 }
 async function json(response: Response) {
   if (!response.ok) throw new Error(`smoke HTTP status ${response.status}`);
