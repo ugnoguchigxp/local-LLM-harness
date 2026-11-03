@@ -3,7 +3,7 @@
   <p>
     2026-11-03 JST。ユーザーから受領したtrain.zipを使い、現在のProviderに設定したRuriを再学習する。
     学習済み重み、受領データ、結果はソースリポジトリ外に保存する。
-    既存のProvider、通常Profile、APIの選択先は変更しない。
+    再学習完了時点では既存Providerを保持し、その後のユーザーの差替え依頼を受けて新版を通常Profileへ配備した。
   </p>
   <section id="status">
     <h2>実行状況と通常運用への影響</h2>
@@ -17,7 +17,8 @@
     </p>
     <p>
       添付READMEは学習条件の資料として参照する。記載された別networkでの配備と外部への完了連絡は、
-      今回のユーザーによる再学習依頼とは区別する。再学習の出力先を別バージョンにし、現在のモデルを上書きしない。
+      最初のユーザーによる再学習依頼とは区別する。再学習の出力先を別バージョンにして既存モデルを上書きせず、
+      その後のユーザーによる差替え依頼を受けてProviderを更新した。
     </p>
   </section>
   <section id="data">
@@ -208,7 +209,7 @@ training/ruri/run.sh package_deltas.py --structure-v1</code></pre>
     </p>
   </section>
   <section id="delivery">
-    <h2>返却物と稼働中Provider</h2>
+    <h2>返却物と再学習完了時点のProvider</h2>
     <p>
       差分ZIPは<code>/srv/ai/training/ruri-rocm/outputs/delivery-conversation20-structure-v1-deltas-20261103/ruri-conversation20-structure-v1-s0-delta.zip</code>。 サイズは154,163,998 bytes、約154
       MB。共通の元モデルは含めず、元モデルと復元スクリプトを使って完全なFP32重みを復元する。
@@ -233,7 +234,7 @@ training/ruri/run.sh package_deltas.py --structure-v1</code></pre>
     <p>
       再学習完了後、ユーザーからProviderの差替えも依頼された。
       新モデルを独立した推論用snapshotへ複製し、network、重みhash、runtimeのartifact、
-      systemdのモデル保存先、discoveryとclaimのAPI情報を新バージョンへ揃える。
+      systemdのモデル保存先、discoveryとclaimのAPI情報を新バージョンへ揃えて配備した。
       公開model名、通常Profile lfm2.5と互換selector
       ornith1.5Strix、Provider名context-judgmentは維持する。 独立したProfileは作らない。
     </p>
@@ -242,14 +243,40 @@ training/ruri/run.sh package_deltas.py --structure-v1</code></pre>
       API情報を更新するため通常の署名済みreleaseでLARM管理プロセスも更新する。
       新しいnetworkはruri-conv20-structure-v1-s0-fp32-v1、推論用snapshotは
       <code>/srv/ai/models/ruri-context-conv20-structure-v1-s0-fp32-v1</code>。
-      旧snapshotを保持し、切替前に稼働要求を確認して、受付を停止して処理中の要求がなくなってから切り替える。
-      現時点は配備の検証・準備中で、実際の配備結果は完了後に追記する。
+      旧snapshotを保持し、切替前に受付を停止してactiveWorkloads=0を確認してから切り替えた。
+      2026-11-03 21:57 JSTに配備と正常起動の確認が完了した。
     </p>
     <p>
       利用側は新しい接続・claimからAPI情報を取得する。旧networkを明示した要求は400で拒否し、
       旧版の名前で新版を実行しない。scenarioとpublic
       modelの名前は維持し、network省略時は新版を選ぶ。
       会話の正例8文を追加したことと、その8文での最上位一致が0件である制約もAPI情報と連携プロンプトへ反映する。
+    </p>
+    <p>
+      稼働releaseは<code>bd5db2455d68671acbf46418713eaa0e95cfd7a7</code>、configRevisionは
+      <code>73bfa004e4f37de8a989a756b5464a99b3d8143f13d907fb6e9364a2de74debf</code>。
+      通常の署名済みbuilderによるinstall・audit・check・coverageとproduction依存監査がすべてpassed。
+      全体テストは1,156 pass・10 skip・0 fail、critical coverage 20ファイルの検査もpassed。
+      初回検査で検出した本番runtimeの旧artifact参照を修正してから再検査と配備を行った。
+    </p>
+    <p>
+      文脈判定Providerの新PIDは1596857、FP32・ROCm・ready=true、training_enabled=false。
+      healthのnetworkとhead_revisionが新版に一致し、モデルの読込みとwarmupは約3.87秒だった。
+      LARM管理プロセスも再起動し、受付停止の確認から復旧確認までは約49秒。
+      旧snapshotを上書きせず保持し、署名済みの切り戻し用releaseも準備した。
+    </p>
+    <p>
+      lfm2.5とornith1.5Strixの両方でdiscovery、接続作成、claimのAPI情報と実推論を確認した。
+      network省略時も新版を使用し、旧network明示は400、接続解除後の認証情報は401。
+      同じ接続で既存の表情判定Providerも呼び出せた。
+      追加学習文「この曲に添えるイラストを用意してほしい」では、claimが返したendpointを直接呼び出してimage.createが選ばれた。
+      保存した新checkpointのスコアとの差は最大約0.000000533で、この一致は学習文での動作確認である。
+    </p>
+    <p>
+      証跡は<code>/srv/ai/evidence/ruri-context-structure-20261103/</code>。
+      release-gate.json、drained-activity.json、worker-after-restart.json、release-after-activation.json、
+      live-smoke-lfm2.5.json、live-smoke-ornith1.5Strix.json、live-structure-checkpoint-parity.jsonを保存した。
+      API認証情報はこれらの検証結果へ保存していない。外部への完了連絡は送信していない。
     </p>
   </section>
 </article>
