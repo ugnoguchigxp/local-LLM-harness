@@ -367,8 +367,8 @@ runtimeReleases:
   ruri-context-fp32-v1:
     runtime: ruri-context
     artifacts:
-      - ruri-context-conv20-s0-fp32-v1
-    providerConfigRevision: conv20-s0-7fa6f2a9dbceb24f-fp32-api1
+      - ruri-context-conv20-structure-v1-s0-fp32-v1
+    providerConfigRevision: conv20-structure-v1-s0-167add95d136c921-fp32-api1
     estimatedMemoryGB: 4
     healthPath: /health
     default: true

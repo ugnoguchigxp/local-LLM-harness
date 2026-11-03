@@ -21,6 +21,7 @@ class ContextTests(unittest.TestCase):
     def test_fixed_model_boundary(self):
         self.assertEqual(validate_request(body())[0], body()['state']['text'])
         for field, value in [('network', '/tmp/model'), ('scenario', 'train'), ('model', 'em'),
+                             ('network', 'ruri-conv20-s0-fp32-v1'),
                              ('state', {'text': 'a' * 401}), ('state', {'text': 'test', 'previous_agent': 'history'}),
                              ('train', True)]:
             request = body()

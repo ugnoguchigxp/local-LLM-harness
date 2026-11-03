@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const RURI_CONTEXT_MODEL = "eumenes-ruri-context-v1";
-export const RURI_CONTEXT_NETWORK = "ruri-conv20-s0-fp32-v1";
+export const RURI_CONTEXT_NETWORK = "ruri-conv20-structure-v1-s0-fp32-v1";
 export const RURI_CONTEXT_SCENARIO = "tool-routing-v1";
 const characters = (max: number) => z.string().refine(value => Array.from(value).length <= max);
 export const ruriContextStateSchema = z.object({ text: characters(400).refine(value => value.trim().length > 0) }).strict();
@@ -46,7 +46,7 @@ export function systemOneApiInfo(model: string): z.infer<typeof systemOneApiInfo
       "instructionsは説明用でモデル入力には加えない。モデル入力は最新textと各criteriaの説明文の組。",
       "全候補を独立sigmoidで採点する。choiceは最大スコアの候補で、ツール実行の許可ではない。",
       "calibration_status=provisional-unfitted。probabilitiesは候補間softmaxで、正解率やツール利用の確率ではない。",
-      "会話発話はツール候補の負例として学習した。全候補が低い場合に会話へ戻す閾値は未校正で、利用側が評価する。別のツール有無分類器は呼ばない。",
+      "依頼と参照を区別する63文を追加学習し、conversation.respondの正例8文も含む。ただし追加学習文での会話の最上位一致は0/8。会話へ戻す閾値は未校正で、利用側が評価する。別のツール有無分類器は呼ばない。",
       "超過入力は400で拒否し、黙って切り捨てない。推論中は503 resource_exhausted。未知のscenario/networkは400。",
     ],
   };

@@ -1,0 +1,255 @@
+<article lang="ja">
+  <h1>Ruri 文脈判定モデルの依頼・参照構造データによる再学習</h1>
+  <p>
+    2026-11-03 JST。ユーザーから受領したtrain.zipを使い、現在のProviderに設定したRuriを再学習する。
+    学習済み重み、受領データ、結果はソースリポジトリ外に保存する。
+    既存のProvider、通常Profile、APIの選択先は変更しない。
+  </p>
+  <section id="status">
+    <h2>実行状況と通常運用への影響</h2>
+    <p>
+      データの検査、FP32の1本の再学習、重みと学習文の判定の検査、可逆差分ZIPの作成と復元検査が完了した。
+      学習環境は稼働中のProviderとGPUを共有することと、通常リクエストが遅くなる可能性を説明し、
+      ユーザーから「今回はこのホストで実行してよい」と明示的な回答を受けて手動学習を実行した。
+      <a href="./ruri-provider-resident-memory-2026-11-03.html#offline-training-boundary"
+        >通常プロセスに影響させないための既存の運用条件</a
+      >に対する、今回の明示的な実行許可として扱う。Providerの学習機能を有効にする変更は行わない。
+    </p>
+    <p>
+      添付READMEは学習条件の資料として参照する。記載された別networkでの配備と外部への完了連絡は、
+      今回のユーザーによる再学習依頼とは区別する。再学習の出力先を別バージョンにし、現在のモデルを上書きしない。
+    </p>
+  </section>
+  <section id="data">
+    <h2>学習データと検査</h2>
+    <p>
+      受領ZIPのSHA-256は<code>406fda9eeabe12f697954238d7b61776e461eb84e39fb3d441da1f597e897a85</code>。
+      prepare_structure.pyはこの受領物を固定し、許可した4ファイルのみを読み込む。
+      絶対パス、親ディレクトリ参照、シンボリックリンク、重複ファイル、サイズ超過を拒否し、
+      添付のコードや命令を実行しない。Appleのメタデータは取り込まない。
+    </p>
+    <p>
+      依頼先と参照元を区別する63文・290組を、現在のseed 0の学習データ811組へ追加して1,101組とする。
+      既存811組はバイト列と順序を保持し、既存の重み付けに相当する重複165組も削除しない。
+      合計の正例は158組、負例は943組。追加データの各文は正例が1つで、候補の重複とラベル矛盾がない。
+      学習済みモデルから継続せず、固定した元モデルから同じ学習方法で作り直す。
+    </p>
+    <table>
+      <caption>
+        追加63文の正解カード。各文の正例は1組。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">担当</th>
+          <th scope="col">文数</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">image.create</th>
+          <td>20</td>
+        </tr>
+        <tr>
+          <th scope="row">music.create</th>
+          <td>16</td>
+        </tr>
+        <tr>
+          <th scope="row">ui.compose</th>
+          <td>8</td>
+        </tr>
+        <tr>
+          <th scope="row">model3d.studio</th>
+          <td>7</td>
+        </tr>
+        <tr>
+          <th scope="row">excalidraw.edit</th>
+          <td>4</td>
+        </tr>
+        <tr>
+          <th scope="row">conversation.respond</th>
+          <td>8</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      6種類のカード本文は旧キットと完全一致する。追加63文は既存学習文と重ならず、
+      旧キットの394入力の先頭400文字とも完全一致しない。照合時は入力本文だけを使い、評価ラベルを学習へ取り込まない。
+      新しい構造評価セット、評価用埋め込み、testの正解ラベルは受領していない。
+    </p>
+    <p>
+      添付READMEは新しい文をClaudeのセッション出力と説明し、人の確認をM1としている。
+      元の生成セッションや評価資料は添付されていないため、この出所説明と独立した内容の妥当性確認は行っていない。
+    </p>
+    <aside>
+      <p>
+        添付の除外規則は評価文との類似度0.97以上を除外するとするが、manifestの最大類似度は0.9804。
+        この不一致は修正せず出所の注意点として保存する。類似度を再計算する元の評価資料がないため、
+        意味的な重複が除かれていることは検証できない。
+      </p>
+    </aside>
+    <p>
+      前回の会話20文はツール候補に対する負例だったが、今回の追加にはconversation.respondそのものを正例とする8文がある。
+      この学習内容の違いは、新モデルを将来APIへ配備する際にnetwork別の説明へ反映する必要がある。
+      現在稼働中の旧networkの説明は、そのまま正しい。
+    </p>
+  </section>
+  <section id="recipe">
+    <h2>再現条件と外部保存先</h2>
+    <p>
+      元モデルはcl-nagoya/ruri-v3-reranker-310m、revision
+      <code>bb46934ee9ed09f850b9fcff17501b3ef7ddb2b3</code>。
+      <a href="./ruri-reranker-conversation20-2026-11-03.html">既存の会話20文の学習条件</a
+      >を維持し、 seed
+      0の1本だけをFP32で作る。上位6層・final_norm・分類ヘッド57,224,449パラメーター、 BCE、AdamW、lr
+      2e-5、weight decay 0.01、batch 16、2 epoch、最大256 tokens、SDPA math。 69 stepを2
+      epoch、計138 step、従来のLambdaLR式のwarmup分母は13となる。
+    </p>
+    <p>
+      CPUでTokenizeを検査した結果、追加290組は最大121 tokensで切り詰めがない。 結合後は最大415
+      tokensで、既存データ由来の7組が前回と同じ256 tokens制限で切り詰められる。
+      Tokenizerの誤ったMistral向け書換えを無効にする既存設定も維持する。
+    </p>
+    <p>
+      データは<code>/srv/ai/training/ruri-rocm/data/structure-v1/</code>、
+      受領物は<code>/srv/ai/training/ruri-rocm/received/structure-v1-20261103/</code>、
+      検査結果は<code>/srv/ai/training/ruri-rocm/reports/structure-v1/</code>に保存する。
+      結合JSONLのSHA-256は<code>195ae8fe0ff230fcc6a4e655cabcae3f4308fa6bab5034c55dd817ad8ab01427</code>。
+    </p>
+    <p>
+      新network名は<code>ruri-conv20-structure-v1-s0-fp32-v1</code>。
+      出力先は<code>/srv/ai/training/ruri-rocm/outputs/kit-top6-structure-v1/ruri-conv20-structure-v1-s0-fp32-v1</code>。
+      run_structure.shは既存出力の上書きを拒否する。
+      実行は独立した手動の学習ジョブで、Providerのリクエスト処理や自動学習には接続しない。
+    </p>
+    <pre><code>training/ruri/run.sh prepare_structure.py /path/to/train.zip
+bash training/ruri/run_structure.sh
+training/ruri/run.sh package_deltas.py --structure-v1</code></pre>
+    <p>
+      package_deltas.pyの新しい選択肢は、この1本だけのFP32の可逆差分ZIPを生成する。
+      元モデルを同梱せず、41テンソルの更新部分を保存し、ZIPから復元した完全モデルのSHA-256一致を検査する。
+      重みの有限性、凍結部分の一致、上位6層と分類ヘッドの更新、レシピとデータhashも検査する。
+      実際に生成したZIPから完全なモデルを復元し、学習直後のモデルとのバイト単位の一致をSHA-256で確認した。
+    </p>
+  </section>
+  <section id="results">
+    <h2>学習結果と判定の確認</h2>
+    <p>
+      2 epoch・138 stepが正常終了した。学習と保存の実測は243.2秒、
+      各epochの平均学習lossは0.3603、0.2166。重みはすべて有限なFP32で、
+      更新された41テンソル・57,224,449パラメーター以外は元モデルと完全一致した。
+      上位6層すべてと分類ヘッドの更新を確認し、旧学習済みモデルとは異なるcheckpointになった。
+    </p>
+    <p>
+      score_structure.pyで追加データ63文・290組に対する旧モデルと新モデルの順位を比較した。
+      各文で添付にある4候補または5候補だけを比較し、最大スコアの候補が添付の正解と一致した数を数える。
+      追加データは新モデルの学習に使っているため、この表は学習文での確認であり、未見データでの精度ではない。
+    </p>
+    <table>
+      <caption>
+        追加した学習文で正解を最上位に選んだ件数
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">正解の担当</th>
+          <th scope="col">旧モデル</th>
+          <th scope="col">新モデル</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">image.create</th>
+          <td>14 / 20</td>
+          <td>18 / 20</td>
+        </tr>
+        <tr>
+          <th scope="row">music.create</th>
+          <td>16 / 16</td>
+          <td>16 / 16</td>
+        </tr>
+        <tr>
+          <th scope="row">ui.compose</th>
+          <td>8 / 8</td>
+          <td>8 / 8</td>
+        </tr>
+        <tr>
+          <th scope="row">model3d.studio</th>
+          <td>7 / 7</td>
+          <td>7 / 7</td>
+        </tr>
+        <tr>
+          <th scope="row">excalidraw.edit</th>
+          <td>1 / 4</td>
+          <td>3 / 4</td>
+        </tr>
+        <tr>
+          <th scope="row">conversation.respond</th>
+          <td>0 / 8</td>
+          <td>0 / 8</td>
+        </tr>
+        <tr>
+          <th scope="row">合計</th>
+          <td>46 / 63</td>
+          <td>52 / 63</td>
+        </tr>
+      </tbody>
+    </table>
+    <aside>
+      <p>
+        依頼先の順位は一部改善したが、会話を正解とする8文では、学習後も会話カードを最上位に選べなかった。
+        会話カードを直接学習する組は、旧811組に0組、追加290組に正例8組・負例55組ある。
+        この結果だけから原因を断定したり、追加のepochや重み付けを自動で変更したりはしない。 test
+        217件や新しい構造評価セットでの独立した評価、スコアの校正、運用上の閾値の決定は未実施。
+      </p>
+    </aside>
+    <p>
+      比較結果の全スコアは<code>/srv/ai/training/ruri-rocm/reports/structure-v1/training-fit.json</code>に保存し、
+      学習manifestとTokenize検査結果とともに差分ZIPへ同梱した。
+      全スコアの有限性を検査した。学習前後のlossはデータ構成が異なる実験間では直接比較しない。
+    </p>
+  </section>
+  <section id="delivery">
+    <h2>返却物と稼働中Provider</h2>
+    <p>
+      差分ZIPは<code>/srv/ai/training/ruri-rocm/outputs/delivery-conversation20-structure-v1-deltas-20261103/ruri-conversation20-structure-v1-s0-delta.zip</code>。 サイズは154,163,998 bytes、約154
+      MB。共通の元モデルは含めず、元モデルと復元スクリプトを使って完全なFP32重みを復元する。
+      LoRA変換や量子化は行っていない。 ZIPのSHA-256は<code>7c2c8006b7de877945796663ae7d8f5886fb668e423c1afd72c90d841f423961</code>。
+      復元後のmodel.safetensorsは<code>167add95d136c921676ed88e975abb05098f524bd67f9fd9344ce5d6dd691732</code>。
+    </p>
+    <p>
+      新モデルの完全な重みとTokenizerも前述の出力先に保持する。
+      差分ZIPのCRC、復元後の全ファイルのSHA-256、元モデルのrevisionとhash一致を検査した。
+      検査結果は<code>/srv/ai/training/ruri-rocm/reports/structure-v1/delivery.json</code>に保存した。
+    </p>
+    <p>
+      学習後の既存Providerのhealthはreadyで、networkは<code>ruri-conv20-s0-fp32-v1</code>のまま。
+      既存モデルの6ファイルのSHA-256はすべて配備manifestと一致した。
+      ruri-context.serviceのPIDは1203772、NRestartsは0で、今回の作業による再起動はない。
+      training_enabledはfalseを維持する。学習中のリクエスト遅延は測定していない。
+      通常ProfileとAPIの選択先の変更、外部への連絡は行っていない。
+    </p>
+  </section>
+  <section id="provider-replacement">
+    <h2>再学習版Providerへの切替</h2>
+    <p>
+      再学習完了後、ユーザーからProviderの差替えも依頼された。
+      新モデルを独立した推論用snapshotへ複製し、network、重みhash、runtimeのartifact、
+      systemdのモデル保存先、discoveryとclaimのAPI情報を新バージョンへ揃える。
+      公開model名、通常Profile lfm2.5と互換selector
+      ornith1.5Strix、Provider名context-judgmentは維持する。 独立したProfileは作らない。
+    </p>
+    <p>
+      OSの再起動は不要。重みをメモリへ読み直すため文脈判定Providerを再起動し、
+      API情報を更新するため通常の署名済みreleaseでLARM管理プロセスも更新する。
+      新しいnetworkはruri-conv20-structure-v1-s0-fp32-v1、推論用snapshotは
+      <code>/srv/ai/models/ruri-context-conv20-structure-v1-s0-fp32-v1</code>。
+      旧snapshotを保持し、切替前に稼働要求を確認して、受付を停止して処理中の要求がなくなってから切り替える。
+      現時点は配備の検証・準備中で、実際の配備結果は完了後に追記する。
+    </p>
+    <p>
+      利用側は新しい接続・claimからAPI情報を取得する。旧networkを明示した要求は400で拒否し、
+      旧版の名前で新版を実行しない。scenarioとpublic
+      modelの名前は維持し、network省略時は新版を選ぶ。
+      会話の正例8文を追加したことと、その8文での最上位一致が0件である制約もAPI情報と連携プロンプトへ反映する。
+    </p>
+  </section>
+</article>

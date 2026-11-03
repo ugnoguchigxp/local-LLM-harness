@@ -59,7 +59,7 @@ context-judgmentのendpointへPOSTし、Authorization: Bearer &lt;そのProvider
   }
 }
 
-- 現在の登録値はscenario=tool-routing-v1、network=ruri-conv20-s0-fp32-v1、precision=fp32です。scenario/networkは省略可能ですが、任意のモデルパスや未登録版は指定できません。利用時はclaim.apiの登録値を参照してください。
+- 現在の登録値はscenario=tool-routing-v1、network=ruri-conv20-structure-v1-s0-fp32-v1、precision=fp32です。scenario/networkは省略可能ですが、任意のモデルパスや未登録版は指定できません。利用時はclaim.apiの登録値を参照してください。
 - stateは最新のユーザー発話textだけです。空白のみは不可、最大400文字。履歴、previous_user、previous_agent、imagesは送れません。履歴をtextへ連結して、履歴対応モデルとして扱わないでください。
 - questionsはchoiceのみ、最大8問、全問合計128候補。候補IDはASCII英数字と . : _ - の96文字以内、__proto__は禁止。説明文は空白のみ不可、最大4096文字です。
 - 発話と候補説明の組は512 tokens以内、要求全体2 MiB以内です。超過は拒否されます。長文や候補を黙って切り捨てないでください。
@@ -72,7 +72,7 @@ context-judgmentのendpointへPOSTし、Authorization: Bearer &lt;そのProvider
 - answers.route.probabilities：候補間のsoftmax。confidenceは最上位候補のsoftmax値です。
 - routing：network、scenario、precision、head_revision、inference_ms、calibration_statusなど。
 - 現在はcalibration_status=provisional-unfittedです。probabilitiesやconfidenceを、ツール利用の正解確率として扱わないでください。候補が1件ならsoftmaxは1になるため、choiceやconfidenceだけでツール利用を確定しないでください。
-- 会話発話は各ツールの負例として学習されています。会話クラスを直接返すAPIではなく、conversation.respondを正例学習済みクラスとして扱うこともできません。
+- 新networkは依頼と参照を区別する63文を追加学習し、conversation.respondの正例8文も含みます。会話候補をcriteriaに含められますが、追加学習文での会話の最上位一致は0/8です。会話判断の実用精度が確認済みだと扱わないでください。
 - scoresに基づく会話への戻し方を、scenario/networkに紐付く設定として分離してください。閾値や上位候補間の差は正解付きデータで評価し、未校正の0.5などを根拠なく正解境界にしないでください。
 
 5. 表情判定を呼び出す

@@ -43,7 +43,7 @@ test("Normal Eumenes profile supplies both context and expression with scoped AP
     const infer = (body: unknown) => harness.request("/v1/systemone", body, provider.credential.token);
     expect((await infer(input)).status).toBe(200);
     const before = calls;
-    for (const invalid of [{ ...input, network: "/tmp/arbitrary" }, { ...input, scenario: "train" },
+    for (const invalid of [{ ...input, network: "/tmp/arbitrary" }, { ...input, network: "ruri-conv20-s0-fp32-v1" }, { ...input, scenario: "train" },
       { ...input, state: { text: "a".repeat(401) } }, { ...input, state: { text: "test", previous_agent: "history" } },
       { ...input, model: "in" }, { ...input, model: "ruri-v3-30m-speaking-attitude" }]) expect((await infer(invalid)).status).toBe(400);
     expect(calls).toBe(before);

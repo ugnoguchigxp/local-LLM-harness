@@ -1,14 +1,14 @@
 {
-  "network": "ruri-conv20-s0-fp32-v1",
+  "network": "ruri-conv20-structure-v1-s0-fp32-v1",
   "precision": "fp32",
-  "head_revision": "conv20-s0-7fa6f2a9dbceb24f",
+  "head_revision": "conv20-structure-v1-s0-167add95d136c921",
   "base_model": "cl-nagoya/ruri-v3-reranker-310m",
   "base_revision": "bb46934ee9ed09f850b9fcff17501b3ef7ddb2b3",
   "files": [
     {
       "path": "model.safetensors",
       "bytes": 1260829436,
-      "sha256": "7fa6f2a9dbceb24fdfae12fb7a2b6993e69a42af906e895eb1122ad452c50f45"
+      "sha256": "167add95d136c921676ed88e975abb05098f524bd67f9fd9344ce5d6dd691732"
     },
     {
       "path": "config.json",

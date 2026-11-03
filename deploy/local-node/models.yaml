@@ -767,3 +767,32 @@ models:
       - path: tokenizer_config.json
         bytes: 3809
         sha256: 19ae1f488cd5cdd5c0294658426f69be3c2950031461a45922cd615a4a3ad794
+  ruri-context-conv20-structure-v1-s0-fp32-v1:
+    kind: snapshot
+    role: context-reranker-finetuned
+    source: https://huggingface.co/cl-nagoya/ruri-v3-reranker-310m
+    revision: conversation20-structure-v1-s0-20261103-167add95d136c921
+    path: /srv/ai/models/ruri-context-conv20-structure-v1-s0-fp32-v1
+    totalBytes: 1269392500
+    maxFiles: 6
+    snapshotDigest: f37887498f9bd1b6aa8997020e9fc3152ab82924043e40eb075853636d5d7c92
+    runtime: ruri-context-torch213-rocm10-fp32
+    files:
+      - path: config.json
+        bytes: 1282
+        sha256: d8c040798e076ba876f1fdcb406a0fda5b261f1d05727afb173479291db8e967
+      - path: model.safetensors
+        bytes: 1260829436
+        sha256: 167add95d136c921676ed88e975abb05098f524bd67f9fd9344ce5d6dd691732
+      - path: special_tokens_map.json
+        bytes: 968
+        sha256: 30bf8256f9a1eb3287af2a9b7940465e29a38aad4a459a3e773bb3a14bd34c0f
+      - path: tokenizer.json
+        bytes: 6725126
+        sha256: db4fb3d9ea24bc4ed42b5fa1c6dab84519a3c4d06ea678aeeb5c8370c7f7baf2
+      - path: tokenizer.model
+        bytes: 1831879
+        sha256: 008293028e1a9d9a1038d9b63d989a2319797dfeaa03f171093a57b33a3a8277
+      - path: tokenizer_config.json
+        bytes: 3809
+        sha256: 19ae1f488cd5cdd5c0294658426f69be3c2950031461a45922cd615a4a3ad794

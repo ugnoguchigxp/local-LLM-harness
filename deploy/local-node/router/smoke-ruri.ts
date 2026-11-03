@@ -52,6 +52,10 @@ try {
   if (response.routing?.network !== RURI_CONTEXT_NETWORK || response.routing.precision !== "fp32"
     || response.routing.calibration_status !== "provisional-unfitted" || !response.answers.route.scores) throw new Error("inference identity mismatch");
   result.inference = response;
+  const { network: _network, ...defaultNetworkRequest } = provider.api.requestExample;
+  const defaultNetworkResponse = await json(await request("/v1/systemone", defaultNetworkRequest, token));
+  if (defaultNetworkResponse.routing?.network !== RURI_CONTEXT_NETWORK) throw new Error("default network differs from claim");
+  result.defaultNetwork = defaultNetworkResponse.routing.network;
   result.connectionApiIncluded = true;
   result.profile = profile;
   result.canonicalProfile = connection.agentProfile;
@@ -63,6 +67,9 @@ try {
   const invalid = await request("/v1/systemone", { ...provider.api.requestExample, network: "/tmp/unknown" }, token);
   if (invalid.status !== 400) throw new Error("unregistered network accepted");
   result.unregisteredNetworkStatus = invalid.status;
+  const previousNetwork = await request("/v1/systemone", { ...provider.api.requestExample, network: "ruri-conv20-s0-fp32-v1" }, token);
+  if (previousNetwork.status !== 400) throw new Error("previous network silently executes a different model");
+  result.previousNetworkStatus = previousNetwork.status;
 } finally {
   await json(await request(`/v1/agent-connections/${id}`, undefined, controlToken, "DELETE"));
 }

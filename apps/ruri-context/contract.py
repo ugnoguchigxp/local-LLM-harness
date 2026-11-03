@@ -3,7 +3,7 @@ import math
 import re
 
 PUBLIC_MODEL = 'eumenes-ruri-context-v1'
-NETWORK = 'ruri-conv20-s0-fp32-v1'
+NETWORK = 'ruri-conv20-structure-v1-s0-fp32-v1'
 SCENARIO = 'tool-routing-v1'
 IDENTIFIER = re.compile(r'^[A-Za-z0-9.:_-]{1,96}$')
 QUESTION = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
