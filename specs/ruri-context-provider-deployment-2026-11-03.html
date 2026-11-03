@@ -4,7 +4,7 @@
     2026-11-03
     JST。利用者はFP32でのProvider常駐とAPI配備、Eumenesからの要求にAPI情報を付けることを依頼した。
     本書は配備する契約と確認結果を記録する。初回に別Profileから接続させた構成を訂正し、
-    Eumenesの通常Profileへ文脈判定Providerを追加する修正を配備準備中。学習・精度形式比較の経緯は<a
+    Eumenesの通常Profileへ文脈判定Providerを追加する修正の配備と本番検証を完了した。学習・精度形式比較の経緯は<a
       href="./ruri-provider-resident-memory-2026-11-03.html"
       >常駐メモリの測定記録</a
     >を参照する。
@@ -140,7 +140,28 @@
       Providerとなる。
       discovery、接続状態、claimで文脈判定のAPI情報が得られること、互換selectorで同じProfileへ接続できること、
       文脈判定と表情判定を同じ接続で取得してもモデルと認証範囲が分かれることを統合テストした。
-      修正後の署名済みreleaseと本番の通常Profileからの実推論確認は、この検証の後に実施する。
+      通常Profileの全Provider取得と、LLM・音声の既存優先制御も検証した。
+      修正後の署名済みreleaseを配備し、通常Profileからの実推論を確認済み。
+    </p>
+    <p>
+      訂正版の稼働releaseは<code>a822c252d010a26a61afb4f9292e9c3ed235e50c</code>、configRevisionは
+      <code>2f430877ef81dc265705db6768bc21346e973fa658f36408de9abaed797c86e6</code>。
+      install・audit・check・coverageとproduction依存監査が全てpassedで、切替直前はidle・activeWorkloads=0だった。
+      2026-11-03 15:14 JSTに、lfm2.5とornith1.5Strixの両方の接続から
+      context-judgmentとsystem-oneを同時にclaimし、認証付きの文脈判定と表情判定がそれぞれ成功したことを確認した。
+      discovery・接続状態・claimに文脈判定のAPI仕様と例が含まれること、認証情報の範囲が分かれることも確認した。
+    </p>
+    <p>
+      通常Profileの既存6 Providerを維持したままcontext-judgmentが追加されている。
+      以前のeumenes-routerは元のCPU xsmall定義へ戻し、新しいProfileは追加していない。 GPU
+      ProviderのPIDは1203772、再起動回数0で、モデルを再ロードせずFP32常駐を維持した。
+      訂正後の接続解除からidle TTLを超えた確認時点でも同じPIDが稼働していた。
+    </p>
+    <p>
+      訂正版の証跡は<code>/srv/ai/evidence/ruri-context-normal-profile-20261103/</code>。
+      release-gate.json、pre-activation-activity.json、live-smoke-lfm2.5.json、
+      live-smoke-ornith1.5Strix.json、corrected-deployment.json、profile-selection-evidence.jsonを保存した。
+      認証トークンは証跡に保存していない。
     </p>
   </section>
 </article>
