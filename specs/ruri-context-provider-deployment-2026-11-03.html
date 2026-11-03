@@ -1,0 +1,99 @@
+<article lang="ja">
+  <h1>FP32 Ruri文脈判定ProviderとEumenes向けAPIの配備</h1>
+  <p>
+    2026-11-03
+    JST。利用者はFP32でのProvider常駐とAPI配備、Eumenesからの要求にAPI情報を付けることを依頼した。
+    本書は配備する契約と確認結果を記録する。現時点では配備前の検証中で、完了後に稼働情報を追記する。
+    学習・精度形式比較の経緯は<a href="./ruri-provider-resident-memory-2026-11-03.html"
+      >常駐メモリの測定記録</a
+    >を参照する。
+  </p>
+  <section id="resolution">
+    <h2>接続と常駐の構成</h2>
+    <p>
+      Eumenesのprofileは既存のeumenes-routerを使用し、system-one Providerの要求を
+      system-one-ruri-context route、ruri-context
+      runtime、ユーザーsystemdのruri-context.serviceへ解決する。 以前のCPU xsmall
+      Router定義は残すが、このprofileの接続先は今回の追加学習済みRuriに更新する。
+      既存のruri-system-one表情Providerとはモデル、環境、実行プロセスを分ける。
+    </p>
+    <p>
+      実行モデルはcl-nagoya/ruri-v3-reranker-310mを元にしたconversation20 seed
+      0、315,203,329パラメーター、FP32。 3 seedからの精度による選抜は行っておらず、seed
+      0を固定版として登録する。 networkはruri-conv20-s0-fp32-v1、重みSHA-256は
+      <code>7fa6f2a9dbceb24fdfae12fb7a2b6993e69a42af906e895eb1122ad452c50f45</code>。
+      モデルは<code>/srv/ai/models/ruri-context-conv20-s0-fp32-v1</code>、推論専用環境は
+      <code>/srv/ai/apps/ruri-context-runtime/.venv</code
+      >に置き、モデルを学習用ディレクトリから直接ロードしない。
+      派生モデルはローカル成果物であり、Hugging Faceの公開された追加学習版を示すものではない。
+    </p>
+    <p>
+      minInstances=1で保持し、同時推論1、最大バッチ8、接続割当4、待ち4件・100 msを設定する。
+      推論Providerの資源予算は4 GB。既存表情Providerの1 GBは別runtimeの予算として扱う。
+      通常の推論要求から学習・変換・外部モデル取得・任意パスのロードを行わない。
+      torch.inference_modeとevalを用い、全パラメーターの勾配を無効にする。
+    </p>
+  </section>
+  <section id="api">
+    <h2>APIとEumenesへの通知</h2>
+    <p>
+      公開APIはLARMのPOST
+      /v1/systemone、protocolはlarm.system-one.v1を再利用し、新しい専用Providerへ振り分ける。
+      エンジンの待受は127.0.0.1:8099であり、利用側はこの内部ポートを固定せず、claimで返るendpoint・model・Bearer
+      credentialを使う。 public modelはeumenes-ruri-context-v1。新たな中継デーモンは追加しない。
+    </p>
+    <p>
+      GET
+      /v3/agent-profiles?profile=eumenes-routerのProvider情報、接続作成・状態取得応答、claimのProvider情報に
+      apiフィールドを付ける。method・path・contentType、登録scenario/network、FP32、入力形式、上限、
+      requestExample、responseFields、未校正の注意を含め、Eumenesが接続情報だけから要求を構成できるようにする。
+      claimにはProviderの説明文も付ける。API情報に認証トークンを埋め込まず、credentialの値を参照する。
+    </p>
+    <pre><code>{
+  "model": "eumenes-ruri-context-v1",
+  "scenario": "tool-routing-v1",
+  "network": "ruri-conv20-s0-fp32-v1",
+  "state": {"text": "明日の天気を調べてください。"},
+  "questions": {
+    "route": {
+      "type": "choice",
+      "instructions": "候補ツールとの関連度を評価する",
+      "criteria": {
+        "weather.forecast": "今日・明日・明後日の天気を調べる",
+        "music.create": "音楽や効果音を新しく作る"
+      }
+    }
+  }
+}</code></pre>
+    <p>
+      scenario/networkは省略時に上記の固定版を使用し、それ以外の値は400で拒否する。
+      stateは最新のtextだけ、最大400文字。choiceは最大8問、全問合計128候補、候補説明は4,096文字以内、
+      発話と説明の組は512
+      tokens以内。全候補の長さを推論前に検査し、黙った切り捨てや部分応答は行わない。
+      学習の入力形式を保つため履歴は受け付けず、instructionsと候補IDはモデル入力へ加えない。
+    </p>
+    <p>
+      answersには最大スコア候補、独立sigmoidのscores、候補間softmaxのprobabilitiesを返す。
+      routingにはnetwork・scenario・precision・head_revision・処理時間・未校正状態を返す。
+      最大候補の返却はツール実行の許可ではなく、会話へ戻す閾値は未校正である。
+      別のツール利用有無分類器への内部呼出しや、生成モデルへのフォールバックは追加しない。
+      表情判定と既存の意図分類API自体の廃止・利用側の呼出し変更は、この配備に含めない。
+    </p>
+  </section>
+  <section id="validation">
+    <h2>検証と配備手順</h2>
+    <p>
+      専用の固定依存環境からモデル・Tokenizer・設定のchecksumを検証し、FP32での実推論を確認した。
+      API検証では不正なnetwork/scenario、履歴、長文、未対応の質問、同時実行、重複JSONキー、
+      重みの改変とsymlink、全候補の事前検査、接続解除後のトークン拒否を確認する。
+      Eumenesのdiscovery・接続状態・claimで同じAPI情報を取得できることを統合テストする。
+    </p>
+    <p>
+      ソースを確定し、通常の署名済みrelease
+      builderでinstall・依存監査・全体check・coverageを通して配備する。 ユーザーsystemd
+      unitを登録し、LARMのactivityがidleであることを切替前に確認する。
+      配備後にEumenesの接続・claim・公開API経由の実推論を確認し、APIの情報と稼働モデルの一致を記録する。
+      配備の失敗時は既存activatorのrollbackを使用する。
+    </p>
+  </section>
+</article>

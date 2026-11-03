@@ -1,0 +1,283 @@
+<article lang="ja">
+  <h1>Ruri ROCm追加学習環境と受領キットの分離</h1>
+  <p>
+    2026-11-03 JST。Radeon 8060S（gfx1151）上で、Ruri追加学習専用のPython環境を準備した。
+    ユーザー受領キットの対象は<code>cl-nagoya/ruri-v3-reranker-310m</code>である。
+    315,203,329パラメーターの実モデルに対して、上位6層・final_norm・分類ヘッドの勾配計算と重み更新、
+    凍結層の不変性、スコア推論を確認した。 その後の実データによる追加学習は<a
+      href="./ruri-reranker-k10-finetune-2026-11-03.html"
+      >k10追加学習の記録</a
+    >で管理する。
+  </p>
+  <section id="boundary">
+    <h2>ドメインと保存先</h2>
+    <p>
+      学習のコードと依存定義はリポジトリの<code>training/ruri/</code>に独立させる。
+      LARMのregistry、route、Providerライフサイクル、本番サービスの依存からは参照しない。 既存のCPU
+      ONNX推論用<code>apps/ruri-system-one/</code>の環境を学習には使わない。
+      将来別リポジトリへ移す場合はこのディレクトリを単位に移動できる。
+    </p>
+    <table>
+      <caption>
+        既定の外部保存先。すべてGit worktree外に置く。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">用途</th>
+          <th scope="col">絶対パス</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">学習専用ルート</th>
+          <td><code>/srv/ai/training/ruri-rocm</code></td>
+        </tr>
+        <tr>
+          <th scope="row">仮想環境</th>
+          <td><code>/srv/ai/training/ruri-rocm/.venv</code></td>
+        </tr>
+        <tr>
+          <th scope="row">受領キット原本とデータ</th>
+          <td><code>/srv/ai/training/ruri-rocm/received/ruri_finetune_kit</code></td>
+        </tr>
+        <tr>
+          <th scope="row">モデル</th>
+          <td><code>/srv/ai/training/ruri-rocm/models/ruri-v3-reranker-310m-bb46934ee9ed09f850b9fcff17501b3ef7ddb2b3</code></td>
+        </tr>
+        <tr>
+          <th scope="row">キャッシュ</th>
+          <td><code>/srv/ai/training/ruri-rocm/cache</code></td>
+        </tr>
+        <tr>
+          <th scope="row">上位6層の実験出力</th>
+          <td><code>/srv/ai/training/ruri-rocm/outputs/kit-top6</code></td>
+        </tr>
+        <tr>
+          <th scope="row">全層の実験出力</th>
+          <td><code>/srv/ai/training/ruri-rocm/outputs/kit-full</code></td>
+        </tr>
+        <tr>
+          <th scope="row">検証記録とハッシュ</th>
+          <td><code>/srv/ai/training/ruri-rocm/reports</code></td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      <code>env.sh</code
+      >がHF、datasets、Torch、uv、Pythonのキャッシュ先を固定する。
+      <code>RURI_TRAIN_ROOT</code
+      >で専用ルートを変更できるが、ソース内への設定は拒否する。
+      <code>setup.sh</code>は外部ルートがGit worktreeである場合も拒否する。
+      モデル取得・キット展開・学習の開始はそれぞれ別コマンドであり、環境構築だけでは実験は始まらない。
+    </p>
+  </section>
+  <section id="dependencies">
+    <h2>固定した環境</h2>
+    <table>
+      <caption>
+        このホストで確認したバージョン
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">要素</th>
+          <th scope="col">値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">OS / Python</th>
+          <td>Ubuntu 26.04.1 LTS / CPython 3.12.14</td>
+        </tr>
+        <tr>
+          <th scope="row">PyTorch</th>
+          <td><code>2.13.0+rocm10.0.0</code>、AMD公式gfx1151用device extra</td>
+        </tr>
+        <tr>
+          <th scope="row">ROCm SDK / torch.version.hip</th>
+          <td>
+            <code>10.0.0</code> /
+            <code>7.15.26333</code>
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Transformers</th>
+          <td><code>4.57.6</code>、受領キットの4.48以上5未満に適合</td>
+        </tr>
+        <tr>
+          <th scope="row">Sentence Transformers</th>
+          <td><code>5.7.0</code></td>
+        </tr>
+        <tr>
+          <th scope="row">datasets / accelerate / PEFT</th>
+          <td>
+            <code>4.8.5</code> /
+            <code>1.15.0</code> /
+            <code>0.21.2</code>
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">モデルrevision</th>
+          <td><code>bb46934ee9ed09f850b9fcff17501b3ef7ddb2b3</code></td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      <code>pyproject.toml</code
+      >と<code>uv.lock</code>で依存を固定し、<code>uv sync --locked</code>で構築する。
+      AMD依存は明示した公式index <code>https://stable.repo.amd.com/rocm/whl-next/</code>から取得し、
+      その他のPython依存はPyPIから取得する。全65パッケージの依存整合検査は成功した。
+      システムのROCmや既存サービスの仮想環境に対してパッケージ追加は行わない。
+    </p>
+    <p>
+      AttentionはPyTorch SDPAのmath backendを選び、外部FlashAttentionとtorch.compileに依存しない。
+      GPU実行の指定はROCmでも<code>cuda</code>である。学習キットの既定をGPU必須とし、CPU使用は明示指定する。
+      モデルとTokenizerは事前取得した固定revisionをローカルから読み込み、remote codeは許可しない。
+    </p>
+    <p>
+      確認資料はAMD公式の<code>https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html</code>と、
+      提供者のモデルカード<code>https://huggingface.co/cl-nagoya/ruri-v3-reranker-310m</code>である。
+      バージョンと実行可否はこのホスト上の検証記録を根拠とする。
+    </p>
+  </section>
+  <section id="kit">
+    <h2>受領キットの扱い</h2>
+    <p>
+      <code>ruri_finetune_kit.zip</code>のSHA-256は
+      <code>2f5cca6063d51dcc2c8c0acecb4ea7f07b86435543d798d91579b94ca8f431b0</code>。
+      展開前にパス、サイズ、symlinkを確認した。展開後の入力は5,550,310 bytesで、
+      12本の学習ペアファイル、394行の評価入力、34枚の候補カードを含む。
+      各学習ファイルの件数がmanifestと一致し、ペアの列と0/1ラベル、候補カード参照、評価IDの一意性を確認した。
+      READMEのdev 177件・test
+      217件という分割説明は提供者の記録であり、rows自体にはsplit列や正解ラベルがない。
+    </p>
+    <p>
+      <code>kit/</code>には受領したREADME・依存一覧・実行コードを配置し、
+      原本は外部のreceivedディレクトリに保持した。学習・スコア処理には、固定モデルの読込み、
+      データと出力の外部配置、GPU指定、SDPA設定、設定記録、完了JSONのatomic書込みを追加した。
+      元の学習条件は上位6層とfinal_normと分類ヘッド、FP32、AdamW、lr 2e-5、weight decay 0.01、 batch
+      16、2 epoch、BCE、最大256 tokens、元のwarmupとlinear decayである。 スコア処理の最大512
+      tokens、本文先頭400文字、sigmoid、カード順、JSON形式を保つ。
+      BF16の確認は別の能力検査であり、キットの既定学習条件には混ぜない。
+    </p>
+    <p>
+      一括実行は完了したscores.jsonをスキップする。中断したepochの途中からのoptimizer復元には対応しない。
+      <code>FULL=1</code>の出力は上位6層の実験と別ディレクトリへ保存する。
+      <code>results.tgz</code
+      >は各実験ディレクトリ内に作り、zs.json、scores.json、meta.jsonだけを含める。
+      キット内の実験実施・Boxへの返送手順は提供資料として扱い、今回の環境準備を越える実行権限とは解釈しない。
+    </p>
+  </section>
+  <section id="commands">
+    <h2>利用と再構築</h2>
+    <p>
+      以下はリポジトリルートから実行する。現在のホストでは環境、データ、モデルの準備が完了している。
+    </p>
+    <pre><code>training/ruri/run.sh smoke.py
+
+# 学習を開始するときの最優先条件（k=10、実発話、seed 0/1/2）
+KS=10 SEEDS="0 1 2" bash training/ruri/kit/run_all.sh</code></pre>
+    <p>新しい外部ルートに再構築する場合は、uvとPython 3.12、GPUへのアクセス権が必要である。</p>
+    <pre><code>export RURI_TRAIN_ROOT=/srv/ai/training/ruri-rocm
+bash training/ruri/setup.sh
+training/ruri/run.sh import_kit.py /absolute/path/to/ruri_finetune_kit.zip
+training/ruri/run.sh prepare_model.py
+training/ruri/run.sh smoke.py</code></pre>
+    <p>個別実行は次のとおり。run.shからのスクリプト相対パスはtraining/ruriを基準に解決する。</p>
+    <pre><code>training/ruri/run.sh kit/train.py \
+  --pairs /srv/ai/training/ruri-rocm/received/ruri_finetune_kit/pairs/k10-real-s0.jsonl \
+  --seed 0 --out /srv/ai/training/ruri-rocm/outputs/manual-k10-real-s0
+training/ruri/run.sh kit/score.py \
+  /srv/ai/training/ruri-rocm/outputs/manual-k10-real-s0 \
+  /srv/ai/training/ruri-rocm/outputs/manual-k10-real-s0/scores.json</code></pre>
+    <p>対話操作では次のように有効化できる。データや学習結果は外部ルートへ保存する。</p>
+    <pre><code>source training/ruri/env.sh
+source "$UV_PROJECT_ENVIRONMENT/bin/activate"</code></pre>
+  </section>
+  <section id="verification">
+    <h2>実機確認と限界</h2>
+    <p>
+      GPUは<code>AMD Radeon 8060S Graphics / gfx1151</code>、PyTorchから見える共有メモリーは100 GiB。
+      rocm-smiの固定VRAM表示2 GiBだけを学習容量とは扱わない。
+      GPUリソースは既存Providerと共有しているため、本実験の実行時にはその時点の空き容量と競合を確認する。
+      この検証はLARMの稼働プロファイルやバックエンドを停止・変更せず行った。
+    </p>
+    <p>
+      小さなLinear層でBF16 GEMM・backward・AdamWを確認した。
+      続いて実Rerankerで合成入力のみを使い、batch 16、256
+      tokens、上位6層など57,224,449パラメーターを対象に、 FP32とBF16
+      autocastで各1回重み更新した。上位層の重み変化、凍結した先頭層の勾配なし・重み不変、
+      有限なlossと勾配、16件のスコア推論を検査して成功した。
+      初回検証は約7.9秒、PyTorchの最大割当は3,674,594,816 bytes（約3.42 GiB）。
+      初回のTriton補助モジュール構築時にはCマクロの再定義warningが出たが、実行は成功した。
+    </p>
+    <p>
+      キットのtrain.pyでも別の合成2例を1 epochだけ実行し、外部のoutputs/smoke-kitに保存したモデルを
+      score.pyで再読込みして、2件のJSONスコアを生成した。Tokenizerの保存前後で内部定義と日本語・英語・
+      改行・絵文字を含む入力のtoken IDが一致した。Transformers
+      4.57の大語彙Tokenizerに対するMistral誤検出を
+      避けるためfix_mistral_regex=Falseを明示し、RuriのSentencePiece設定を保持する。
+      reports/kit-cli-smoke.jsonに検査結果を保存した。これは検査専用の重みであり実験候補には含めない。
+      一括実行についても完了ランのスキップ、全層・上位6層の保存先分離、元キットと同じruns配下のarchive構造、
+      ソース内への状態配置の拒否を検査した。
+    </p>
+    <p>
+      外部reportsの<code>runtime-smoke.json</code>、<code>ruri-smoke.json</code>に実機結果、
+      <code>model-manifest.json</code
+      >と<code>kit-manifest.json</code>に取得物のSHA-256を保存した。
+      この検査は実行能力の確認であり、提供データの学習結果、精度評価、全層学習の容量や速度の保証ではない。
+    </p>
+  </section>
+  <section id="hosted-model-relationship">
+    <h2>ホスト済みRuriとの違いと採用判断</h2>
+    <p>
+      2026-11-03 JSTに稼働サービスのhealthと設定を確認した。 ruri-user-intent
+      Profileのsystem-oneはsystem-one-ruri route、ruri-system-one runtime、
+      ruri-system-one.serviceへ解決する。実サービスのhealthではruri-v3-30mのrevision
+      <code>24899e5de370b56d179604a007c0d727bf144504</code>をCPUExecutionProviderで使用し、 Encoder
+      sessionは1個、emとinの両方が公開されていた。
+      これは今回追加学習したruri-v3-reranker-310mとは別の学習済みモデルである。
+    </p>
+    <table>
+      <caption>
+        用途が異なるため、パラメーター数だけでは置換の適否を決められない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">入力と出力</th>
+          <th scope="col">確認した状態</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">ホスト済みruri-v3-30m</th>
+          <td>
+            発話からrequest・chat・followup・noise・incompleteの5分類、および別headによる話し方6分類
+          </td>
+          <td>CPU ONNX、1 Encoderを共有、稼働中</td>
+        </tr>
+        <tr>
+          <th scope="row">今回のruri-v3-reranker-310m</th>
+          <td>
+            発話と候補ツールカードの組から適合スコアを返す。会話発話はツール候補に対する負例として学習。
+          </td>
+          <td>オフライン学習・スコア生成・配布物検証まで完了</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      既存の意図分類データは<code>/srv/ai/benchmarks/user-intent/received-2026-10-29/intent-dataset-2026-10-29/</code>に存在した。
+      train.jsonlは1,084件、eval.jsonlは270件で、text・previous_agent・5分類ラベルを含む。
+      既存の話し方学習の記録と成果物も別に存在する。
+      今回のツールReranker学習だけでは、意図5分類や話し方6分類の出力契約を満たすことは検証していない。
+    </p>
+    <p>
+      採用判断は用途ごとに行う。ツール選択では今回のRerankerを別候補として評価する。
+      意図分類を改善する場合は既存の分類データを用いて用途に合うモデルとheadを学習し、
+      現行と同じ入力・分割・ラベルで比較する。話し方分類はさらに別の学習・評価が必要である。
+      前回の意図分類evalは開発比較に複数回使用済みなので、最終採用の判断には独立した新しい評価データも必要になる。
+      精度に加え、APIの互換性、推論時間、CPU/GPU使用量、ほかのProviderとの競合を確認してから採用を決める。
+      モデルの大きさや今回の学習lossだけを根拠に、既存サービスより良いと結論しない。
+    </p>
+  </section>
+</article>

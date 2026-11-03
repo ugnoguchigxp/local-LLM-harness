@@ -8,6 +8,7 @@ import {
   personalStateSubjectDigest,
   resolveAgentAudienceBaseUrl,
   systemOneAgentProviderDescriptorSchema,
+  systemOneApiInfo,
   visualPerceptionAgentProviderDescriptorSchema,
   type AgentAudience,
   type AgentConnectionCatalog,
@@ -264,6 +265,7 @@ export class AgentConnectionController {
           providers: profile.providers.map((provider) => ({
             name: provider.name,
             ...(provider.description ? { description: provider.description } : {}),
+            ...(systemOneApiInfo(provider.publicModel) ? { api: systemOneApiInfo(provider.publicModel) } : {}),
             capability: provider.capability,
             supportedCapabilities: provider.supportedCapabilities,
             protocol: provider.protocol,
@@ -805,6 +807,8 @@ export class AgentConnectionController {
       if (provider.protocol === "larm.system-one.v1") {
         return {
           name: provider.name,
+          ...(provider.description ? { description: provider.description } : {}),
+          ...(systemOneApiInfo(provider.publicModel) ? { api: systemOneApiInfo(provider.publicModel) } : {}),
           capability: systemOneAgentProviderDescriptorSchema.shape.capability.parse(provider.capability),
           apiStyle: "larm-system-one" as const,
           protocol: "larm.system-one.v1" as const,
@@ -1384,6 +1388,7 @@ export class AgentConnectionController {
           endpoint: agentProviderEndpoint(provider.protocol),
           model: provider.publicModel,
           ...(startupPolicy ? { startupPolicy } : {}),
+          ...(systemOneApiInfo(provider.publicModel) ? { api: systemOneApiInfo(provider.publicModel) } : {}),
           ...(provider.embeddingSpace ? { embeddingSpace: provider.embeddingSpace } : {}),
           ...(provider.contextWindow ? { contextWindow: provider.contextWindow } : {}),
         ...(provider.chatInput ? { chatInput: this.publicChatInput(provider.chatInput) } : {}),

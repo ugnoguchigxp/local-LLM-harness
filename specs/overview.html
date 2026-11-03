@@ -358,6 +358,85 @@
           </td>
           <td>2026-10-29 現状確認・設計案。学習とAPI追加は未実施。</td>
         </tr>
+        <tr data-kind="decision" data-state="current" data-domain="ruri-rocm-training-environment">
+          <th scope="row">
+            <a href="./ruri-rocm-training-environment-2026-11-03.html"
+              >Ruri ROCm追加学習環境と受領キットの分離</a
+            >
+          </th>
+          <td>
+            専用環境、受領キット、外部データと出力の配置、固定依存と実機検証。<small
+              >分類: <code>decision</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-rocm-training-environment</code></small
+            >
+          </td>
+          <td>2026-11-03 環境準備・実モデル検証完了。追加学習は別の実験記録で管理。</td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="ruri-context-provider-api">
+          <th scope="row">
+            <a href="./ruri-context-provider-deployment-2026-11-03.html"
+              >FP32 Ruri文脈判定ProviderとEumenes向けAPIの配備</a
+            >
+          </th>
+          <td>
+            追加学習済みFP32
+            Ruriを常駐させ、Eumenesのdiscovery・接続・claimへAPI情報を付ける。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-context-provider-api</code></small
+            >
+          </td>
+          <td>2026-11-03 配備前の実装・検証中。オンライン学習なし。</td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="ruri-provider-resident-memory">
+          <th scope="row">
+            <a href="./ruri-provider-resident-memory-2026-11-03.html"
+              >Ruriの文脈判定・表情判定を常駐させる場合のメモリ実測</a
+            >
+          </th>
+          <td>
+            GPU RerankerとCPU表情判定を同時にロードし、常駐予算と再ロードの遅延を測定。<small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-provider-resident-memory</code></small
+            >
+          </td>
+          <td>
+            2026-11-03 FP32/FP16比較済み。全体の削減は概算0.3〜0.4
+            GB、最上位394件一致。接続変更は未実施。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="ruri-reranker-conversation20">
+          <th scope="row">
+            <a href="./ruri-reranker-conversation20-2026-11-03.html"
+              >Ruri Reranker 会話発話を10種類から20種類に増やす追加学習</a
+            >
+          </th>
+          <td>
+            会話発話だけを既存の学習用データから倍増し、元モデルから3 seedを比較学習する。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-reranker-conversation20</code></small
+            >
+          </td>
+          <td>2026-11-03 会話10→20種類、3 seedの学習・スコア検証完了。前回の結果は保持。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="ruri-reranker-k10-finetune">
+          <th scope="row">
+            <a href="./ruri-reranker-k10-finetune-2026-11-03.html"
+              >Ruri Reranker 各ツール最大10件の追加学習</a
+            >
+          </th>
+          <td>
+            k10-real、seed 0・1・2の条件、スコアと学習済みモデルのZIP返却。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-reranker-k10-finetune</code></small
+            >
+          </td>
+          <td>2026-11-03 3 seedの学習・スコア生成完了。精度は正解ラベル未受領のため未算出。</td>
+        </tr>
         <tr data-kind="evidence" data-state="current" data-domain="ruri-user-intent-training">
           <th scope="row">
             <a href="./ruri-user-intent-training-2026-10-29.html"

@@ -1,0 +1,43 @@
+[project]
+name = "ruri-rocm-training"
+version = "0.1.0"
+description = "Isolated ROCm fine-tuning environment for Ruri v3 reranker"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "torch[device-gfx1151]==2.13.0+rocm10.0.0",
+  # Declare AMD's transitive packages explicitly so uv sources stay on AMD.
+  "rocm[libraries,device-gfx1151]==10.0.0",
+  "rocm-sdk-core==10.0.0",
+  "rocm-sdk-libraries==10.0.0",
+  "rocm-sdk-device-gfx1151==10.0.0",
+  "amd-torch-device-gfx1151==2.13.0+rocm10.0.0",
+  "amd-torch-device-gfx115x==2.13.0+rocm10.0.0",
+  "triton==3.8.0+git4cff872c.rocm10.0.0",
+  "transformers==4.57.6",
+  "sentence-transformers>=5.1,<6",
+  "datasets>=4,<5",
+  "accelerate>=1.10,<2",
+  "peft>=0.17,<1",
+  "sentencepiece>=0.2,<0.3",
+  "protobuf>=6,<7",
+  "scikit-learn>=1.7,<2",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+[[tool.uv.index]]
+name = "amd-rocm"
+url = "https://stable.repo.amd.com/rocm/whl-next/"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "amd-rocm" }
+rocm = { index = "amd-rocm" }
+rocm-sdk-core = { index = "amd-rocm" }
+rocm-sdk-libraries = { index = "amd-rocm" }
+rocm-sdk-device-gfx1151 = { index = "amd-rocm" }
+amd-torch-device-gfx1151 = { index = "amd-rocm" }
+amd-torch-device-gfx115x = { index = "amd-rocm" }
+triton = { index = "amd-rocm" }

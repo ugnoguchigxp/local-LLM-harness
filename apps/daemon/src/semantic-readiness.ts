@@ -13,6 +13,8 @@ import {
   type Registry,
   type SystemOneRequest,
   isRouterModel,
+  RURI_CONTEXT_MODEL,
+  systemOneApiInfo,
 } from "@larm/core";
 import type { ControlPlane } from "./controller";
 import type { ExecutionGate } from "./execution-gate";
@@ -35,6 +37,7 @@ const JSON_LIMIT = 65_536;
 type ProbeFormat = "json" | "sse" | "default" | "query" | "passage";
 
 function systemOneProbe(model: string, capability: string): SystemOneRequest {
+  if (model === RURI_CONTEXT_MODEL) return systemOneApiInfo(model)!.requestExample as SystemOneRequest;
   if (isRouterModel(model)) {
     return { model, state: { text: "明日の天気を教えてください。", previous_user: "", previous_agent: "" }, questions: { route: {
       type: "choice", instructions: "利用者の発言をどこへ渡すか選んでください",

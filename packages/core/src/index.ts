@@ -65,6 +65,7 @@ export * from "./protocol";
 export * from "./embedding";
 export * from "./system-one";
 export * from "./system-one-router";
+export * from "./ruri-context";
 export * from "./visual-perception";
 export * from "./speech-segmentation";
 export * from "./openai-audio";

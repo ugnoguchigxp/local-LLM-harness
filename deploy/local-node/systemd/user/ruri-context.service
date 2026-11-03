@@ -1,0 +1,29 @@
+[Unit]
+Description=LARM resident Ruri FP32 context scoring provider
+After=local-fs.target
+
+[Service]
+Type=simple
+WorkingDirectory=/srv/ai/apps/larm-current/apps/ruri-context
+Environment=HOME=/srv/ai/cache
+Environment=XDG_CACHE_HOME=/srv/ai/cache
+Environment=HF_HUB_OFFLINE=1
+Environment=TRANSFORMERS_OFFLINE=1
+Environment=HF_HUB_DISABLE_TELEMETRY=1
+Environment=TOKENIZERS_PARALLELISM=false
+Environment=OMP_NUM_THREADS=2
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=RURI_CONTEXT_MODEL_ROOT=/srv/ai/models/ruri-context-conv20-s0-fp32-v1
+ExecStart=/srv/ai/apps/ruri-context-runtime/.venv/bin/python -m uvicorn context_api:app --host 127.0.0.1 --port 8099 --workers 1 --no-access-log
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=90
+TimeoutStopSec=90
+LimitNOFILE=65535
+UMask=0077
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=default.target

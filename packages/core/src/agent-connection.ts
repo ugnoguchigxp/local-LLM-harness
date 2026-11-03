@@ -1,4 +1,5 @@
 import { resourceErrorFields } from "./resource-errors";
+import { systemOneApiInfoSchema } from "./ruri-context";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -757,6 +758,7 @@ export const publicAgentProfileListV3Schema = z.object({
     providers: z.array(z.object({
       name: agentIdentifierSchema,
       description: z.string().min(1).max(4096).optional(),
+      api: systemOneApiInfoSchema.optional(),
       capability: agentIdentifierSchema,
       supportedCapabilities: z.array(agentIdentifierSchema).min(1).max(32),
       protocol: runtimeProtocolSchema,
@@ -847,6 +849,7 @@ export const publicAgentProfileListV3Schema = z.object({
 
 export const publicAgentConnectionProviderSchema = z.object({
   name: agentIdentifierSchema,
+  api: systemOneApiInfoSchema.optional(),
   capability: agentIdentifierSchema,
   supportedCapabilities: z.array(agentIdentifierSchema).min(1).max(32),
   protocol: runtimeProtocolSchema,
@@ -1127,6 +1130,8 @@ export const embeddingAgentProviderDescriptorSchema = z.object({
 
 export const systemOneAgentProviderDescriptorSchema = z.object({
   name: agentIdentifierSchema,
+  description: z.string().min(1).max(4096).optional(),
+  api: systemOneApiInfoSchema.optional(),
   capability: z.enum(["decision.system-one", "decision.game", "decision.general"]),
   apiStyle: z.literal("larm-system-one"),
   protocol: z.literal("larm.system-one.v1"),

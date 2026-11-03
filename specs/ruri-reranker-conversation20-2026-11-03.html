@@ -1,0 +1,243 @@
+<article lang="ja">
+  <h1>Ruri Reranker 会話発話を10種類から20種類に増やす追加学習</h1>
+  <p>
+    2026-11-03 JST。会話用の学習を倍に増やす依頼を受け、会話発話を各seedで10種類から20種類へ増やす。
+    <a href="./ruri-reranker-k10-finetune-2026-11-03.html">前回の各ツール最大10件の学習</a
+    >を比較対象として保持し、
+    共通の元モデルから同じ設定で3本を学習した。実行結果と返却物を以下へ記録する。
+  </p>
+  <section id="meaning">
+    <h2>会話データの意味と出所</h2>
+    <p>
+      受領キットではconversation.respondの発話にツールカードの正例を付けず、候補ツールとの組を負例にする。
+      したがって今回増やすのは会話文の生成能力ではなく、会話発話に対してツールを選ばないためのReranker学習である。
+      同じ発話の複製による重み付けではなく、異なる会話発話の種類を2倍にする。
+    </p>
+    <p>
+      元のk10-real-s0・s1・s2では、同じqでまとめた全ペアが負例の群が各10種類あり、
+      manifestのconversation.respond件数10と一致する。3 seedの和集合は22種類で、
+      ほかのツールの正例に現れるqとは重ならない。同じ会話qが複数seedにある場合も負例の組が一致した。
+      各qは対応seedのtrain_idsとrowsの本文先頭400文字を照合して、既存の学習出所を確認した。
+      rowsから新しい学習本文やラベルを採取していない。
+    </p>
+    <p>
+      各seedの元の10種類を保持し、残る12種類からrandom.Random(seed)で10種類を抽出して、
+      元の学習ファイルに存在した負例ペアをそのまま追加する。元の全ペアを順序も含めて先頭に保持する。
+      正例の追加、負例の再生成、正解カードの変更、未ラベルのtest入力の利用は行わない。
+    </p>
+    <table>
+      <caption>
+        倍増する単位は異なる会話qの数。候補数が6件または7件のため、負例ペア数の比率は厳密な2倍ではない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">seed</th>
+          <th scope="col">会話q</th>
+          <th scope="col">会話負例ペア</th>
+          <th scope="col">全ペア</th>
+          <th scope="col">正例</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">0</th>
+          <td>10→20</td>
+          <td>70→139</td>
+          <td>742→811</td>
+          <td>95</td>
+        </tr>
+        <tr>
+          <th scope="row">1</th>
+          <td>10→20</td>
+          <td>69→139</td>
+          <td>743→813</td>
+          <td>95</td>
+        </tr>
+        <tr>
+          <th scope="row">2</th>
+          <td>10→20</td>
+          <td>69→139</td>
+          <td>740→810</td>
+          <td>95</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      外部保存先<code>/srv/ai/training/ruri-rocm/data/conversation20/</code>のmanifest.jsonに、
+      元の件数、追加したqのhash、出所のseedとtrain ID、元ペアと派生ペアのSHA-256を記録した。
+      prepare_conversation20.pyが生成し、元データのhash一致、元ペアの完全保持、会話20種類、追加分が負例のみであることを検査した。
+    </p>
+  </section>
+  <section id="recipe">
+    <h2>学習と比較の条件</h2>
+    <p>
+      cl-nagoya/ruri-v3-reranker-310m、revision
+      <code>bb46934ee9ed09f850b9fcff17501b3ef7ddb2b3</code>を各seedの初期値とする。
+      前回checkpointへさらにepochを足す方式ではなく、データ構成を変えて元モデルから学習し直す比較である。
+      前回のモデル・スコア・ZIPは上書きしない。
+    </p>
+    <p>
+      上位6層・final_norm・分類ヘッド57,224,449パラメーター、FP32、AdamW、lr 2e-5、weight decay
+      0.01、 BCE、batch 16、最大256 tokens、2 epoch、seed 0・1・2、SDPA mathを維持する。
+      全ペア数が増えるため各epochは51 step、合計102
+      stepとなり、元のLambdaLR式でwarmupの分母は10になる。
+      評価入力は同じ394件・2,758候補ペア、本文先頭400文字、最大512 tokens、sigmoid。
+      同じ元モデルの比較用zs.jsonは前回の検証済みファイルを再利用する。
+    </p>
+    <pre><code>training/ruri/run.sh prepare_conversation20.py
+bash training/ruri/run_conversation20.sh
+training/ruri/run.sh package_results.py --conversation20</code></pre>
+  </section>
+  <section id="results">
+    <h2>結果と限界</h2>
+    <table>
+      <caption>
+        meta.jsonに保存した学習結果。時間は学習ループの実測で、モデル読込み・保存・スコア生成を含まない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">seed</th>
+          <th scope="col">1 epoch目loss</th>
+          <th scope="col">2 epoch目loss</th>
+          <th scope="col">学習時間</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">0</th>
+          <td>0.2985</td>
+          <td>0.1643</td>
+          <td>82.8秒</td>
+        </tr>
+        <tr>
+          <th scope="row">1</th>
+          <td>0.3038</td>
+          <td>0.1717</td>
+          <td>83.3秒</td>
+        </tr>
+        <tr>
+          <th scope="row">2</th>
+          <td>0.3012</td>
+          <td>0.1707</td>
+          <td>84.3秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      正解ラベルを受領していないため、独立testでの会話判定精度、ツールへの誤振り分け率、
+      最良seedの選択は行わない。学習lossや予測の変化だけから、会話判定の改善が実証されたとは結論しない。
+      394件は提供者説明上dev 177件とtest 217件を含み、全件が未見の評価入力ではない。
+      前回とは学習データの構成が異なるため、学習lossの単純比較でも改善を判定できない。
+    </p>
+    <p>
+      3本とも全394件のスコア生成と、ID・候補集合・スコアの有限性と範囲の検査に成功した。
+      全重みの有限性と形状、凍結部分の完全一致、上位6層それぞれと分類ヘッドの更新も確認した。
+      各seedの新checkpointは前回のcheckpointと異なり、派生データは増量manifestのhashと一致した。
+    </p>
+  </section>
+  <section id="delivery">
+    <h2>保存と返却</h2>
+    <p>
+      実験出力は<code>/srv/ai/training/ruri-rocm/outputs/kit-top6-conversation20/runs/</code>に、
+      k10-real-conv20-s0・s1・s2として保存する。
+      返却先は<code>/srv/ai/training/ruri-rocm/outputs/delivery-conversation20-20261103/</code>。
+      ruri-conversation20-results.zipは新条件のスコア・実行記録と前回の比較用スコア・実行記録、
+      データ増量manifest、再現コード、固定依存、取得物hashを含む。
+      ruri-conversation20-models.zipにはさらに3本の完全な学習済みモデルとTokenizerを含める。
+    </p>
+    <p>
+      package_results.pyが条件、派生データのhash、全重みの有限性・形状・凍結部分の完全一致、
+      上位6層それぞれと分類ヘッドの更新、前回checkpointとは異なること、全394件のID・候補・スコア範囲を検査する。
+      ZIP全メンバーのCRCと一覧、ZIP自体のSHA-256も検証する。 データ・重み・ZIPはGit
+      worktree外に置き、ソースにはコードとこの記録を残す。
+    </p>
+    <table>
+      <caption>
+        作成後に全メンバーのCRCと一覧を検証したZIP
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">ファイル</th>
+          <th scope="col">サイズ</th>
+          <th scope="col">SHA-256</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">ruri-conversation20-results.zip</th>
+          <td>346,122 bytes</td>
+          <td><code>3835a02e7434812741032f2a891474dde9e6f21faf638f58d027ec6d77fc5b14</code></td>
+        </tr>
+        <tr>
+          <th scope="row">ruri-conversation20-models.zip</th>
+          <td>2,429,598,430 bytes</td>
+          <td><code>f63a55602a1546cd8fd2344d630feaa6d5751cc62c2aad3662dcd0147cc87c40</code></td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      <code>/srv/ai/training/ruri-rocm/reports/conversation20-delivery.json</code>と返却先のSHA256SUMSにも検証結果を保存した。
+      比較対象の前回の学習済みモデル、スコア、ZIPはそのまま保持した。
+    </p>
+  </section>
+  <section id="compact-delivery">
+    <h2>更新された重みだけの軽量配布</h2>
+    <p>
+      完全版ZIPの2.43 GBが大きいため、学習による更新部分だけを返却する依頼に対応した。
+      共通の元モデルを同梱せず、更新された41テンソル・57,224,449パラメーターだけを
+      元モデルのFP32ビット列とのXOR差分として保存し、byte planeごとに並べ替えてZIP圧縮した。 LoRA
+      adapterへの変換や量子化は行っておらず、重みの値を失わない可逆形式である。
+    </p>
+    <table>
+      <caption>
+        軽量版の実測サイズ。3本まとめても完全版に対して約81%縮小。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">ファイル</th>
+          <th scope="col">bytes</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">ruri-conversation20-s0-delta.zip</th>
+          <td>153,708,372</td>
+        </tr>
+        <tr>
+          <th scope="row">ruri-conversation20-s1-delta.zip</th>
+          <td>153,198,785</td>
+        </tr>
+        <tr>
+          <th scope="row">ruri-conversation20-s2-delta.zip</th>
+          <td>153,569,460</td>
+        </tr>
+        <tr>
+          <th scope="row">ruri-conversation20-all-deltas.zip</th>
+          <td>460,477,059</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      保存先は<code>/srv/ai/training/ruri-rocm/outputs/delivery-conversation20-deltas-20261103/</code>。
+      各seedのZIPにはdelta.json、変更ビット列、学習済みsafetensorsの元ヘッダー、
+      config・Tokenizer・スコアなどの補助ファイル、restore.py、requirements.txt、README.htmlを含めた。
+      all-deltas.zipは3つのseed別ZIPを含み、必要な1本だけを個別に受け取ることもできる。
+    </p>
+    <p>
+      復元にはcl-nagoya/ruri-v3-reranker-310mのrevision
+      <code>bb46934ee9ed09f850b9fcff17501b3ef7ddb2b3</code>の元model.safetensorsが必要。 Python
+      3.11以上、numpy、safetensorsを使う。seed別ZIPを展開したディレクトリから次のように実行する。
+      --outには空のディレクトリを指定し、--baseへは前回の学習済みモデルではなく元モデルを指定する。
+    </p>
+    <pre><code>python -m pip install -r requirements.txt
+python restore.py --base /path/to/original-model --out /path/to/restored-model</code></pre>
+    <p>
+      package_deltas.pyで作成し、3つのZIPそれぞれを実際に展開してrestore_delta.pyで完全なモデルを復元した。
+      復元したmodel.safetensorsは各seedの元の学習済みファイルとSHA-256が完全一致し、
+      config・Tokenizerなどの補助ファイルのhashも一致した。ZIPのCRC検査も成功した。
+      復元時にも元モデル、差分、出力のhashを検査する。重みファイルがbyte単位で同一なので、精度低下を伴う配布形式ではない。
+      検証結果とZIPのSHA-256は<code>/srv/ai/training/ruri-rocm/reports/conversation20-deltas.json</code>に保存した。
+      今回の主返却物をこの軽量形式とし、完全版モデルと元の検証記録は保持する。
+    </p>
+  </section>
+</article>

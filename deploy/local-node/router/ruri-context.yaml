@@ -1,0 +1,40 @@
+agentProfile:
+  description: Eumenes文脈判定。追加学習したRuri 310MをFP32・ROCmで常駐。候補ツールとの関連度を返す。会話へ戻す閾値は未校正。
+  providers:
+    - name: system-one
+      capability: decision.system-one
+      route: system-one-ruri-context
+      publicModel: eumenes-ruri-context-v1
+      publishModel: false
+      readiness: system-one
+      description: larm.system-one.v1の文脈判定API。POST /v1/systemone。state={text}のみ、最大400文字。questionsはchoiceのみ、最大8問・合計128候補、criteriaは名前からカード説明への対応。scenario=tool-routing-v1、network=ruri-conv20-s0-fp32-v1（省略可）。512 tokens超は400。最新発話とカード説明を直接採点し、履歴やinstructionsをモデル入力へ加えない。独立scoresと候補間probabilitiesを返すが、校正済み確率やツール実行の許可ではない。会話へ戻す閾値は利用側で評価する。model・endpoint・credential・apiの仕様と例はclaimから取得する。オンライン学習なし。
+route:
+  capabilities: [decision.system-one]
+  explicitOnly: true
+  candidates:
+    - runtime: ruri-context
+      purpose: primary
+runtime:
+  artifacts: [ruri-context-conv20-s0-fp32-v1]
+  capability: [decision.system-one]
+  protocol: larm.system-one.v1
+  backend: systemd
+  node: local-node
+  policy:
+    class: preferred
+    lifecycle: managed
+    warm:
+      minInstances: 1
+      idleTtlSeconds: 60
+  resources:
+    estimatedMemoryGB: 4
+    maxConcurrentAllocations: 4
+    maxConcurrentRequests: 1
+    maxQueuedRequests: 4
+    queueTimeoutMs: 100
+  deployment:
+    scope: user
+    service: ruri-context.service
+    healthPort: 8099
+    healthPath: /health
+    endpoint: http://127.0.0.1:8099

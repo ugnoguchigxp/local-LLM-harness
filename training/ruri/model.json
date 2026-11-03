@@ -1,0 +1,6 @@
+{
+  "model_id": "cl-nagoya/ruri-v3-reranker-310m",
+  "revision": "bb46934ee9ed09f850b9fcff17501b3ef7ddb2b3",
+  "attention_implementation": "sdpa",
+  "reference_max_length": 512
+}

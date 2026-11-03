@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isRouterModel, routerCriteriaSchema, routerExtractSchema, routerStateSchema } from "./system-one-router";
+import { RURI_CONTEXT_MODEL, RURI_CONTEXT_NETWORK, RURI_CONTEXT_SCENARIO, ruriContextStateSchema, ruriContextCriteriaSchema } from "./ruri-context";
 
 const questionIdSchema = z.string().min(1).max(128)
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
@@ -35,6 +36,8 @@ const systemOneImageSchema = z.string().max(2_800_000)
 
 export const systemOneRequestSchema = z.object({
   model: questionIdSchema,
+  scenario: z.string().min(1).max(128).optional(),
+  network: z.string().min(1).max(128).optional(),
   state: z.union([
     z.string().min(1).max(50_000),
     z.record(z.string(), z.unknown()),
@@ -48,6 +51,20 @@ export const systemOneRequestSchema = z.object({
     .refine((questions) => Object.keys(questions).length > 0, "at least one question is required")
     .refine((questions) => Object.keys(questions).length <= 64, "at most 64 questions are allowed"),
 }).strict().superRefine((request, context) => {
+  if (request.model === RURI_CONTEXT_MODEL) {
+    if (!ruriContextStateSchema.safeParse(request.state).success || request.images || request.adapter || request.questionSet
+      || (request.scenario !== undefined && request.scenario !== RURI_CONTEXT_SCENARIO)
+      || (request.network !== undefined && request.network !== RURI_CONTEXT_NETWORK)) {
+      context.addIssue({ code: "custom", message: "Ruri requires latest text and a registered scenario/network" });
+    }
+    const questions = Object.values(request.questions);
+    if (questions.length > 8 || questions.reduce((sum, q) => sum + Object.keys(q.criteria ?? {}).length, 0) > 128
+      || questions.some(q => q.type !== "choice" || !ruriContextCriteriaSchema.safeParse(q.criteria).success)) {
+      context.addIssue({ code: "custom", message: "Ruri requires at most eight choices and 128 total criteria" });
+    }
+  } else if (request.scenario !== undefined || request.network !== undefined) {
+    context.addIssue({ code: "custom", message: "scenario/network require the Ruri context model" });
+  }
   if (isRouterModel(request.model)) {
     if (!routerStateSchema.safeParse(request.state).success || request.images || request.adapter || request.questionSet) {
       context.addIssue({ code: "custom", path: ["state"], message: "router requires bounded text, previous_agent and previous_user only" });
@@ -57,7 +74,7 @@ export const systemOneRequestSchema = z.object({
         context.addIssue({ code: "custom", path: ["questions", id], message: "router requires one to 128 named criteria with bounded descriptions" });
       }
     }
-  } else {
+  } else if (request.model !== RURI_CONTEXT_MODEL) {
     for (const [id, question] of Object.entries(request.questions)) {
       if (question.type === "extract" || (question.criteria && !Array.isArray(question.criteria)
         && Object.keys(question.criteria).some(key => !questionIdSchema.safeParse(key).success))) {
@@ -119,12 +136,15 @@ export function inspectSystemOneResponse(input: {
   const parsed = systemOneResponseSchema.safeParse(input.value);
   if (!parsed.success) return { ok: false, reason: "schema_mismatch" };
   if (parsed.data.model !== input.request.model) return { ok: false, reason: "model_mismatch" };
-  if (isRouterModel(input.request.model)) {
+  if (isRouterModel(input.request.model) || input.request.model === RURI_CONTEXT_MODEL) {
     const routing = parsed.data.routing;
     if (typeof routing?.head_revision !== "string" || !routing.head_revision
       || typeof routing.calibration_revision !== "string" || !routing.calibration_revision
       || parsed.data.truncated !== false) return { ok: false, reason: "router_revision_or_truncation_missing" };
   }
+  if (input.request.model === RURI_CONTEXT_MODEL
+    && (parsed.data.routing?.network !== RURI_CONTEXT_NETWORK || parsed.data.routing?.scenario !== RURI_CONTEXT_SCENARIO
+      || parsed.data.routing?.precision !== "fp32")) return { ok: false, reason: "ruri_network_identity_mismatch" };
   if (input.request.model === "d1-3b-general" && !("adapter" in parsed.data)) return { ok: false, reason: "adapter_identity_missing" };
   const expected = Object.keys(input.request.questions).sort();
   const actual = Object.keys(parsed.data.answers).sort();
@@ -135,13 +155,14 @@ export function inspectSystemOneResponse(input: {
     if (parsed.data.answers[id]?.type !== question.type) {
       return { ok: false, reason: "answer_type_mismatch" };
     }
-    if (isRouterModel(input.request.model)) {
+    if (isRouterModel(input.request.model) || input.request.model === RURI_CONTEXT_MODEL) {
       const answer = parsed.data.answers[id]!;
       if (question.type === "choice") {
         const labels = Object.keys(question.criteria!);
         const keysMatch = (value: Record<string, number> | undefined) => value
           && JSON.stringify(Object.keys(value)) === JSON.stringify(labels);
         if (!keysMatch(answer.probabilities) || (answer.scores && !keysMatch(answer.scores))
+          || (input.request.model === RURI_CONTEXT_MODEL && !keysMatch(answer.scores))
           || Math.abs(Object.values(answer.probabilities!).reduce((sum, p) => sum + p, 0) - 1) > 1e-4) {
           return { ok: false, reason: "answer_probabilities_mismatch" };
         }
