@@ -440,7 +440,7 @@ agentProfiles:
         publicModel: eumenes-ruri-context-v1
         publishModel: false
         readiness: system-one
-        description: larm.system-one.v1の文脈判定API。POST /v1/systemone。state={text}のみ、最大400文字。questionsはchoiceのみ、最大8問・合計128候補、criteriaは名前からカード説明への対応。scenario=tool-routing-v1、network=ruri-conv20-s0-fp32-v1（省略可）。512 tokens超は400。最新発話とカード説明を直接採点し、履歴やinstructionsをモデル入力へ加えない。独立scoresと候補間probabilitiesを返すが、校正済み確率やツール実行の許可ではない。会話へ戻す閾値は利用側で評価する。model・endpoint・credential・apiの仕様と例はclaimから取得する。オンライン学習なし。
+        description: larm.system-one.v1の文脈判定API。POST /v1/systemone。state={text}のみ、最大400文字。questionsはchoiceのみ、最大8問・合計128候補、criteriaは名前からカード説明への対応。scenario=tool-routing-v1、network=ruri-conv20-structure-v1-s0-fp32-v1（省略可）。512 tokens超は400。最新発話とカード説明を直接採点し、履歴やinstructionsをモデル入力へ加えない。独立scoresと候補間probabilitiesを返すが、校正済み確率やツール実行の許可ではない。会話へ戻す閾値は利用側で評価する。model・endpoint・credential・apiの仕様と例はclaimから取得する。オンライン学習なし。
   lfm3.1.7b:
     description: LFM3 1.7B experimental text conversation provider with OpenAI reasoning_effort and medium default, speech, embedding, and System One providers
     schedulingPriority: 4000

@@ -1035,7 +1035,7 @@ runtimes:
       endpoint: http://127.0.0.1:8098
   ruri-context:
     artifacts:
-      - ruri-context-conv20-s0-fp32-v1
+      - ruri-context-conv20-structure-v1-s0-fp32-v1
     capability:
       - decision.context
     protocol: larm.system-one.v1
