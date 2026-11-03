@@ -1,0 +1,110 @@
+<article lang="ja">
+  <h1>Eumenes向けプロンプト：通常ProfileのRuri文脈判定API</h1>
+  <p>
+    2026-11-03
+    JST。配備済みの実装と、通常Profileから文脈判定・表情判定を取得した本番検証に基づく依頼文。
+    本書の作成はEumenes側の変更や外部送信を行うものではない。
+    <a href="./ruri-context-provider-deployment-2026-11-03.html">配備・API契約の正本</a>を参照する。
+  </p>
+  <section id="integration-prompt">
+    <h2>実装担当へ渡すプロンプト</h2>
+    <pre>Eumenesの既存LARM連携に、配備済みのRuri文脈判定APIを組み込んでください。通常Profileの接続にProviderを追加する実装です。
+
+1. 目的と構成
+- 通常Profileはlfm2.5。ornith1.5Strixも同じProfileへ解決されます。新しいProfileを作成せず、eumenes-routerなどの別Profileへ切り替えないでください。
+- 文脈判定：Provider名context-judgment、capability=decision.context。
+- 表情判定：既存のProvider名system-one、capability=decision.system-one。
+- 両方ともprotocol=larm.system-one.v1、apiStyle=larm-system-oneですが、モデル・入力・認証情報は別です。Provider名とcapabilityで区別してください。
+- 先に文脈判定で「どのツールか／会話か」を判定します。会話の場合は応答文を生成し、その応答文で既存の表情判定を行います。従来の独立したツール利用有無分類器は、この経路から外してください。
+- EumenesへモデルやPyTorchを導入する必要はありません。通常処理から学習、モデル変換、重みの更新を行わないでください。
+
+2. 通常Profileから取得する
+- Eumenesに設定済みのLARM Control origin・認証・audience・接続管理を再利用してください。内部workerのポートを直接呼ばないでください。
+- GET /v3/agent-profiles?profile=lfm2.5 でcontext-judgmentと、そのapiフィールドを取得してください。既存設定がornith1.5Strixなら、そのselectorを維持できます。
+- 接続作成POST /v1/agent-connectionsでprovidersを明示している場合、既存の選択一覧にcontext-judgmentを追加してください。LLM・音声・embedding・表情判定を一覧から落とさないでください。providers省略時はProfileの全Providerが選択されます。
+- 文脈判定と表情判定だけを取得する要求例は次の通りです。通常接続全体をこの一覧へ置き換える例ではありません。same-hostはLARMと同一ホストの場合だけ使用し、別ホストでは既存の到達可能なaudienceを使用してください。
+
+{
+  "profile": "lfm2.5",
+  "audience": "same-host",
+  "providers": ["context-judgment", "system-one"],
+  "ttlSeconds": 600
+}
+
+- 接続作成にはControl Bearer、Content-Type: application/json、Idempotency-KeyのUUIDを付けます。pending/probingなら既存の待機・Provider別readiness処理を使い、failed/released/expiredを成功扱いしないでください。
+- POST /v1/agent-connections/{id}/claimにControl Bearerで {"format":"openai-provider-v1","providers":["context-judgment","system-one"]} を送ります。claimにはIdempotency-Keyを付けないでください。
+- claim.providersを名前で探し、各Providerのendpoint・model・credential.tokenを使ってください。配列の先頭やapiStyleだけで判定しないでください。
+- 文脈判定のapiにはmethod・path・scenario・network・precision・limits・requestExample・responseFields・notesが入ります。接続応答にもAPI情報はありますが、推論の認証情報はclaimから取得します。旧SDKの型や厳格なschemaがdecision.contextやapiを拒否する場合は対応させてください。
+- 同じ接続を継続利用し、既存の更新・再claim・解放処理を再利用してください。明示renew後は新しい資格を取得し、使い終わった接続はControl BearerでDELETEします。通常の共有接続を判定1回ごとに解放しないでください。
+
+3. 文脈判定を呼び出す
+context-judgmentのendpointへPOSTし、Authorization: Bearer &lt;そのProviderのcredential.token&gt;、Content-TypeとAcceptはapplication/jsonを指定します。Control Bearerや表情判定用のtokenを推論に流用しないでください。
+
+以下の山括弧の値はclaimから置き換えてください。api.requestExampleを複製し、model・発話・候補を設定する方法でも構いません。
+
+{
+  "model": "&lt;contextProvider.model&gt;",
+  "scenario": "&lt;contextProvider.api.scenario&gt;",
+  "network": "&lt;contextProvider.api.network&gt;",
+  "state": {"text": "明日の天気を調べてください。"},
+  "questions": {
+    "route": {
+      "type": "choice",
+      "instructions": "候補ツールとの関連度を評価する",
+      "criteria": {
+        "weather.forecast": "今日・明日・明後日の天気を調べる",
+        "music.create": "音楽や効果音を新しく作る"
+      }
+    }
+  }
+}
+
+- 現在の登録値はscenario=tool-routing-v1、network=ruri-conv20-s0-fp32-v1、precision=fp32です。scenario/networkは省略可能ですが、任意のモデルパスや未登録版は指定できません。利用時はclaim.apiの登録値を参照してください。
+- stateは最新のユーザー発話textだけです。空白のみは不可、最大400文字。履歴、previous_user、previous_agent、imagesは送れません。履歴をtextへ連結して、履歴対応モデルとして扱わないでください。
+- questionsはchoiceのみ、最大8問、全問合計128候補。候補IDはASCII英数字と . : _ - の96文字以内、__proto__は禁止。説明文は空白のみ不可、最大4096文字です。
+- 発話と候補説明の組は512 tokens以内、要求全体2 MiB以内です。超過は拒否されます。長文や候補を黙って切り捨てないでください。
+- モデル入力は最新textと各criteriaの説明文です。候補IDとinstructionsはモデルへ入力されません。instructionsに追加指示を書いて判定方法を変更できると仮定しないでください。
+- criteriaは実際のツールIDと、安定した用途説明・発話例から構成してください。
+
+4. 結果の読み方
+- answers.route.choice：候補内で最上位のツールID。
+- answers.route.scores：候補ごとの独立sigmoidスコア。
+- answers.route.probabilities：候補間のsoftmax。confidenceは最上位候補のsoftmax値です。
+- routing：network、scenario、precision、head_revision、inference_ms、calibration_statusなど。
+- 現在はcalibration_status=provisional-unfittedです。probabilitiesやconfidenceを、ツール利用の正解確率として扱わないでください。候補が1件ならsoftmaxは1になるため、choiceやconfidenceだけでツール利用を確定しないでください。
+- 会話発話は各ツールの負例として学習されています。会話クラスを直接返すAPIではなく、conversation.respondを正例学習済みクラスとして扱うこともできません。
+- scoresに基づく会話への戻し方を、scenario/networkに紐付く設定として分離してください。閾値や上位候補間の差は正解付きデータで評価し、未校正の0.5などを根拠なく正解境界にしないでください。
+
+5. 表情判定を呼び出す
+会話応答が生成できたら、既存system-one Provider自身のendpoint・model・credentialで呼び出してください。state.current_chunkには生成したアシスタント応答文を入れ、ユーザー発話を入れないでください。
+
+{
+  "model": "&lt;expressionProvider.model&gt;",
+  "state": {"current_chunk": "こんにちは。お話を聞かせてください。"},
+  "questions": {
+    "emotion": {
+      "type": "choice",
+      "instructions": "現在の回答をアシスタント自身が話す表情と声色",
+      "criteria": {
+        "none": "通常",
+        "warmth": "親しみ",
+        "joy": "喜び",
+        "empathy": "寄り添い",
+        "curiosity": "興味",
+        "surprise": "驚き"
+      }
+    }
+  }
+}
+
+既存の表情・音声への反映処理を再利用し、context-judgmentへ表情判定を送らないでください。
+
+6. エラーと検証
+- 400は入力・未登録scenario/network・上限などを確認し、同じ不正要求を繰り返さないでください。
+- 401は接続状態と資格の期限を確認し、必要なら再claimまたは同じProfileで再接続してください。
+- 同時推論は1件です。503 resource_exhaustedは上限付きで待機・再試行し、失敗を会話判定として扱わないでください。
+- 計測ではHTTP全体の経過時間とrouting.inference_msを分け、モデル版・精度・候補・scores・最終振分を比較してください。認証情報はログへ残さないでください。
+- 通常Profileで両Providerを取得できること、API情報を読めること、文脈判定と表情判定を別の入力・資格で呼べること、既存のLLM・音声・embeddingを維持することを検証してください。
+- 雑談、明示的なツール依頼、曖昧な発話、制限超過、503、資格失効を検証し、実装内容・実機結果・未校正部分を報告してください。</pre>
+  </section>
+</article>
