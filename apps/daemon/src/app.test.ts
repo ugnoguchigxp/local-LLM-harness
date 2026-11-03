@@ -6,6 +6,9 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace-base";
 import { expect, test } from "bun:test";
 import {
   API_OPERATIONS,
+  RURI_CONTEXT_MODEL,
+  RURI_CONTEXT_NETWORK,
+  RURI_CONTEXT_SCENARIO,
   agentConnectionClaimSchema,
   agentProviderEndpoint,
   agentConnectionHealthSchema,
@@ -334,7 +337,18 @@ async function validAgentProviderSemanticResponse(input: string | URL | Request,
     });
   }
   if (path.endsWith("/v1/systemone")) {
-    const request = JSON.parse(String(init?.body)) as { model: string };
+    const request = JSON.parse(String(init?.body)) as { model: string; questions: Record<string, { criteria: Record<string, string> }> };
+    if (request.model === RURI_CONTEXT_MODEL) {
+      return Response.json({ model: request.model, truncated: false,
+        routing: { head_revision: "fixture", calibration_revision: "unfitted-temperature-1-v1",
+          network: RURI_CONTEXT_NETWORK, scenario: RURI_CONTEXT_SCENARIO, precision: "fp32" },
+        answers: Object.fromEntries(Object.entries(request.questions).map(([name, question]) => {
+          const labels = Object.keys(question.criteria);
+          return [name, { type: "choice", choice: labels[0], confidence: 1 / labels.length,
+            probabilities: Object.fromEntries(labels.map(label => [label, 1 / labels.length])),
+            scores: Object.fromEntries(labels.map(label => [label, .2])) }];
+        })), usage: { input_tokens: 12, output_tokens: 0 } });
+    }
     return Response.json({
       model: request.model,
       answers: { emotion: {
@@ -5489,6 +5503,9 @@ test("LLM foreground fences ContextStill while independent audio leaves its back
   };
   try {
     const foreground = await ready("lfm2.5");
+    expect(foreground.claim.providers.find(provider => provider.name === "context-judgment")).toMatchObject({
+      model: RURI_CONTEXT_MODEL, capability: "decision.context", api: { network: RURI_CONTEXT_NETWORK },
+    });
     const background = await ready("contextStill");
     const bg = chat(background.claim, "background-work"); await backgroundStart;
     const fg1 = chat(foreground.claim, "foreground-work");
