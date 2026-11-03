@@ -1037,7 +1037,7 @@ runtimes:
     artifacts:
       - ruri-context-conv20-s0-fp32-v1
     capability:
-      - decision.system-one
+      - decision.context
     protocol: larm.system-one.v1
     backend: systemd
     node: local-node

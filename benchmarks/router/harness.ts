@@ -16,16 +16,19 @@ export async function routerHarness(endpoint: string, variant: "legacy" | "ruri"
   const candidate = parse(readFileSync(resolve(import.meta.dir, `../../deploy/local-node/router/${variant === "ruri" ? "ruri-context" : "candidate"}.yaml`), "utf8"));
   const runtimeId = variant === "ruri" ? "ruri-context" : "router-system-one";
   const routeId = variant === "ruri" ? "system-one-ruri-context" : "system-one-router";
+  const profileId = variant === "ruri" ? "lfm2.5" : "eumenes-router";
+  const providerName = variant === "ruri" ? "context-judgment" : "system-one";
   runtimes.runtimes[runtimeId] = { ...candidate.runtime, deployment: { ...candidate.runtime.deployment, endpoint } };
   routes.routes[routeId] = candidate.route;
-  connections.agentProfiles["eumenes-router"] = candidate.agentProfile;
-  connections.profileSelectors["eumenes-router"] = { agentProfile: "eumenes-router" };
+  if (variant === "legacy") connections.agentProfiles["eumenes-router"] = candidate.agentProfile;
+  if (variant === "ruri") runtimes.runtimes["ruri-system-one"].deployment.endpoint = endpoint;
   const registry = parseRegistryDocuments({ nodesYaml: read("nodes.yaml"), profilesYaml: read("profiles.yaml"), runtimesYaml: runtimes, routesYaml: routes });
   const catalog = parseAgentConnectionCatalog(connections, registry);
   const runtime = registry.runtimes.find(r => r.id === runtimeId)!;
-  const health = (): RuntimeHealth => ({ runtimeId: runtime.id, service: "Running", listening: true, healthOk: true, busy: false });
-  const backend: RuntimeBackend = { list: async () => [health()], health: async () => health(), ensure: async r => {
-    if (r.id !== runtime.id) throw new Error("Router evaluation cannot start other runtimes"); return health();
+  const ids = variant === "ruri" ? [runtime.id, "ruri-system-one"] : [runtime.id];
+  const health = (id = runtime.id): RuntimeHealth => ({ runtimeId: id, service: "Running", listening: true, healthOk: true, busy: false });
+  const backend: RuntimeBackend = { list: async () => ids.map(id => health(id)), health: async id => health(id), ensure: async r => {
+    if (!ids.includes(r.id)) throw new Error("Router evaluation cannot start other runtimes"); return health(r.id);
   }, stop: async () => {} };
   const observer = new Observer(registry, backend); await observer.tick();
   const control = new ControlPlane(registry, backend, observer, { pollIntervalMs: 1 });
@@ -41,8 +44,8 @@ export async function routerHarness(endpoint: string, variant: "legacy" | "ruri"
       ...(path.endsWith("/claim") ? {} : { "idempotency-key": randomUUID() }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   }
-  async function connect() {
-    const created = await request("/v1/agent-connections", { profile: "eumenes-router", audience: "same-host", providers: ["system-one"], ttlSeconds: 3600 });
+  async function connect(providers = [providerName], profile = profileId) {
+    const created = await request("/v1/agent-connections", { profile, audience: "same-host", providers, ttlSeconds: 3600 });
     if (!created.ok) throw new Error(`evaluation connection rejected ${created.status}`);
     let connection = await created.json() as any;
     const id = connection.id;
@@ -56,7 +59,7 @@ export async function routerHarness(endpoint: string, variant: "legacy" | "ruri"
       throw new Error(`evaluation claim rejected ${claimed.status}: ${failure.error?.code}`);
     }
     const claim = await claimed.json() as any;
-    return { provider: claim.providers[0], connection, close: () => request(`/v1/agent-connections/${id}`, undefined, apiToken, "DELETE") };
+    return { provider: claim.providers.find((p: any) => p.name === providerName), providers: claim.providers, connection, close: () => request(`/v1/agent-connections/${id}`, undefined, apiToken, "DELETE") };
   }
   return { base, request, connect, close: () => server.stop(true) };
 }

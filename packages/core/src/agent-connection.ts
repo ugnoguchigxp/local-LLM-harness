@@ -1132,7 +1132,7 @@ export const systemOneAgentProviderDescriptorSchema = z.object({
   name: agentIdentifierSchema,
   description: z.string().min(1).max(4096).optional(),
   api: systemOneApiInfoSchema.optional(),
-  capability: z.enum(["decision.system-one", "decision.game", "decision.general"]),
+  capability: z.enum(["decision.system-one", "decision.game", "decision.general", "decision.context"]),
   apiStyle: z.literal("larm-system-one"),
   protocol: z.literal("larm.system-one.v1"),
   scheme: z.enum(["http", "https"]),

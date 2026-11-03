@@ -131,7 +131,7 @@ export function parseRegistryDocuments(input: {
         return capability.startsWith("embedding.");
       }
       if (runtime.protocol === "larm.system-one.v1") {
-        return capability === "decision.system-one" || capability === "decision.game" || capability === "decision.general";
+        return capability === "decision.system-one" || capability === "decision.game" || capability === "decision.general" || capability === "decision.context";
       }
       if (runtime.protocol === "larm.visual-perception.v1") {
         return capability === "vision.perception";

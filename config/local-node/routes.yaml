@@ -333,7 +333,7 @@ routes:
         purpose: primary
   system-one-ruri-context:
     capabilities:
-      - decision.system-one
+      - decision.context
     explicitOnly: true
     candidates:
       - runtime: ruri-context

@@ -434,6 +434,13 @@ agentProfiles:
         publicModel: ruri-v3-30m-speaking-attitude
         publishModel: false
         readiness: system-one
+      - name: context-judgment
+        capability: decision.context
+        route: system-one-ruri-context
+        publicModel: eumenes-ruri-context-v1
+        publishModel: false
+        readiness: system-one
+        description: larm.system-one.v1の文脈判定API。POST /v1/systemone。state={text}のみ、最大400文字。questionsはchoiceのみ、最大8問・合計128候補、criteriaは名前からカード説明への対応。scenario=tool-routing-v1、network=ruri-conv20-s0-fp32-v1（省略可）。512 tokens超は400。最新発話とカード説明を直接採点し、履歴やinstructionsをモデル入力へ加えない。独立scoresと候補間probabilitiesを返すが、校正済み確率やツール実行の許可ではない。会話へ戻す閾値は利用側で評価する。model・endpoint・credential・apiの仕様と例はclaimから取得する。オンライン学習なし。
   lfm3.1.7b:
     description: LFM3 1.7B experimental text conversation provider with OpenAI reasoning_effort and medium default, speech, embedding, and System One providers
     schedulingPriority: 4000
@@ -546,15 +553,15 @@ agentProfiles:
         publishModel: false
         readiness: system-one
   eumenes-router:
-    description: Eumenes文脈判定。追加学習したRuri 310MをFP32・ROCmで常駐。候補ツールとの関連度を返す。会話へ戻す閾値は未校正。
+    description: Eumenes担当振り分けRouter。CPUで動的criteriaを採点。試用版・確率未校正、精度と会話生成への影響は未評価。
     providers:
       - name: system-one
         capability: decision.system-one
-        route: system-one-ruri-context
-        publicModel: eumenes-ruri-context-v1
+        route: system-one-router
+        publicModel: eumenes-router-v1
         publishModel: false
         readiness: system-one
-        description: larm.system-one.v1の文脈判定API。POST /v1/systemone。state={text}のみ、最大400文字。questionsはchoiceのみ、最大8問・合計128候補、criteriaは名前からカード説明への対応。scenario=tool-routing-v1、network=ruri-conv20-s0-fp32-v1（省略可）。512 tokens超は400。最新発話とカード説明を直接採点し、履歴やinstructionsをモデル入力へ加えない。独立scoresと候補間probabilitiesを返すが、校正済み確率やツール実行の許可ではない。会話へ戻す閾値は利用側で評価する。model・endpoint・credential・apiの仕様と例はclaimから取得する。オンライン学習なし。
+        description: larm.system-one.v1。stateはtext先頭2000字・previous_agentとprevious_user末尾1000字以内。choiceは名前→説明のcriteriaを1〜128件、名前96字ASCII英数字と.:_-・説明300字まで。全候補のprobabilities（合計1）と独立scores、head_revision・calibration_revisionを返す。extractは400 unsupported_question_type。超過入力は400、空きなしは503 resource_exhausted。model・endpoint・credentialはclaimから取得する。 現在は未校正の試用版（calibration_status=provisional-unfitted）。
 profileSelectors:
   ruri-user-intent:
     agentProfile: ruri-user-intent

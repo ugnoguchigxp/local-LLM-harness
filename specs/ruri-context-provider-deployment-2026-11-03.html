@@ -3,8 +3,8 @@
   <p>
     2026-11-03
     JST。利用者はFP32でのProvider常駐とAPI配備、Eumenesからの要求にAPI情報を付けることを依頼した。
-    本書は配備した契約と確認結果を記録する。2026-11-03 14:58
-    JSTまでに署名済みreleaseの配備と本番API検証を完了した。 学習・精度形式比較の経緯は<a
+    本書は配備する契約と確認結果を記録する。初回に別Profileから接続させた構成を訂正し、
+    Eumenesの通常Profileへ文脈判定Providerを追加する修正を配備準備中。学習・精度形式比較の経緯は<a
       href="./ruri-provider-resident-memory-2026-11-03.html"
       >常駐メモリの測定記録</a
     >を参照する。
@@ -12,11 +12,13 @@
   <section id="resolution">
     <h2>接続と常駐の構成</h2>
     <p>
-      Eumenesのprofileは既存のeumenes-routerを使用し、system-one Providerの要求を
+      Eumenesの通常Profileはlfm2.5。互換selectorのornith1.5Strixも同じProfileへ解決される。
+      この既存Profileへcontext-judgment Providerを追加し、decision.context capability、
       system-one-ruri-context route、ruri-context
-      runtime、ユーザーsystemdのruri-context.serviceへ解決する。 以前のCPU xsmall
-      Router定義は残すが、このprofileの接続先は今回の追加学習済みRuriに更新する。
-      既存のruri-system-one表情Providerとはモデル、環境、実行プロセスを分ける。
+      runtime、ユーザーsystemdのruri-context.serviceへ解決する。 表情判定のsystem-one
+      Providerと既存のLLM・音声・embeddingは同じProfile内で維持する。
+      通常Profileには別の名前とcapabilityで登録することで、表情判定の接続と認証情報を混同しない。
+      新しいProfileは作成せず、従来のeumenes-routerは元のCPU xsmall定義へ戻す。
     </p>
     <p>
       実行モデルはcl-nagoya/ruri-v3-reranker-310mを元にしたconversation20 seed
@@ -44,11 +46,13 @@
       credentialを使う。 public modelはeumenes-ruri-context-v1。新たな中継デーモンは追加しない。
     </p>
     <p>
-      GET
-      /v3/agent-profiles?profile=eumenes-routerのProvider情報、接続作成・状態取得応答、claimのProvider情報に
+      GET /v3/agent-profiles?profile=lfm2.5のcontext-judgment
+      Provider情報、接続作成・状態取得応答、claimのProvider情報に
       apiフィールドを付ける。method・path・contentType、登録scenario/network、FP32、入力形式、上限、
       requestExample、responseFields、未校正の注意を含め、Eumenesが接続情報だけから要求を構成できるようにする。
       claimにはProviderの説明文も付ける。API情報に認証トークンを埋め込まず、credentialの値を参照する。
+      ornith1.5Strixで要求しても同じProvider情報を返す。接続作成でprovidersを省略すると通常Profileの全Providerを選び、
+      明示する場合はcontext-judgmentを含める。表情判定も必要ならsystem-oneと同じ接続で取得でき、別Profileへの切替は不要。
     </p>
     <pre><code>{
   "model": "eumenes-ruri-context-v1",
@@ -98,9 +102,9 @@
     </p>
   </section>
   <section id="deployed">
-    <h2>本番配備の結果</h2>
+    <h2>初回配備の記録と構成の訂正</h2>
     <p>
-      稼働releaseは<code>d7dbcf76aa47f636f0d5eff62ba04f74bf494f7b</code>、configRevisionは
+      訂正前の初回releaseは<code>d7dbcf76aa47f636f0d5eff62ba04f74bf494f7b</code>、configRevisionは
       <code>71c703a8896e6d8d443a5f1d2eb6086fcaf6be84f29acd4c8920ebb599089626</code>。
       builderのinstall・audit・check・coverageとproduction依存監査が全てpassed。
       署名済み要求は一度保留し、activityがidle・activeWorkloads=0であることを確認してから既存activatorへ渡した。
@@ -109,7 +113,8 @@
     <p>
       ruri-context.serviceはユーザーsystemdでenabled・active。127.0.0.1:8099のhealthはready=true、
       precision=fp32、device=rocm、training_enabled=falseを返す。
-      Eumenesと同じprofile=eumenes-router、providers=[system-one]の接続作成・状態確認・claim・認証付き推論を実行した。
+      初回はprofile=eumenes-router、providers=[system-one]の接続作成・状態確認・claim・認証付き推論を実行した。
+      これは通常Profileへ追加する依頼を満たしていなかったため、通常Profileと表情Providerを併用する構成へ訂正する。
       discovery・最初の接続応答・claimのapiが一致し、claimの例をそのまま公開APIへ送って応答を取得できた。
       例の天気候補が選ばれ、応答のinference_msは約24.0
       msだった。単一例の確認値であり負荷試験ではない。
@@ -125,6 +130,17 @@
       release-gate.json、pre-activation-activity.json、live-smoke.json、live-residency.jsonを含み、
       live-smoke.jsonには認証トークンを保存していない。配備後の確認には作業checkoutのsmoke-ruri.tsを使用した。
       この配備はAPIと常駐の確認であり、会話へ戻す閾値の校正やルーティング精度の受入れを完了したという意味ではない。
+    </p>
+  </section>
+  <section id="normal-profile-validation">
+    <h2>通常Profileへの追加の検証</h2>
+    <p>
+      LARMの実要求記録にあるlfm2.5とornith1.5Strixからの解決、および現在のcatalogの既定Profileを照合した。
+      通常Profileはasr・context-judgment・embedding・llm・system-one・tts・tts-englishの7
+      Providerとなる。
+      discovery、接続状態、claimで文脈判定のAPI情報が得られること、互換selectorで同じProfileへ接続できること、
+      文脈判定と表情判定を同じ接続で取得してもモデルと認証範囲が分かれることを統合テストした。
+      修正後の署名済みreleaseと本番の通常Profileからの実推論確認は、この検証の後に実施する。
     </p>
   </section>
 </article>
