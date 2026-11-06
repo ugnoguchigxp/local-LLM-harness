@@ -1361,6 +1361,26 @@
             JST。承認済み声を標準日本語TTSへ配備。実APIのPCM一致とVOICEVOX停止を確認。consumerは再接続して試用する。
           </td>
         </tr>
+        <tr data-kind="research" data-state="current" data-domain="audio8-tts-latency">
+          <th scope="row">
+            <a href="./audio8-tts-latency-investigation-2026-11-07.html"
+              >Audio8日本語TTSの生成遅延と高速化余地の実機調査</a
+            >
+          </th>
+          <td>
+            Profileから実Providerを追い、HTTPと段階別時間、同一モデルでの事前計算・GPU
+            graph・候補削減・compileを比較する。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>audio8-tts-latency</code></small
+            >
+          </td>
+          <td>
+            2026-11-07
+            JST。標準の28文字約8秒・63文字約17秒を再現。稼働設定を維持し、隔離プロセスで高速化と音声一致を検証。
+          </td>
+        </tr>
         <tr
           data-kind="evidence"
           data-state="current"

@@ -23,6 +23,8 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from scipy.signal import resample_poly
 
+from audio8_optimization import Audio8Optimization, CompilationUnavailable
+
 MODEL = "audio8-tts-realistic-0.6b"
 REVISION = "1e857568bfd4f02931aca3988ee773a44d2d26d3"
 SAMPLE_RATE = 24000
@@ -115,6 +117,9 @@ def load_model(root: Path):
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     os.environ.setdefault("MIOPEN_FIND_MODE", "FAST")
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+    cache = Path(os.getenv("XDG_CACHE_HOME", "/srv/ai/cache")) / "audio8-tts"
+    os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(cache / "inductor"))
+    os.environ.setdefault("TRITON_CACHE_DIR", str(cache / "triton"))
     import torch
     from transformers import AutoModel, AutoProcessor
 
@@ -143,6 +148,8 @@ class Audio8Engine:
         if any(v.get("output_preset") for v in self.voices.values()) and shutil.which("ffmpeg") is None:
             raise RuntimeError("The selected Audio8 voice requires FFmpeg")
         self.torch, self.processor, self.model = load_model(root)
+        self.optimization = Audio8Optimization(self.torch, self.model,
+                                               os.getenv("AUDIO8_INFERENCE_MODE", "compiled"))
 
     def generate(self, text: str, voice: str, cancel: threading.Event, deadline: float):
         from transformers import StoppingCriteria, StoppingCriteriaList
@@ -160,10 +167,7 @@ class Audio8Engine:
         inputs = {key: value.to("cuda") for key, value in inputs.items()}
         try:
             with torch.inference_mode():
-                output = self.model.generate(**inputs, max_new_tokens=MAX_FRAMES, temperature=0.8,
-                                            top_p=0.95, top_k=50, do_sample=True,
-                                            return_dict_in_generate=True,
-                                            stopping_criteria=StoppingCriteriaList([Stop()]))
+                output = self._generate_codes(inputs, StoppingCriteriaList([Stop()]), cancel, deadline)
                 if cancel.is_set() or time.monotonic() >= deadline:
                     raise GenerationStopped()
                 if not bool(output.finished[0]):
@@ -176,6 +180,21 @@ class Audio8Engine:
         finally:
             # Cancellation cannot release the slot while a codec kernel is still running.
             torch.cuda.synchronize()
+
+    def _generate_codes(self, inputs, criteria, cancel, deadline):
+        options = dict(max_new_tokens=MAX_FRAMES, temperature=0.8, top_p=0.95, top_k=50,
+                       do_sample=True, return_dict_in_generate=True, stopping_criteria=criteria)
+        try:
+            return self.model.generate(**inputs, **options)
+        except CompilationUnavailable:
+            self.optimization.disable_compile()
+            if cancel.is_set() or time.monotonic() >= deadline:
+                raise GenerationStopped()
+            # Retry the whole utterance with fresh caches and the same reference/RNG.
+            # Partial frames from the failed attempt never reach the client.
+            self.torch.manual_seed(42)
+            self.torch.cuda.manual_seed_all(42)
+            return self.model.generate(**inputs, **options)
 
 
 def check_processing_deadline(cancel, deadline):
