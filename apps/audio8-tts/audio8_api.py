@@ -38,8 +38,9 @@ CONTROLS = {
     "pitch_scale": {"minimum": 0, "maximum": 0, "default": 0},
     "intonation_scale": {"minimum": 1, "maximum": 1, "default": 1},
 }
-DEFAULT_VOICE_MANIFEST = "/srv/ai/models/Edge0/audio8-ja-voices-v2/manifest.json"
+DEFAULT_VOICE_MANIFEST = "/srv/ai/models/Edge0/audio8-ja-voices-v4/manifest.json"
 APPROVED_OUTPUT_PRESET = "butler-chest-speed143-v1"
+FEMININE_OUTPUT_PRESET = "feminine-clear-speed135-v1"
 OUTPUT_PRESETS = {
     APPROVED_OUTPUT_PRESET: {
         "tempo": 1.43,
@@ -50,6 +51,7 @@ OUTPUT_PRESETS = {
         "rms": 0.08,
         "peak": 0.95,
     },
+    FEMININE_OUTPUT_PRESET: {"tempo": 1.35, "chest_eq": [], "rms": 0.08, "peak": 0.95},
 }
 
 
@@ -95,6 +97,8 @@ def read_voices(manifest_path: Path, expected_manifest: dict | None = None) -> d
         preset_id = v.get("output_preset")
         if preset_id is not None and (not isinstance(preset_id, str) or preset_id not in OUTPUT_PRESETS):
             raise RuntimeError("unknown voice output preset")
+        if v.get("voice_presentation", "unspecified") not in ("masculine", "feminine", "androgynous", "unspecified"):
+            raise RuntimeError("unknown voice presentation")
         path = checked_file(manifest_path.parent, v["file"], v["bytes"], v["sha256"])
         codes = np.load(path, allow_pickle=False)
         if codes.ndim != 2 or codes.shape[0] != 10 or not 0 < codes.shape[1] <= 320:
@@ -252,8 +256,10 @@ def apply_output_preset(pcm: bytes, preset_id: str, cancel=None, deadline=None) 
         f'equalizer=frequency={eq["frequency_hz"]}:width_type=q:width={eq["q"]}:gain={eq["gain_db"]}'
         for eq in preset["chest_eq"]
     )
-    data = filter_pcm(pcm, filters, cancel, deadline)
-    return normalized_pcm(data, preset)
+    if filters:
+        data = filter_pcm(pcm, filters, cancel, deadline)
+        pcm = normalized_pcm(data, preset)
+    return pcm
 
 
 def encode_audio(audio, rate: int, response_format: str, *, output_preset=None,
@@ -392,7 +398,8 @@ def create_app(engine_factory=Audio8Engine, deadline_seconds: float = 90.0):
         instance = engine()
         return {"default_voice": instance.default_voice, "voices": [{
             "id": v["id"], "name": v["id"], "display_name": v["display_name"],
-            "language": "ja", "voice_presentation": "unspecified", "styles": [], "capabilities": CONTROLS,
+            "language": "ja", "voice_presentation": v.get("voice_presentation", "unspecified"),
+            "styles": [], "capabilities": CONTROLS,
         } for v in instance.voices.values()]}
 
     @app.post("/v1/audio/speech")

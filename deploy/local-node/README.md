@@ -509,13 +509,19 @@ Audio8 は 150 文字までです。voice 省略時は `audio8-ja-butler-v1` を
 （160 Hz +4.5 dB、300 Hz +2.5 dB）、各段の音量調整を含む固定presetです。
 `speed=1` はこの選択した声のpresetをそのまま使う意味で、1.43を再度掛けません。
 `audio8-ja-01`／`audio8-ja-02` も明示選択でき、この2声は従来どおり後処理なしです。
+女性声 `audio8-ja-feminine-clear-v1`（Audio8 女性・透明感・1.35倍速）も明示選択できます。
+女性声には音程を変えない1.35倍のテンポと音量調整を適用します。低音EQは使わず、既定声は執事のままです。
+声一覧は女性声を `feminine`、執事を `masculine` として返します。
+eumenesでは会話Profileを変えずに「声」の選択欄から選びます。
 `/health` は `default_voice`、`default_output_preset`、`default_output_processing` を返します。
 
 公開する調整は引き続き speed=1、pitch_scale=0、intonation_scale=1 に限定します。
 未対応の調整や stream=true は明示的に拒否します。既定声の後処理には FFmpeg の
 atempo／equalizer が必要です。準備コマンドはこの依存と固定参照のchecksumを確認し、
-`/srv/ai/models/Edge0/audio8-ja-voices-v2` に参照bankを作成します。元のbankは保持します。
+`/srv/ai/models/Edge0/audio8-ja-voices-v4` に参照bankを作成します。元のbankは保持します。
 参照07の元試聴ディレクトリを移した場合は `AUDIO8_SELECTED_VOICE_SAMPLES` で指定します。
+女性声の準備済みbankを移した場合は `AUDIO8_FEMININE_VOICE_BANK` で指定します。
+準備コマンドは音声生成を行わず、各参照の固定transcriptとchecksumを検証して取り込みます。
 
 正式な LARM リリースへ組み込む際の増分登録は `install-audio8-service.sh` で行えますが、
 LARM daemon と同じユーザーで実行します。この登録はサービスの有効化・起動を行いません。

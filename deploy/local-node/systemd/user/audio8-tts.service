@@ -11,7 +11,7 @@ Environment=HF_HUB_OFFLINE=1
 Environment=TOKENIZERS_PARALLELISM=false
 Environment=MIOPEN_FIND_MODE=FAST
 Environment=AUDIO8_MODEL_ROOT=/srv/ai/models/Edge0/Audio8-TTS-Realistic-0.6b
-Environment=AUDIO8_VOICE_MANIFEST=/srv/ai/models/Edge0/audio8-ja-voices-v2/manifest.json
+Environment=AUDIO8_VOICE_MANIFEST=/srv/ai/models/Edge0/audio8-ja-voices-v4/manifest.json
 Environment=OMP_NUM_THREADS=4
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=PYTHONDONTWRITEBYTECODE=1

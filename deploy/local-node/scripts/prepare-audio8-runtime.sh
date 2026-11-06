@@ -7,6 +7,7 @@ runtime_root="${AUDIO8_RUNTIME_ROOT:-/srv/ai/apps/audio8-tts-runtime}"
 seed_env="${AUDIO8_ROCM_SEED_ENV:-/srv/ai/apps/qwen-speech/tts/.venv}"
 sample_root="${AUDIO8_REFERENCE_SAMPLES:-/srv/ai/results/larm/tts/2026-11-01-audio8-realistic}"
 selected_root="${AUDIO8_SELECTED_VOICE_SAMPLES:-/srv/ai/results/larm/tts/2026-11-01-audio8-dry-husky-tone-speed143}"
+feminine_bank="${AUDIO8_FEMININE_VOICE_BANK:-/srv/ai/results/larm/tts/2026-11-07-audio8-feminine-weather/voice-bank-v1}"
 case "$(realpath -m "${runtime_root}")/" in
   "${source_root}/"*) echo "Runtime must be outside the source repository" >&2; exit 1 ;;
 esac
@@ -38,6 +39,6 @@ if ' atempo ' not in filters or ' equalizer ' not in filters:
 PY
 uv pip freeze --python "${runtime_root}/.venv/bin/python" > "${runtime_root}/requirements-lock.txt"
 "${runtime_root}/.venv/bin/python" -B "${source_root}/deploy/local-node/scripts/prepare-audio8-voices.py" \
-  --samples "${sample_root}" --selected-samples "${selected_root}" \
-  --output /srv/ai/models/Edge0/audio8-ja-voices-v2
+  --samples "${sample_root}" --selected-samples "${selected_root}" --reference-bank "${feminine_bank}" \
+  --output /srv/ai/models/Edge0/audio8-ja-voices-v4
 printf '%s\n' "Audio8 runtime prepared. No Provider was started or enabled."

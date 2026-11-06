@@ -1,17 +1,29 @@
 {
   "model_revision": "1e857568bfd4f02931aca3988ee773a44d2d26d3",
-  "version": 2,
+  "version": 4,
   "default_voice": "audio8-ja-butler-v1",
   "voices": [
     {
       "id": "audio8-ja-butler-v1",
       "display_name": "Audio8 執事（胸の響き強め・1.43倍速）",
+      "voice_presentation": "masculine",
       "reference_text": "お帰りなさいませ。準備は整っております。どうぞ、ご指示を。",
       "file": "audio8-ja-butler-v1.npy",
       "bytes": 10528,
       "sha256": "2a2cc6e3773896b245898d1742172eb9cd8db6ba7769169873b11029a29b39b9",
       "source_case": "baritone-07",
       "output_preset": "butler-chest-speed143-v1"
+    },
+    {
+      "id": "audio8-ja-feminine-clear-v1",
+      "display_name": "Audio8 女性（透明感・1.35倍速）",
+      "voice_presentation": "feminine",
+      "reference_text": "今日はよく晴れていますね。風も穏やかで、少し外を歩くと気持ちよさそうです。",
+      "file": "audio8-ja-feminine-clear-v1.npy",
+      "bytes": 15728,
+      "sha256": "136ce1cb097e08014fbcd791fdff72531340f11b6a6b4d63b07a37ff096d42d9",
+      "source_case": "feminine-weather-01",
+      "output_preset": "feminine-clear-speed135-v1"
     },
     {
       "id": "audio8-ja-01",
