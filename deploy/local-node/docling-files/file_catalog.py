@@ -65,6 +65,11 @@ class Catalog:
     def recover(self, records):
         """Finish only a published cleanup, never replay a user mutation."""
         checked_tree(self.directory)
+        # A killed publisher may have exchanged directories but not yet fsynced
+        # their parent. Make the observed commit durable before removing any
+        # body or old manifest that a power-loss rollback could otherwise need.
+        sync_directory(self.files.root)
+        sync_directory(self.directory)
         pending = self.directory / PENDING
         if pending.exists():
             value = json.loads(pending.read_bytes())

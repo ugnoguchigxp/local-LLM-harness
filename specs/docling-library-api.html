@@ -171,7 +171,7 @@ HTTP/1.1 200 OK
       削除では文書recordとそこにあるrecoveryを正本manifestから除き、他のrecordが参照しない現在の本文ファイルをunlinkし、親ディレクトリーをfsyncして不存在を確認する。本文keyを他の文書が共有する場合は、その文書のために実体を残す。置換された一時manifestも削除する。読戻し・耐久化・cleanupが終わってから200を返す。
     </p>
     <p>
-      中断が切替前なら旧状態、切替後なら新状態。切替後の実体削除失敗や中断は成功応答にせず、次のAPI要求で同じ共有ロック内から確定済みのcleanupを完了させる。利用者の削除要求やコピー要求を自動再実行するものではない。回復情報は処理後に除去し、操作履歴を提供しない。
+      中断が切替前なら旧状態、切替後なら新状態。切替後の実体削除失敗や中断は成功応答にせず、次のAPI要求で同じ共有ロック内から確定済みのcleanupを完了させる。復旧時にも、観測したmanifests切替の親ディレクトリーをfsyncしてから本文を除去し、電源断時の切戻りが必要とする本文を先に消さない。利用者の削除要求やコピー要求を自動再実行するものではない。回復情報は処理後に除去し、操作履歴を提供しない。
     </p>
     <p>
       削除は現在の文書正本からの除去である。Docling既存の未参照旧revision、外部backup、既存SQLite内の派生データの安全消去は行わない。次回の通常Store.sync_wikiはmanifestに存在しない文書をdeletedとして扱い、検索chunkを除外する。LARM自身が派生索引を直接変更することはない。
@@ -289,7 +289,7 @@ HTTP/1.1 200 OK
     </p>
     <p>
       bun run
-      checkとdocs:check:fixが成功。実配備Pythonによる固定試験34件とHTTP統合を含むTypeScript専用試験9件が成功。固定試験は作成→GET→条件付きDELETE→GET404、現在本文とrecoveryの除去、別文書・未知metadata・他manifestの保持、401/403/400/428/412、保存とのプロセス競合、folder/library
+      checkとdocs:check:fixが成功。実配備Pythonによる固定試験35件とHTTP統合を含むTypeScript専用試験9件が成功。固定試験は作成→GET→条件付きDELETE→GET404、現在本文とrecoveryの除去、別文書・未知metadata・他manifestの保持、401/403/400/428/412、保存とのプロセス競合、folder/library
       ETagの配下変更検出、移動時ID保持、CRLF・日本語・opaque
       recoveryのコピー一致、空フォルダーの永続化、再帰・一括削除、衝突・循環・上限、切替前後のSIGKILL、本文fsync失敗、cleanup
       fsync失敗、削除応答喪失とGET照合を含む。

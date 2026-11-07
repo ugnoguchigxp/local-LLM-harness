@@ -376,6 +376,30 @@ class LibraryTest(unittest.TestCase):
         self.assertTrue(target.exists())
         self.assertEqual(self.docs.execute("GET", TWO)[1]["markdown"], RAW)
 
+    def test_recovery_durably_records_exchange_before_deleting_original_bytes(self):
+        first = self.create()
+        target = self.files.target(self.files.load()[ONE]["key"])
+        original = file_catalog.exchange
+        def interrupted(*args):
+            original(*args)
+            raise OSError("injected interruption before commit parent fsync")
+        with patch.object(file_catalog, "exchange", interrupted):
+            with self.assertRaises(OSError):
+                self.docs.execute("DELETE", ONE, match=first["etag"])
+        self.assertTrue(target.exists())
+        events = []
+        sync, unlink = file_catalog.sync_directory, Path.unlink
+        def record_sync(path):
+            events.append(("sync", path))
+            return sync(path)
+        def record_unlink(path, *args, **kwargs):
+            events.append(("unlink", path))
+            return unlink(path, *args, **kwargs)
+        with patch.object(file_catalog, "sync_directory", record_sync), patch.object(Path, "unlink", record_unlink):
+            self.failure("document_not_found", lambda: self.docs.execute("GET", ONE))
+        self.assertLess(events.index(("sync", self.files.root)), events.index(("unlink", target)))
+        self.assertFalse(target.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
