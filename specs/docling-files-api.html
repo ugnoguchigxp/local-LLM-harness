@@ -2,7 +2,8 @@
   <h1>Docling停止中の文書ファイルAPI</h1>
   <p>
     <time>2026-11-07</time
-    >。EumenesのArtifact内Markdown・Plateエディタ用の現行契約。source実装と検証用データでの受入を完了。本番配備と本番文書での受入は未完了。
+    >。EumenesのArtifact内Markdown・Plateエディタ用の現行契約。source実装、本番配備、本番保存領域でのAPI受入を完了。Docling停止中の試験と、本体を通常起動する索引同期試験を分離して実施した。Eumenes
+    Artifactの画面操作は未確認。
   </p>
   <section id="architecture">
     <h2>保存正本と責務</h2>
@@ -14,7 +15,10 @@
     <p>
       正本はDoclingの<code>content/manifests/wiki.json</code>と、そのkeyが指す本文。復元情報は記事metadataの予約キー<code>larm_editor_recovery_v1</code>へ不透明なUTF-8文字列として保存する。Plate
       JSONと取込原文の形式・解釈・復元はEumenesが担う。JSON文字列の内容、BOM、改行、空白を変更しない。既存metadataと別記事は保持する。既存のimmutable
-      stagingとmanifest切替を使い、独自の版履歴や削除APIを追加しない。
+      stagingとmanifest切替を使う。GET/PUTの本番契約を保持したまま、削除・移動・コピー・フォルダー・一括操作を実装した拡張は<a
+        href="./docling-library-api.html"
+        >文書ライブラリAPI拡張</a
+      >を参照。拡張は呼出側対応待ちで未配備。独自の版履歴は追加しない。
     </p>
     <p>
       保存先、Python、site-packages、実行ユーザーはsystemdの有効Docling
@@ -43,7 +47,8 @@
     <p>
       本文を送る要求は<code>Content-Type: application/json; charset=utf-8</code>、Content-Encodingはidentityとする。応答はJSON、Cache-Controlはno-store。Doclingが停止していても本APIは利用できるが、LARM
       daemonとファイルサービスは稼働が必要。無効設定は503
-      <code>docling_files_disabled</code>、認証不成立は401、service/namespaceの不許可は403。
+      <code>docling_files_disabled</code
+      >、認証不成立は401、service/namespaceの不許可は403。
     </p>
   </section>
   <section id="operations">
@@ -195,7 +200,7 @@
       </tbody>
     </table>
     <p>
-      削除、独立した版履歴、画像・添付ファイルの新API、Plateの解析、consumer側のUI変更は今回追加しない。新規の安全な名前空間としてeumenesを配備例にするが、既存領域の許可は管理者が明示する。内部パス・本文・復元情報を一覧の管理情報として露出させない。
+      この本番GET/PUT契約には削除を含めない。削除・フォルダー等の未配備拡張は別仕様に定義する。独立した版履歴、画像・添付ファイルの新API、Plateの解析は追加しない。新規の安全な名前空間としてeumenesを配備例にするが、既存領域の許可は管理者が明示する。内部パス・本文・復元情報を一覧の管理情報として露出させない。
     </p>
   </section>
   <section id="retirement">
@@ -214,10 +219,14 @@
       最終確認で<code>bun run check</code>成功。通常の全体checkでは外部配備依存の試験をskipし、別途、実配備Pythonで専用Python試験15件とHTTP統合試験を実行して成功した。独立した通常アプリ初期化の受入も成功した。Docling本番memberは最終確認でinactive/dead、MainPID=0。
     </p>
     <p>
-      確認日2026年11月7日。LARM
-      source基点はad375c68dffeeedcded438debfccab90d7fbc00aに今回の未コミット差分。稼働LARM
-      releaseはa5635951958f98afb871604aa25f8aeab6227bdd、catalog
-      revisionは73bfa004e4f37de8a989a756b5464a99b3d8143f13d907fb6e9364a2de74debf。Doclingの実配備releaseは0def63e62fb824f1162fbee447fab8b0fbb282db7a24692b0363c0acd951804a。隣接checkoutの94f4351142afad6326058c373443bf1c2c8ffccdと配備版を混同せず、受入は配備済みPythonとsite-packagesで行った。
+      確認日2026年11月7日、15時6〜10分ごろ（日本時間）。配備sourceと稼働LARM
+      releaseは<code>cc4876c25c8d8a88e09c4a1c52e7a44303e2abd6</code>。直前の稼働版a5635951958f98afb871604aa25f8aeab6227bddを基点に今回のAPI変更だけを追加し、別作業の未コミット差分は配備していない。Agent
+      catalog
+      revisionは<code>73bfa004e4f37de8a989a756b5464a99b3d8143f13d907fb6e9364a2de74debf</code>。Docling本体の配備releaseは<code>0def63e62fb824f1162fbee447fab8b0fbb282db7a24692b0363c0acd951804a</code>、file
+      API bundleは<code>e6446b4712e67084dce25a29c3e77082bd971c3340e603b7489d53528c5aec7b</code>。有効Docling process
+      manifestDigestは<code>8da7ab403d46819c560ba55d483913cf7710eba2a4cc9e1c7ef9a6acb5a7e1e9</code>、Local Service catalog
+      revisionは<code>0e329df542be3f56537b9623af5203a1a557385105c0e02b80a7c3c2e6e73097</code>。元の実装調査基点ad375c68dffeeedcded438debfccab90d7fbc00aと隣接Docling
+      checkout 94f4351142afad6326058c373443bf1c2c8ffccdを、実配備版と混同しない。
     </p>
     <table>
       <caption>
@@ -233,9 +242,7 @@
         <tr>
           <th scope="row">停止中・file-only</th>
           <td>
-            検証用データで一覧・新規・読込み・更新をHTTP→LARM route→Unix
-            socket→実WikiFilesで確認。日本語、CRLF、装飾付き復元情報、ID維持、digest計算が一致。SQLiteファイルは作らない。本番Docling
-            memberは試験前後ともinactive/dead。
+            本番のeumenes領域で一覧・新規・読込み・更新が成功。日本語・CRLF・装飾付き復元情報・ID維持・digest計算を確認。2並行更新は200と412、古いETagは412、別記事は保持した。この試験の前後でDoclingはinactive/dead、MainPID=0。SQLite本体とsidecar計3ファイルのSHA-256が一致し、LARM側で索引を更新していないことを確認。
           </td>
         </tr>
         <tr>
@@ -248,22 +255,27 @@
         <tr>
           <th scope="row">既存同期・別試験</th>
           <td>
-            検証用領域で本来のStore初期化・sync_wikiに加え、通常Doclingアプリのfactoryとlifespanを起動して知識APIを呼び、安定ID、復元情報、更新反映、日本語FTS検索とchunk生成を確認。この試験はSQLite
-            writerと検証用の本体ASGIアプリを起動するためfile-only試験と分離した。起動中のファイルAPIからの追記と旧Wiki
-            APIの410も確認した。本番Doclingアプリ・OCR・LLMは起動しない。
+            検証用領域でのStore・通常アプリ初期化試験に加え、本番の通常Local Service
+            ensureでDoclingを起動し、既存の知識APIから索引同期と日本語全文検索を実行。保存記事の安定IDを検索結果で確認した。本体の直接旧Wiki
+            APIも410。検索はtext
+            modeのみでOCR・LLMを要求しない。試験後は利用leaseを解放して通常停止し、本文・復元情報・ETagが変わらないことを確認。
           </td>
         </tr>
         <tr>
           <th scope="row">旧API</th>
           <td>
-            gatewayの複数methodとencoded
-            pathを410で拒否し、ensure/renew/releaseは0回。lifecycle境界もadmission前の410を確認。本番gatewayの切替は未配備。
+            本番gatewayの一覧GET・import
+            POST・記事PUTはすべて410。これらの要求でDoclingは起動しなかった。本体を明示起動した別試験でも直接旧Wiki
+            APIの410を確認。controllerのunit hash・asset hash・manifest検査を含むpreflightも成功。
           </td>
         </tr>
         <tr>
           <th scope="row">本番配備・受入</th>
           <td>
-            未完了。専用データ領域とapp.envに管理者権限が必要で、sudoは対話認証を要求した。既存の稼働releaseを変更していない。本番文書への保存、旧APIの実機410、通常本体起動後の本番索引同期、Eumenes画面からの接続は未確認。
+            完了。LARMは署名付きrelease経路で配備し、常駐file
+            workerと更新済みgatewayは稼働中。Docling本体は通常起動試験後に停止済み。新入口は同じLARM
+            base URLの/v1/docling/capabilitiesと/v1/docling/documents。認証は既存LARM
+            Bearer、許可namespaceはeumenes。Eumenes Artifactの実画面からの往復は未確認。
           </td>
         </tr>
       </tbody>
@@ -275,11 +287,14 @@
       descriptorのunitHashes・assetHashes・manifestDigest、およびdaemonが読むService登録を一緒に更新する。controllerが拒否するdrop-inだけの変更を行わない。Doclingは停止中に実施し、起動するのはfile
       workerのみ。LARM daemonとgatewayは再起動する。本体の次回通常起動は別の受入として記録する。
     </p>
+    <p>
+      受入用の2記事をeumenes領域へ保存した。IDは<code>wiki-0098348f84c64b66879b8f253d2a8716</code>と<code>wiki-e8c7fd28caee485f9886f55a19a51813</code>。pathはそれぞれ<code>_larm-acceptance/docling-files-ID.md</code>の形で、削除操作は追加していない。利用者の既存記事は変更していない。本番での応答喪失・SIGKILL・ディスク障害の注入は行わず、検証用領域の障害試験を根拠とする。
+    </p>
     <details>
       <summary>管理者による配備・検証手順</summary>
       <p>
-        まず今回のdaemon変更を通常のLARM
-        release手順で配備する。既存の別作業の未コミット差分を一緒に配備しない。準備済みfile
+        今回のdaemon変更は通常のLARM
+        release手順で配備済み。再配備時も同じ手順を使う。既存の別作業の未コミット差分を一緒に配備しない。準備済みfile
         bundleのdigestは<code>e6446b4712e67084dce25a29c3e77082bd971c3340e603b7489d53528c5aec7b</code>。reviewでは設定・unitを変更しない。--applyには停止中のDoclingと更新済みLARM
         releaseが必要。
       </p>
@@ -302,7 +317,7 @@ sudo python3 deploy/local-node/scripts/install-docling-files.py \
     </details>
     <p>
       概念Pageとモデル・Profile一覧Pageにも、file-only
-      APIは実装済み・本番配備待ちであることを同期済み。他の能力の確認日と稼働revisionは、その能力の既存記録を保持する。
+      APIの本番配備・停止中保存・通常起動索引受入と、Eumenes画面操作未確認の区別を同期する。他の能力の確認日と稼働revisionは、その能力の既存記録を保持する。
     </p>
   </section>
 </article>

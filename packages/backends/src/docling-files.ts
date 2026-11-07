@@ -1,7 +1,9 @@
 /** Private Unix socket only. This adapter has no service manager or lease client. */
 export type DoclingFileRequest = {
-  method: "GET" | "PUT"; sid?: string; value?: unknown;
+  method: "GET" | "PUT" | "PATCH" | "COPY" | "DELETE" | "POST"; sid?: string; value?: unknown;
   match?: string; none_match?: string; after?: string; limit?: number;
+  resource?: "documents" | "folders" | "library" | "operations";
+  namespace?: string; path?: string; recursive?: boolean;
 };
 export interface DoclingFiles {
   execute(request: DoclingFileRequest): Promise<Response>;

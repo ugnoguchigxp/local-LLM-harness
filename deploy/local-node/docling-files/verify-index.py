@@ -38,5 +38,27 @@ with tempfile.TemporaryDirectory(prefix="larm-docling-index-") as temporary:
     store.sync_wiki()
     assert store.source(sid)["body"] == updated
     assert documents.execute("GET", sid)[1]["markdown"] == updated
+    latest = documents.execute("GET", sid)[1]
+    moved = documents.execute("PATCH", sid, {"path": "整理/受入.md"}, match=latest["etag"])[1]
+    store.sync_wiki()
+    assert store.source(sid)["path"] == "整理/受入.md"
+    folder = next(e for e in documents.execute("GET", resource="library", namespace="eumenes")[1]["entries"] if e["kind"] == "folder")
+    documents.execute("PATCH", folder["id"], {"path": "移動済"}, match=folder["etag"], resource="folders")
+    store.sync_wiki()
+    assert store.source(sid)["path"] == "移動済/受入.md"
+    moved = documents.execute("GET", sid)[1]
+    copy_id = "wiki-" + "5" * 32
+    documents.execute("COPY", sid, {"id": copy_id, "path": "残す文書.md"}, match=moved["etag"])
+    store.sync_wiki()
+    database_before = {p: p.read_bytes() for p in data.rglob("*.sqlite*")}
+    documents.execute("DELETE", sid, match=moved["etag"])
+    assert all(p.read_bytes() == raw for p, raw in database_before.items())
+    store.sync_wiki()
+    assert store.source(sid) is None
+    assert store.source(copy_id)["larm_editor_recovery_v1"] == recovery
+    with store.connection(readonly=True) as db:
+        assert db.execute("SELECT count(*) FROM chunks WHERE source_id=?", (sid,)).fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM chunks WHERE source_id=?", (copy_id,)).fetchone()[0] > 0
     print(json.dumps({"deployedWikiFiles": True, "storeSync": True, "ftsChunks": count, "stableId": True,
+                      "moveAndCopySync": True, "deleteSyncRemovesChunks": True, "fileDeleteDidNotWriteSQLite": True,
                       "applicationServiceStarted": False, "sqliteWriterStarted": True, "productionDataAccessed": False}))

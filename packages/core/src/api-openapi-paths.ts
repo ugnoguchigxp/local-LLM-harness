@@ -8,6 +8,12 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
     const successSchema = SUCCESS_SCHEMA_BY_OPERATION[operationId];
     const requestSchema = (() => {
       if (operationId === "writeDoclingDocument") return "DoclingDocumentWrite";
+      if (operationId === "patchDoclingDocument") return "DoclingDocumentPatch";
+      if (operationId === "copyDoclingDocument") return "DoclingDocumentCopy";
+      if (operationId === "createDoclingFolder") return "DoclingFolderCreate";
+      if (operationId === "moveDoclingFolder") return "DoclingFolderPatch";
+      if (operationId === "copyDoclingFolder") return "DoclingFolderCopy";
+      if (operationId === "operateDoclingLibrary") return "DoclingOperation";
       if (operationId === "drainAdmission") return "AdmissionDrainRequest";
       if (operationId === "createComputeJob") return "ComputeRequest";
       if (operationId === "ensureLocalService") return "LocalServiceLeaseRequest";
@@ -144,8 +150,8 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       : undefined;
     const success = {
       description: "Success",
-      ...(path.startsWith("/v1/docling/documents/") ? { headers: {
-        ETag: { description: "Strong validator covering the complete article record; send unchanged as If-Match",
+      ...(path.startsWith("/v1/docling/") && !["deleteDoclingDocument", "deleteDoclingFolder", "listDoclingDocuments", "getDoclingFileCapabilities"].includes(operationId) ? { headers: {
+        ETag: { description: "Strong validator of this article, folder subtree or namespace library snapshot; send unchanged as If-Match to the corresponding operation",
           schema: { type: "string", pattern: '^"[a-f0-9]{64}"$' } },
       } } : {}),
       ...(successContent && !["releaseLocalServiceLease", "stopLocalService"].includes(operationId) ? { content: successContent } : {}),
@@ -377,12 +383,23 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       } : {}),
       ...(operationId === "getImageImport" ? { description: "Read a durable receipt using the same Control bearer and the upload UUID. Does not start or retry work. 404: no admitted receipt (safe to resend same key/bytes); 410: expired key, do not automatically issue a new key. Failed receipt is HTTP 200 here.", parameters: [{ name: "requestId", in: "path", required: true, schema: { type: "string", format: "uuid" } }] } : {}),
       ...(path.startsWith("/v1/docling/") ? {
-        description: "Resident file-only Docling access; never ensure or renew Docling/OCR/LLM. Uses configured allowed namespaces and the deployed shared write lock. UTF-8 Markdown and opaque recovery strings are preserved. PUT create requires If-None-Match: * and a client-generated stable wiki UUID; update requires the exact strong If-Match ETag (428 if missing, 412 on mismatch). 20 MiB JSON transport, 8 MiB each Markdown/recovery. Identity encoding only. On timeout, disconnect or 5xx do not automatically replay: GET the same ID and compare contentDigest (SHA256 of ASCII markdownSha256 + LF + recoverySha256) plus title. Readback and fsync complete before success. GET /v1/docling/capabilities discovers limits; list returns allowed namespaces. No delete or independent version history.",
+        description: "Resident file-only Markdown library; never ensure or renew Docling/OCR/LLM or write SQLite/indexes. Existing GET/PUT contracts are retained. PUT create requires If-None-Match: *; every other mutation requires an exact quoted strong If-Match (428 missing/weak/wildcard/multiple; 412 mismatch). Document PATCH changes path/title, preserving ID and exact Markdown/recovery. POST copy requires client-selected destination ID; copies preserve opaque bytes. Folder ETags cover descendants; folder DELETE requires recursive=true for nonempty trees. Batch move/copy/delete requires a namespace library ETag from GET /library and commits the entire selection atomically; a selected folder includes its descendants. No overwrites, cross-namespace moves, database writes, or independent history. 100 selections, 500 expanded items, 20 MiB copied Markdown+recovery aggregate. Unsupported non-Markdown descendants cause 409 without changes. Linux atomic manifest-directory exchange publishes WikiFiles and folder metadata together; recovery completes cleanup before success. DELETE has no body, returns 200 {id,deleted:true} only after current body/recovery removal and durable readback; 404 not_found when absent, 403 outside allowed namespace. On disconnect/5xx never automatically retry: GET the same ID and inspect current state. A 404 establishes current absence, not a deletion receipt. Reconcile copies by the client ID; descendant IDs are prefix plus first32hex SHA256(ASCII(newRootId + LF + sourceId)). GET /capabilities discovers paths and limits. 20 MiB JSON, 8 MiB each Markdown/recovery, identity encoding only. For PUT unknown outcomes compare contentDigest plus title. No content normalization or link rewriting.",
         parameters: [
-          ...(path.includes("{id}") ? [{ name: "id", in: "path", required: true, schema: { type: "string", pattern: "^wiki-[a-f0-9]{32}$" } }] : []),
+          ...(path.includes("{id}") ? [{ name: "id", in: "path", required: true, schema: { type: "string", pattern: path.includes("/folders/") ? "^folder-[a-f0-9]{32}$" : "^wiki-[a-f0-9]{32}$" } }] : []),
           ...(operationId === "writeDoclingDocument" ? [
             { name: "If-Match", in: "header", description: "Required for update; mutually exclusive with If-None-Match", schema: { type: "string", pattern: '^"[a-f0-9]{64}"$' } },
             { name: "If-None-Match", in: "header", description: "Required for create; mutually exclusive with If-Match", schema: { type: "string", const: "*" } },
+          ] : []),
+          ...(operationId === "createDoclingFolder" ? [{ name: "If-None-Match", in: "header", required: true, schema: { type: "string", const: "*" } }] : []),
+          ...(method !== "get" && !["writeDoclingDocument", "createDoclingFolder"].includes(operationId) ? [
+            { name: "If-Match", in: "header", required: true, description: operationId === "operateDoclingLibrary" ? "Namespace library ETag from GET /library" : path.includes("/folders/") ? "Folder subtree ETag" : "Document ETag", schema: { type: "string", pattern: '^"[a-f0-9]{64}"$' } },
+          ] : []),
+          ...(operationId === "deleteDoclingFolder" ? [{ name: "recursive", in: "query", schema: { type: "boolean", default: false }, description: "Required true to delete a folder containing documents or subfolders" }] : []),
+          ...(operationId === "getDoclingLibrary" ? [
+            { name: "namespace", in: "query", required: true, schema: { type: "string" } },
+            { name: "path", in: "query", schema: { type: "string", default: "" }, description: "Exact folder path; empty string means namespace root" },
+            { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 100 } },
+            { name: "cursor", in: "query", schema: { type: "string", pattern: "^(wiki|folder)-[a-f0-9]{32}$" } },
           ] : []),
           ...(operationId === "listDoclingDocuments" ? [
             { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 100 } },
@@ -392,6 +409,15 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       } : {}),
       responses: {
         ...Object.fromEntries(SUCCESS_STATUSES_BY_OPERATION[operationId].map((status) => [status, success])),
+        ...(path.startsWith("/v1/docling/") ? Object.fromEntries([
+          ["400", "invalid_input, invalid_id, invalid_path, body_not_allowed or overlapping_selection"],
+          ["401", "unauthorized"], ["403", "service_not_allowed or namespace_not_allowed"],
+          ["404", "not_found (new mutations/folders); existing document GET/PUT retains document_not_found"],
+          ["409", "path_exists, invalid_destination, folder_not_empty or unsupported_items"],
+          ["412", "etag_mismatch"], ["413", "body_too_large, content_too_large or operation_too_large"],
+          ["415", "json_required or identity_encoding_required"], ["428", "precondition_required"],
+          ["503", "storage_unavailable, save_outcome_unknown, delete_outcome_unknown or operation_outcome_unknown; reconcile current state without automatic mutation replay"],
+        ].map(([status, description]) => [status, { description, content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }])) : {}),
         ...(operationId === "deleteComputeJob" ? { "204": { description: "Terminal calculation and artifacts deleted" } } : {}),
         ...(operationId === "getReadiness"
           ? { "503": { description: "Not ready", content: successContent } }

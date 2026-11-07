@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DoclingFileSocket } from "@larm/backends";
 import { registerDoclingDocumentRoutes } from "./docling-documents";
+import { doclingLibrarySchema, doclingFolderSchema, doclingDeletedSchema } from "@larm/core";
 
 const python = process.env.LARM_DOCLING_TEST_PYTHON, release = process.env.LARM_DOCLING_TEST_RELEASE;
 test.skipIf(!python || !release)("real HTTP -> LARM routes -> Unix socket -> deployed WikiFiles roundtrip", async () => {
@@ -50,6 +51,37 @@ test.skipIf(!python || !release)("real HTTP -> LARM routes -> Unix socket -> dep
     const listed = await (await fetch(base, { headers })).json() as { namespaces: string[]; documents: { id: string }[] };
     expect(listed.namespaces).toEqual(["eumenes"]);
     expect(listed.documents.map(d => d.id)).toEqual([id]);
+    const copyId = "wiki-" + "d".repeat(32), folderId = "folder-" + "a".repeat(32);
+    const copiedResponse = await fetch(`${base}/${id}/copy`, { method: "POST", headers: { ...headers, "if-match": updated.etag }, body: JSON.stringify({ id: copyId, path: "保存した複製.md" }) });
+    expect(copiedResponse.status).toBe(201);
+    const copied = await copiedResponse.json() as typeof saved;
+    expect(copied.contentDigest).toBe(updated.contentDigest);
+    const folders = base.replace("/documents", "/folders"), library = base.replace("/documents", "/library");
+    const folderResponse = await fetch(`${folders}/${folderId}`, { method: "PUT", headers: { ...headers, "if-none-match": "*" }, body: JSON.stringify({ namespace: "eumenes", path: "資料" }) });
+    expect(folderResponse.status).toBe(201);
+    const folder = doclingFolderSchema.parse(await folderResponse.json());
+    const movedResponse = await fetch(`${base}/${id}`, { method: "PATCH", headers: { ...headers, "if-match": updated.etag }, body: JSON.stringify({ path: "資料/名前変更.md" }) });
+    expect(movedResponse.status).toBe(200);
+    const moved = await movedResponse.json() as typeof saved;
+    expect(moved.id).toBe(id);
+    expect(moved.contentDigest).toBe(updated.contentDigest);
+    expect((await fetch(`${base}/${id}`, { method: "DELETE", headers: { ...headers, "if-match": updated.etag } })).status).toBe(412);
+    expect((await fetch(`${folders}/${folderId}?recursive=true`, { method: "DELETE", headers: { ...headers, "if-match": folder.etag } })).status).toBe(412);
+    const snapshotResponse = await fetch(`${library}?namespace=eumenes`, { headers });
+    const snapshot = doclingLibrarySchema.parse(await snapshotResponse.json());
+    expect(snapshotResponse.headers.get("etag")).toBe(snapshot.etag);
+    const batch = await fetch(base.replace("/documents", "/operations"), { method: "POST", headers: { ...headers, "if-match": snapshot.etag }, body: JSON.stringify({ namespace: "eumenes", action: "delete", items: [{ kind: "folder", id: folderId }] }) });
+    expect(batch.status).toBe(200);
+    expect((await fetch(`${base}/${id}`, { headers })).status).toBe(404);
+    expect(await (await fetch(`${base}/${copyId}`, { headers })).json()).toEqual(copied);
+    const deletion = await fetch(`${base}/${copyId}`, { method: "DELETE", headers: { authorization: headers.authorization, "if-match": copied.etag } });
+    expect(deletion.status).toBe(200);
+    expect(doclingDeletedSchema.parse(await deletion.json())).toEqual({ id: copyId, deleted: true });
+    expect((await fetch(`${base}/${copyId}`, { headers })).status).toBe(404);
+    expect((await fetch(`${base}/${copyId}`, { method: "DELETE", headers: { authorization: headers.authorization, "if-match": copied.etag } })).status).toBe(404);
+    const manifest = JSON.parse(await readFile(join(data, "content/manifests/wiki.json"), "utf8"));
+    expect(manifest.articles).toEqual({});
+    expect([...new Bun.Glob("wiki/revisions/**/*").scanSync({ cwd: join(data, "content"), onlyFiles: true })].length).toBe(1); // obsolete PUT revision, never independently collected
     expect([...new Bun.Glob("**/*.sqlite*").scanSync(data)]).toEqual([]);
     expect((await readFile(`/proc/${worker.pid}/task/${worker.pid}/children`, "utf8")).trim()).toBe("");
   } finally {

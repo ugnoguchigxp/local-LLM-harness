@@ -2205,6 +2205,19 @@
             7f79874707ba359ced233ff6f355636fa7e20d5eの調査に基づく提案。新backendと実機受入は未実施。
           </td>
         </tr>
+        <tr data-kind="contract" data-state="implemented" data-domain="docling-library-api">
+          <th scope="row"><a href="./docling-library-api.html">Docling文書ライブラリAPI拡張</a></th>
+          <td>
+            条件付き削除、名前変更・移動・コピー、空フォルダー、一括操作と障害回復。<small
+              >分類: <code>contract</code> · 状態:
+              <code>implemented</code> · 正本領域:
+              <code>docling-library-api</code></small
+            >
+          </td>
+          <td>
+            2026-11-07。検証専用領域で実装・試験。本番はGET/PUTを維持し、呼出側対応を先行する。
+          </td>
+        </tr>
         <tr data-kind="contract" data-state="implemented" data-domain="docling-files-api">
           <th scope="row"><a href="./docling-files-api.html">Docling停止中の文書ファイルAPI</a></th>
           <td>
@@ -2215,7 +2228,7 @@
             >
           </td>
           <td>
-            2026-11-07。配備済みライブラリと検証用データで受入済み。本番配備とEumenes接続は管理者権限待ち。
+            2026-11-07。GET/PUTは本番配備・停止中受入済み。削除・フォルダー・一括操作の拡張は別仕様で実装・検証し、Eumenes対応まで未配備。
           </td>
         </tr>
         <tr

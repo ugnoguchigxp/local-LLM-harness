@@ -45,6 +45,22 @@ with tempfile.TemporaryDirectory(prefix="larm-docling-application-") as temporar
         assert client.get("/api/knowledge/status").status_code == 200
         assert store.source(sid)["body"] == updated
     assert documents.execute("GET", sid)[1]["recovery"] == recovery
+    current = documents.execute("GET", sid)[1]
+    copy_id = "wiki-" + "6" * 32
+    documents.execute("COPY", sid, {"id": copy_id, "path": "残す文書.md"}, match=current["etag"])
+    folder_id = "folder-" + "6" * 32
+    documents.execute("PUT", folder_id, {"namespace": "eumenes", "path": "空フォルダー"}, none_match="*", resource="folders")
+    documents.execute("DELETE", sid, match=current["etag"])
+    application = create_app()
+    with TestClient(application, base_url="http://127.0.0.1") as client:
+        assert client.get("/api/knowledge/status").status_code == 200
+        store = application.app.state.knowledge.store
+        assert store.source(sid) is None
+        assert store.source(copy_id)["larm_editor_recovery_v1"] == recovery
+        with store.connection(readonly=True) as db:
+            assert db.execute("SELECT count(*) FROM chunks WHERE source_id=?", (sid,)).fetchone()[0] == 0
+    assert documents.execute("GET", folder_id, resource="folders")[1]["path"] == "空フォルダー"
     print(json.dumps({"doclingApplicationStarted": True, "productionServiceStarted": False,
                       "startupAndKnowledgeSync": True, "runningApplicationUpdate": True,
+                      "nextStartupDeleteSync": True, "emptyFolderPreserved": True,
                       "legacyWikiRetired": True, "ocrOrInferenceRequested": False}))

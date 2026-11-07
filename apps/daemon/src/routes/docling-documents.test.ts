@@ -4,6 +4,7 @@ import { registerDoclingDocumentRoutes } from "./docling-documents";
 import { createAppRequestPolicy } from "../app-request-policy";
 import type { AppDeps } from "../app-types";
 import type { DoclingFileRequest } from "@larm/backends";
+import { doclingFileCapabilitySchema } from "@larm/core";
 
 const id = "wiki-" + "a".repeat(32), base = "/v1/docling/documents";
 const token = "a".repeat(40), scoped = "b".repeat(40), privateToken = "c".repeat(40);
@@ -31,7 +32,7 @@ test("document routes enforce existing LARM auth, service scope and conditional 
   expect(calls.at(-1)).toMatchObject({ method: "PUT", sid: id, none_match: "*", value: body });
   expect((await response.json() as typeof body).markdown).toBe(body.markdown);
   expect((await app.request(`${base}?limit=0`, { headers })).status).toBe(400);
-  expect((await app.request(`${base}/${id}`, { method: "DELETE", headers })).status).toBe(404);
+  expect((await app.request(`${base}/${id}`, { method: "DELETE", headers })).status).toBe(428);
 });
 
 test("invalid UTF-8 and excess transport bytes fail before the file adapter", async () => {
@@ -50,4 +51,55 @@ test("a lost worker response is unknown and is never retried", async () => {
   expect(response.status).toBe(503);
   expect(await response.json()).toEqual({ error: { code: "save_outcome_unknown" } });
   expect(calls).toBe(1);
+});
+
+test("delete requires a strong exact precondition, auth and an empty body before dispatch", async () => {
+  const calls: DoclingFileRequest[] = [];
+  const app = fixture(async request => { calls.push(request); return Response.json({ id, deleted: true }); });
+  const etag = '"' + "a".repeat(64) + '"';
+  expect((await app.request(`${base}/${id}`, { method: "DELETE" })).status).toBe(401);
+  expect((await app.request(`${base}/${id}`, { method: "DELETE", headers: { authorization: `Bearer ${privateToken}` } })).status).toBe(403);
+  for (const match of [undefined, "*", "W/" + etag, etag + ", " + etag]) {
+    expect((await app.request(`${base}/${id}`, { method: "DELETE", headers: { ...headers, ...(match ? { "if-match": match } : {}) } })).status).toBe(428);
+  }
+  expect((await app.request(`${base}/invalid`, { method: "DELETE", headers: { ...headers, "if-match": etag } })).status).toBe(400);
+  expect((await app.request(`${base}/${id}`, { method: "DELETE", headers: { ...headers, "if-match": etag }, body: "{}" })).status).toBe(400);
+  expect(calls).toEqual([]);
+  const response = await app.request(`${base}/${id}`, { method: "DELETE", headers: { authorization: `Bearer ${scoped}`, "if-match": etag } });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(await response.json()).toEqual({ id, deleted: true });
+  expect(calls).toEqual([{ resource: "documents", method: "DELETE", sid: id, value: undefined, match: etag, none_match: undefined, recursive: false }]);
+});
+
+test("capabilities advertise the extended library and unknown outcomes never replay mutations", async () => {
+  let calls = 0;
+  const app = fixture(async () => { calls++; throw new Error("private detail must not escape"); });
+  const capability = doclingFileCapabilitySchema.parse(await (await app.request("/v1/docling/capabilities", { headers })).json());
+  expect(capability.methods).toEqual(["GET", "PUT", "PATCH", "POST", "DELETE"]);
+  expect(capability.maxBatchItems).toBe(100);
+  const etag = '"' + "a".repeat(64) + '"';
+  for (const [method, path, body, code] of [
+    ["DELETE", `${base}/${id}`, undefined, "delete_outcome_unknown"],
+    ["PATCH", `${base}/${id}`, JSON.stringify({ path: "new.md" }), "operation_outcome_unknown"],
+    ["POST", `${base}/${id}/copy`, JSON.stringify({ id, path: "copy.md" }), "operation_outcome_unknown"],
+    ["POST", "/v1/docling/operations", "{}", "operation_outcome_unknown"],
+  ] as const) {
+    const response = await app.request(path, { method, headers: { ...headers, "if-match": etag }, body });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: { code } });
+  }
+  expect(calls).toBe(4);
+});
+
+test("library and folder routes carry logical paths and conditions to the file-only adapter", async () => {
+  const calls: DoclingFileRequest[] = [];
+  const etag = '"' + "a".repeat(64) + '"', folder = "folder-" + "b".repeat(32);
+  const app = fixture(async request => { calls.push(request); return Response.json({ etag }); });
+  expect((await app.request("/v1/docling/library?namespace=eumenes&path=notes&limit=2", { headers })).headers.get("etag")).toBe(etag);
+  expect(calls.at(-1)).toMatchObject({ resource: "library", namespace: "eumenes", path: "notes", limit: 2 });
+  expect((await app.request(`/v1/docling/folders/${folder}`, { method: "PUT", headers: { ...headers, "if-none-match": "*" }, body: JSON.stringify({ namespace: "eumenes", path: "notes" }) })).status).toBe(200);
+  expect(calls.at(-1)).toMatchObject({ resource: "folders", method: "PUT", sid: folder, none_match: "*" });
+  expect((await app.request(`/v1/docling/folders/${folder}?recursive=true`, { method: "DELETE", headers: { ...headers, "if-match": etag } })).status).toBe(200);
+  expect(calls.at(-1)).toMatchObject({ resource: "folders", method: "DELETE", recursive: true });
 });
