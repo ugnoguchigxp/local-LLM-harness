@@ -29,6 +29,7 @@ export function apiOperationLifecycle(
 }
 
 export type ApiOperationOwner =
+  | "docling-files"
   | "local-services"
   | "health"
   | "service-activity"
@@ -49,6 +50,7 @@ export type ApiOperationOwner =
   | "release-management";
 
 export type ApiOperationAuthority =
+  | "api-or-local-service-bearer"
   | "local-service-bearer"
   | "management-bearer"
   | "public"
@@ -104,7 +106,8 @@ export function apiOperationPolicy(
   authority: ApiOperationAuthority;
 } {
   let owner: ApiOperationOwner;
-  if (/^\/v1\/(local-services|local-service-leases|management\/local-services)/.test(path)) owner = "local-services";
+  if (path.startsWith("/v1/docling/")) owner = "docling-files";
+  else if (/^\/v1\/(local-services|local-service-leases|management\/local-services)/.test(path)) owner = "local-services";
   else if (path === "/v1/management/drain" || path === "/health" || path === "/ready" || path === "/v1/release-convergence") owner = "health";
   else if (path === "/v1/activity") owner = "service-activity";
   else if (path === "/metrics") owner = "telemetry";
@@ -143,7 +146,7 @@ export function apiOperationPolicy(
   }
 
   const lifecycle = apiOperationLifecycle(path, operationId);
-  const authority: ApiOperationAuthority = owner === "local-services"
+  const authority: ApiOperationAuthority = owner === "docling-files" ? "api-or-local-service-bearer" : owner === "local-services"
     ? path.startsWith("/v1/management/") ? "management-bearer" : "local-service-bearer"
     : lifecycle.classification === "management"
     ? "api-and-management-bearer"
@@ -170,6 +173,7 @@ export function apiOperationPolicy(
     : "api-bearer";
 
   const consumers: Readonly<Record<ApiOperationOwner, readonly string[]>> = {
+    "docling-files": ["eumenes-editor", "document-consumer", "operator"],
     "local-services": ["local-service-consumer", "operator"],
     health: ["operator", "service-monitor"],
     "service-activity": ["daemon-consumer", "service-monitor"],

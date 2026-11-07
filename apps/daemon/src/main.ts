@@ -1,4 +1,5 @@
 import { StartupGate } from "./startup-gate";
+import { DoclingFileSocket } from "@larm/backends";
 import { admitLiveMemory } from "@larm/core";
 import { pythonImageNormalizer } from "@larm/backends";
 import { ImageImportManager } from "./image-import-manager";
@@ -503,6 +504,7 @@ const appComponents = createAppComponents({
   managementToken: config.managementToken,
   localServiceManager,
   localServicePrincipals,
+  doclingFiles: config.doclingFilesSocket ? new DoclingFileSocket(config.doclingFilesSocket) : undefined,
   artifactManager,
   runtimeReleaseManager,
   metrics,

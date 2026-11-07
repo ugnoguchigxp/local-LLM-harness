@@ -4,6 +4,7 @@ import { inferenceAuditModeSchema, type InferenceAuditMode } from "@larm/core";
 type Environment = Record<string, string | undefined>;
 
 export type DaemonConfig = {
+  doclingFilesSocket?: string;
   computeEnabled: boolean;
   computeRoot: string;
   computeRuntimeRoot: string;
@@ -364,6 +365,7 @@ export function parseDaemonConfig(
     computeRoot: absolutePathSetting(env, "LARM_COMPUTE_ROOT", "/var/lib/larm/compute"),
     computeRuntimeRoot: absolutePathSetting(env, "LARM_COMPUTE_RUNTIME_ROOT", "/srv/ai/runtimes/larm-compute-cpu"),
     ...(computePublicOrigin ? { computePublicOrigin } : {}),
+    doclingFilesSocket: env.LARM_DOCLING_FILES_SOCKET ? absolutePathSetting(env, "LARM_DOCLING_FILES_SOCKET", "") : undefined,
     localServicesEnabled: booleanSetting(env, "LARM_LOCAL_SERVICES_ENABLED", false),
     localServicesFile: absolutePathSetting(env, "LARM_LOCAL_SERVICES_FILE", resolve(env.LARM_CONFIG_DIR ?? join(sourceDir, "../../../config/local-node"), "local-services.yaml")),
     localServicesRequests: absolutePathSetting(env, "LARM_LOCAL_SERVICES_REQUESTS", "/var/lib/larm/local-services/requests"),

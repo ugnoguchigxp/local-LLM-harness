@@ -5,6 +5,7 @@ import { openDecisionSession } from "./decision-connection";
 import { registerDecisionRoutes } from "./routes/decision";
 import { ZodError } from "zod";
 import { registerLocalServiceRoutes } from "./routes/local-services";
+import { registerDoclingDocumentRoutes } from "./routes/docling-documents";
 import { LocalServiceError } from "./local-service-manager";
 import type { ServiceActivityState } from "@larm/core";
 import {
@@ -364,6 +365,7 @@ export function createAppComponents(deps: AppDeps) {
   });
 
   registerLocalServiceRoutes(app, { manager: deps.localServiceManager, principals: deps.localServicePrincipals, managementToken: deps.managementToken, maxBodyBytes: controlMaxBodyBytes });
+  registerDoclingDocumentRoutes(app, { files: deps.doclingFiles, apiToken: deps.apiToken, principals: deps.localServicePrincipals });
   registerHealthRoutes(app, { ...deps, identity, isAdmissionPaused: () => admissionPaused, pauseAdmission: () => { admissionPaused = true; } }, {
     get current() { return lastObservedActivityState; },
     set current(value) { lastObservedActivityState = value; },

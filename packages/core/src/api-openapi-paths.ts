@@ -7,6 +7,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
   for (const [method, path, operationId] of API_OPERATIONS) {
     const successSchema = SUCCESS_SCHEMA_BY_OPERATION[operationId];
     const requestSchema = (() => {
+      if (operationId === "writeDoclingDocument") return "DoclingDocumentWrite";
       if (operationId === "drainAdmission") return "AdmissionDrainRequest";
       if (operationId === "createComputeJob") return "ComputeRequest";
       if (operationId === "ensureLocalService") return "LocalServiceLeaseRequest";
@@ -143,6 +144,10 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       : undefined;
     const success = {
       description: "Success",
+      ...(path.startsWith("/v1/docling/documents/") ? { headers: {
+        ETag: { description: "Strong validator covering the complete article record; send unchanged as If-Match",
+          schema: { type: "string", pattern: '^"[a-f0-9]{64}"$' } },
+      } } : {}),
       ...(successContent && !["releaseLocalServiceLease", "stopLocalService"].includes(operationId) ? { content: successContent } : {}),
       ...(activityHeaders ? { headers: activityHeaders } : {}),
     };
@@ -170,6 +175,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       "x-larm-governance": apiOperationGovernance(path, operationId),
       "x-larm-policy": apiOperationPolicy(path, operationId),
       security: path.startsWith("/v1/management/local-services/") ? [{ localServiceManagementBearer: [] }]
+        : path.startsWith("/v1/docling/") ? [{ bearerAuth: [] }, { localServiceBearer: [] }]
         : /^\/v1\/local-service/.test(path) ? [{ localServiceBearer: [] }]
         : publicOperation ? [] : management
         ? [{ bearerAuth: [], managementToken: [] }]
@@ -370,6 +376,20 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
         requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object", additionalProperties: false, required: ["file"], properties: { file: { type: "string", format: "binary", description: "One static JPEG/PNG/WebP, matching part Content-Type, <=16777216 bytes, <=2000px per edge" } } }, encoding: { file: { contentType: "image/jpeg, image/png, image/webp" } } } } },
       } : {}),
       ...(operationId === "getImageImport" ? { description: "Read a durable receipt using the same Control bearer and the upload UUID. Does not start or retry work. 404: no admitted receipt (safe to resend same key/bytes); 410: expired key, do not automatically issue a new key. Failed receipt is HTTP 200 here.", parameters: [{ name: "requestId", in: "path", required: true, schema: { type: "string", format: "uuid" } }] } : {}),
+      ...(path.startsWith("/v1/docling/") ? {
+        description: "Resident file-only Docling access; never ensure or renew Docling/OCR/LLM. Uses configured allowed namespaces and the deployed shared write lock. UTF-8 Markdown and opaque recovery strings are preserved. PUT create requires If-None-Match: * and a client-generated stable wiki UUID; update requires the exact strong If-Match ETag (428 if missing, 412 on mismatch). 20 MiB JSON transport, 8 MiB each Markdown/recovery. Identity encoding only. On timeout, disconnect or 5xx do not automatically replay: GET the same ID and compare contentDigest (SHA256 of ASCII markdownSha256 + LF + recoverySha256) plus title. Readback and fsync complete before success. GET /v1/docling/capabilities discovers limits; list returns allowed namespaces. No delete or independent version history.",
+        parameters: [
+          ...(path.includes("{id}") ? [{ name: "id", in: "path", required: true, schema: { type: "string", pattern: "^wiki-[a-f0-9]{32}$" } }] : []),
+          ...(operationId === "writeDoclingDocument" ? [
+            { name: "If-Match", in: "header", description: "Required for update; mutually exclusive with If-None-Match", schema: { type: "string", pattern: '^"[a-f0-9]{64}"$' } },
+            { name: "If-None-Match", in: "header", description: "Required for create; mutually exclusive with If-Match", schema: { type: "string", const: "*" } },
+          ] : []),
+          ...(operationId === "listDoclingDocuments" ? [
+            { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 100 } },
+            { name: "cursor", in: "query", schema: { type: "string", pattern: "^wiki-[a-f0-9]{32}$" } },
+          ] : []),
+        ],
+      } : {}),
       responses: {
         ...Object.fromEntries(SUCCESS_STATUSES_BY_OPERATION[operationId].map((status) => [status, success])),
         ...(operationId === "deleteComputeJob" ? { "204": { description: "Terminal calculation and artifacts deleted" } } : {}),

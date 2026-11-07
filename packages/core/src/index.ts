@@ -357,5 +357,6 @@ export * from "./compute";
 
 export * from "./reasoning";
 export { memoryResourceError, resourceErrorFields, nodeAdmissionSchema } from "./resource-errors";
+export * from "./docling-documents";
 
 export { speechControlsSchema, inspectSpeechControls, type SpeechControls } from "./speech-controls";
