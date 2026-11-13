@@ -248,14 +248,18 @@ deploy/local-node/scripts/runtime-variant.sh stop image
 ```
 
 musicはACE-Stepをloopback port 8090へ起動し、LARMの`/v1/music/*` APIから利用します。imageは
-Qwen-Image 2.1をloopback port 8091へ起動し、GPU denoiseとCPU FP32 VAE decodeを行います。
+共通workerをloopback port 8091へ起動します。`image-models.json`の既定はH3 Q8_0（6 steps）、
+`model=qwen-image-2.1-turbo`で既存Qwen Turbo AD-Q4_K（8 steps）を同じ画像APIから明示選択します。
+H3は検証済みsd-cli、Qwenはsd-serverを内部で起動し、生成後に停止します。FLUXは廃止しました。
 生成物は`/srv/ai/data/generated/images`へ書き、LARMの認証付き`/v1/image-artifacts/*`から取得します。
-起動scriptは反対側のVariantを停止し、Variant予約に加えて16 GiBの`MemAvailable` floorを要求します。
+起動scriptは稼働中の別Variantとの競合を拒否します。画像はnative起動直前に48 GiB以上の
+`MemAvailable`を確認し、生成中は16 GiBの安全床を守ります。既存の常駐モデルを解放しません。
 両unitはinstall後もdisabledで、明示起動されるまでmemoryを消費しません。
 `SAAA-w-Image`と`SAAA-w-music`のConnection作成だけでは、これらのunitは起動しません。
 `POST /v1/images/generations`と`POST /v1/music/generations`が対応unitを起動します。
 画像は同期応答、楽曲は非同期jobです。画像生成物は`/v1/image-artifacts/*`から取得します。
-実機でのcold起動、競合、生成、idle停止はデプロイ後に確認してください。
+この変更のソース・隔離実機受入と本番配備を区別します。移行条件、旧clientのsteps指定、
+FLUX資産の削除方針は[H3プライマリ画像生成](../../specs/h3-primary-qwen-secondary-image-service-2026-11-13.html)を参照してください。
 
 Personal State製品contractは別gateです。systemd unitは
 `LARM_PERSONAL_STATE_ENABLED=false`と`LARM_PERSONAL_STATE_JOURNAL_ROOT=/var/lib/larm/personal-state`を

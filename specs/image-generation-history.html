@@ -1,0 +1,86 @@
+<article lang="ja">
+  <h1>画像IDに紐付く生成プロンプトのSQLite保存</h1>
+  <p>
+    2026-11-12、利用者の依頼により実装した。画像を保持しても生成promptが失われる現状を改め、
+    後から画像IDで元の文章と実際の生成条件を取得できるようにする。状態：実装・対象試験済み。稼働環境への反映は未実施。
+  </p>
+  <section id="storage">
+    <h2>保存する情報と責務</h2>
+    <p>
+      画像ルート直下のgeneration.sqlite3に、画像ID・生成日時・画像SHA-256、受け付けたrequest原文、
+      モデルとrevision、engine名とモデル・encoder・VAEのファイル名、実際に推論へ渡したprompt・整列後の寸法・seed・steps・sampler・CFG・sigma列を保存する。
+      requestと実効promptを分け、元の出力寸法とengine整列寸法を区別する。廃止済みFLUXの補完前後を持つ既存記録も読める。
+      画像本体は従来のファイル保存を維持し、DBへ入れない。promptを通常ログへ出さない。
+    </p>
+    <p>
+      現行の共通native画像workerがSQLiteへ記録し、Controlの画像管理がモデルを起動せずに読む。
+      H3とQwenの共通経路を対象とし、モデル名ごとの保存分岐を設けない。
+      DBをcommitしてから完成画像のdirectoryを公開し、記録不能時にpromptのない新規完成画像を公開しない。
+      DBとfilesystemは一つのtransactionにならないため、公開前に中断したDB行は画像の存在検査で非公開にする。
+    </p>
+  </section>
+  <section id="retrieval">
+    <h2>取得と既存画像</h2>
+    <p>
+      Control認証付きGET /v1/image-artifacts/{id}/generationを追加する。
+      200はartifactIdとgenerationを返し、generationがnullなら記録のない旧画像または取込画像を示す。
+      画像自体がなければ404、保存情報の破損や読取不能は503とする。
+      既存の画像一覧・画像metadata応答は維持し、一覧へ全文promptを載せない。 応答はprivate,
+      no-storeとし、SQLiteは所有者だけが読める権限で作成する。
+    </p>
+    <p>
+      過去の画像へ推定promptを自動で付けない。今回のH3比較で使った推定文も正式な生成履歴として登録しない。
+      画像の明示削除・容量による削除では対応する履歴行も削除する。
+      素材の取込に架空の生成履歴を作らない。履歴DBの故障時には履歴取得・画像削除・容量整理を拒否し、
+      既存画像の読み取りとLARMの起動は維持する。容量整理はDB復旧まで延期する。
+    </p>
+  </section>
+  <section id="verification">
+    <h2>検証と配備の区別</h2>
+    <p>
+      GPUを使わないworker試験21件で、原文・実効文・整列寸法とSQLite記録、DB失敗時の非公開、 DB
+      commit後の画像公開、公開失敗時の記録と一時画像の除去を確認した。
+      Controlの対象試験で再読込後の取得、旧画像と取込画像のnull、存在しない画像、破損・削除・容量整理を確認した。
+      Python writerとBun
+      readerの相互運用、Control認証、OpenAPI掲載もfixtureで確認した。実モデルの再起動や再配備はこの文書整備のために行わない。
+    </p>
+    <p>
+      bun run checkは全工程が成功した。主要Bun試験は1165成功・11
+      skip・失敗0で、配備用試験・Python試験・文書検査も含めて通過した。 native
+      workerの追加確認21件も成功した。ログと確認記録は
+      /srv/ai/data/benchmarks/image-generation-history-20261112/ に保存した。
+      本番SQLiteの作成や既存画像の移行、サービスの再配備・再起動は行っていない。
+    </p>
+    <dl>
+      <dt>確認日</dt>
+      <dd>2026-11-12</dd>
+      <dt>ソースの基準revision</dt>
+      <dd>
+        ad375c68dffeeedcded438debfccab90d7fbc00a と作業中の変更。未commitの実装は配備済みではない。
+      </dd>
+      <dt>稼働release</dt>
+      <dd>
+        f860294ba28d7e45990732fe343fbe230f1a973f。/healthと稼働symlinkで確認。今回の機構は未反映。
+      </dd>
+      <dt>catalog revision</dt>
+      <dd>
+        73bfa004e4f37de8a989a756b5464a99b3d8143f13d907fb6e9364a2de74debf。/healthのconfigRevision。稼働catalog変更は未実施。
+      </dd>
+    </dl>
+    <p>
+      正本Pages「LARMの全体コンセプト」と「LARMのモデルとProfileの現行一覧」を、
+      実装済み・本番未反映の状態で更新し、読み戻して確認した。
+    </p>
+  </section>
+  <section id="related">
+    <h2>関連資料</h2>
+    <ul>
+      <li><a href="./qwen-image-2.1-turbo-on-demand.html">オンデマンド画像生成</a></li>
+      <li><a href="./image-model-selection-flux3-2026-10-31.html">画像モデル選択</a></li>
+      <li><a href="./image-artifact-import-api-2026-10-18.html">画像取込</a></li>
+      <li>
+        <a href="./minimax-h3-image-vs-qwen21-turbo-2026-11-12.html">H3比較とprompt探索の経緯</a>
+      </li>
+    </ul>
+  </section>
+</article>

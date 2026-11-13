@@ -79,6 +79,8 @@ export * from "./music-library";
 export { paginateMusicFavorites } from "./music-pagination";
 export * from "./music-tags";
 export * from "./image-artifact";
+export * from "./image-model-config";
+export * from "./image-generation-history";
 export {
   API_OPERATIONS,
   apiOperationGovernance,

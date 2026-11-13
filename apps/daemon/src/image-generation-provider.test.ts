@@ -1,24 +1,14 @@
 import { expect, test } from "bun:test";
 import { MediaVariantManager } from "@larm/backends";
+import { imageModelConfigSchema } from "@larm/core";
+import modelConfig from "../../../config/local-node/image-models.json";
 import { ImageGenerationProvider } from "./image-generation-provider";
 
-test("FLUX caption failures and process cleanup run without inference or image dependencies", async () => {
-  const child = Bun.spawn(["python3", "-B",
-    new URL("../../../deploy/local-node/providers/flux3-image-provider.test.py", import.meta.url).pathname,
-    "FluxProviderTest.test_rejects_qwen_and_crossed_schedules_before_caption_or_submission",
-    "FluxProviderTest.test_caption_failure_never_submits_a_job_and_releases_lock",
-    "FluxProviderTest.test_caption_process_finishes_before_return_and_invalid_output_fails",
-    "FluxProviderTest.test_caption_memory_floor_terminates_its_process",
-    "FluxProviderTest.test_caption_timeout_kills_a_process_that_ignores_termination",
-  ], { stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
-  ]);
-  expect({ exitCode, output: exitCode === 0 ? "" : stdout + stderr }).toEqual({ exitCode: 0, output: "" });
-});
+const models = imageModelConfigSchema.parse(modelConfig);
+for (const model of Object.values(models.models)) model.modelRevision = "b".repeat(40);
 
 test("shared worker selection and request-specific stop verification handle later workloads", async () => {
-  for (const path of ["providers/image-model-router.test.py", "scripts/prepare-flux3-image-runtime.test.py", "scripts/verify-image-model-live.test.py"]) {
+  for (const path of ["providers/image-model-router.test.py", "providers/native-image-cli.test.py", "scripts/verify-image-model-live.test.py"]) {
     const child = Bun.spawn(["python3", "-B",
       new URL(`../../../deploy/local-node/${path}`, import.meta.url).pathname,
     ], { stdout: "pipe", stderr: "pipe" });
@@ -33,50 +23,51 @@ const imageArtifact = (model: string, steps: number) => ({ id: "image_test", cre
   format: "webp", mimeType: "image/webp", width: 512, height: 512, hasAlpha: false, bytes: 10,
   sha256: "a".repeat(64), contentUrl: "/v1/image-artifacts/image_test/content", model, modelRevision: "b".repeat(40), seed: 0, steps });
 
-test("explicit model selection routes and stops each worker before returning, with Qwen still the default", async () => {
+test("explicit model selection routes and stops each worker before returning, with H3 the configured default", async () => {
   const calls: string[] = [];
   const manager = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0 },
     run: async (action, variant) => { calls.push(`${action}:${variant}`); },
   });
-  const provider = new ImageGenerationProvider("http://qwen.test", manager, async (url, init) => {
+  const provider = new ImageGenerationProvider("http://qwen.test", manager, models, async (url, init) => {
     const input = JSON.parse(String(init.body));
-    const flux = input.model === "flux-3-image-klein";
-    expect(url.origin).toBe(flux ? "http://flux.test" : "http://qwen.test");
+    const h3 = input.model !== "qwen-image-2.1-turbo";
+    expect(url.origin).toBe("http://qwen.test");
     return Response.json({ object: "image_generation", status: "succeeded", durationMs: 1,
-      artifact: imageArtifact(flux ? "leejet/flux-3-image-klein-GGUF" : "AtomicChat/Qwen-Image-2.1-Turbo-GGUF", flux ? 16 : 8) });
-  }, async () => true, undefined, "http://flux.test");
+      artifact: imageArtifact(h3 ? "AtomicChat/MiniMax-H3-Image-GGUF" : "AtomicChat/Qwen-Image-2.1-Turbo-GGUF", h3 ? 6 : 8) });
+  }, async () => true);
   try {
-    for (const input of [{}, { model: "flux-3-image-klein" as const, steps: 16 as const },
+    for (const input of [{}, { model: "minimax-h3-image" as const, steps: 6 as const },
       { model: "qwen-image-2.1-turbo" as const }]) {
       const result = await provider.generate({ prompt: "A photograph", ...input });
       expect(manager.isOccupied()).toBe(false);
-      expect(result.artifact.steps).toBe(input.model === "flux-3-image-klein" ? 16 : 8);
+      expect(result.artifact.steps).toBe(input.model !== "qwen-image-2.1-turbo" ? 6 : 8);
     }
-    expect(calls).toEqual(["start:image", "stop:image", "start:image-flux3", "stop:image-flux3", "start:image", "stop:image"]);
+    expect(calls).toEqual(["start:image", "stop:image", "start:image", "stop:image", "start:image", "stop:image"]);
   } finally { await manager.close(); }
 });
 
-test("unconfigured FLUX fails before allocation and never falls back to Qwen", async () => {
+test("unconfigured secondary fails before allocation; retired FLUX is rejected", async () => {
   const { Hono } = await import("hono");
   const { registerImageGenerationRoutes } = await import("./routes/image-generations");
   const calls: string[] = [];
   const manager = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0 },
-    run: async (action, variant) => { calls.push(`${action}:${variant}`); },
-  });
-  const provider = new ImageGenerationProvider("http://qwen.test", manager, async () => {
-    throw new Error("must not submit to Qwen");
+    run: async (action) => { calls.push(action); } });
+  const config = structuredClone(models); delete config.models["qwen-image-2.1-turbo"];
+  const provider = new ImageGenerationProvider("http://image.test", manager, config, async () => {
+    throw new Error("must not submit");
   }, undefined, () => { calls.push("workload"); return () => {}; });
   const app = new Hono(); registerImageGenerationRoutes(app, provider);
   try {
-    const response = await app.request("/v1/images/generations", { method: "POST",
-      headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "A photograph", model: "flux-3-image-klein" }) });
-    expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ error: { code: "image_model_unavailable" } });
+    for (const [model, status] of [["qwen-image-2.1-turbo", 503], ["flux-3-image-klein", 400]] as const) {
+      const response = await app.request("/v1/images/generations", { method: "POST",
+        headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "A photograph", model }) });
+      expect(response.status).toBe(status);
+    }
     expect(calls).toEqual([]);
   } finally { await manager.close(); }
 });
 
-test("shared worker missing FLUX assets return image_model_unavailable after cleanup without fallback", async () => {
+test("shared worker missing H3 assets return image_model_unavailable after cleanup without fallback", async () => {
   const { Hono } = await import("hono");
   const { registerImageGenerationRoutes } = await import("./routes/image-generations");
   const calls: string[] = [];
@@ -84,14 +75,14 @@ test("shared worker missing FLUX assets return image_model_unavailable after cle
   const manager = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0 },
     run: async (action, variant) => { calls.push(`${action}:${variant}`); },
   });
-  const provider = new ImageGenerationProvider("http://image.test", manager, async () => {
+  const provider = new ImageGenerationProvider("http://image.test", manager, models, async () => {
     posts++;
     return Response.json({ error: "image_model_unavailable", message: "private host asset path" }, { status: 503 });
-  }, undefined, undefined, "http://image.test", "image");
+  });
   const app = new Hono(); registerImageGenerationRoutes(app, provider);
   try {
     const response = await app.request("/v1/images/generations", { method: "POST",
-      headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "A cat", model: "flux-3-image-klein" }) });
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "A cat", model: "minimax-h3-image" }) });
     expect(response.status).toBe(503);
     const body = await response.json();
     expect(body).toMatchObject({ error: { code: "image_model_unavailable" } });
@@ -103,13 +94,13 @@ test("shared worker missing FLUX assets return image_model_unavailable after cle
 });
 
 test("worker metadata must match the selected model and output before success; mismatch stops without resubmission", async () => {
-  for (const model of ["qwen-image-2.1-turbo", "flux-3-image-klein"] as const) {
-    const flux = model === "flux-3-image-klein";
-    const good = imageArtifact(flux ? "leejet/flux-3-image-klein-GGUF" : "AtomicChat/Qwen-Image-2.1-Turbo-GGUF", flux ? 16 : 8);
+  for (const model of ["qwen-image-2.1-turbo", "minimax-h3-image"] as const) {
+    const h3 = model === "minimax-h3-image";
+    const good = imageArtifact(h3 ? "AtomicChat/MiniMax-H3-Image-GGUF" : "AtomicChat/Qwen-Image-2.1-Turbo-GGUF", h3 ? 6 : 8);
     for (const bad of [
-      { model: flux ? "AtomicChat/Qwen-Image-2.1-Turbo-GGUF" : "leejet/flux-3-image-klein-GGUF" },
+      { model: h3 ? "AtomicChat/Qwen-Image-2.1-Turbo-GGUF" : "AtomicChat/MiniMax-H3-Image-GGUF" },
       { model: undefined }, { modelRevision: undefined }, { modelRevision: "main" },
-      { steps: flux ? 8 : 16 }, { steps: undefined }, { seed: 42 }, { seed: undefined },
+      { steps: h3 ? 8 : 6 }, { steps: undefined }, { seed: 42 }, { seed: undefined },
       { width: 768 }, { height: 768 }, { format: "png", mimeType: "image/png" },
       { contentUrl: "/v1/image-artifacts/image_other/content" },
     ]) {
@@ -119,15 +110,15 @@ test("worker metadata must match the selected model and output before success; m
       const manager = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0 },
         run: async (action, variant) => { calls.push(`${action}:${variant}`); },
       });
-      const provider = new ImageGenerationProvider("http://qwen.test", manager, async () => {
+      const provider = new ImageGenerationProvider("http://qwen.test", manager, models, async () => {
         posts++;
         return Response.json({ object: "image_generation", status: "succeeded", artifact: { ...good, ...bad }, durationMs: 1 });
-      }, async () => { verified = true; return true; }, undefined, "http://flux.test");
+      }, async () => { verified = true; return true; });
       try {
         await expect(provider.generate({ prompt: "A cat", model })).rejects.toThrow("metadata does not match");
         expect(posts).toBe(1);
         expect(verified).toBe(false);
-        const variant = flux ? "image-flux3" : "image";
+        const variant = "image";
         expect(calls).toEqual([`start:${variant}`, `stop:${variant}`]);
         expect(manager.isOccupied()).toBe(false);
       } finally { await manager.close(); }
@@ -140,7 +131,7 @@ test("oversized worker metadata is bounded and cancelled before releasing the wo
     let cancelled = false;
     let posts = 0;
     const manager = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0 }, run: async () => {} });
-    const provider = new ImageGenerationProvider("http://image.test", manager, async () => {
+    const provider = new ImageGenerationProvider("http://image.test", manager, models, async () => {
       posts++;
       return new Response(new ReadableStream({
         start(controller) { controller.enqueue(new Uint8Array(64 * 1024 + 1)); },
@@ -157,14 +148,14 @@ test("oversized worker metadata is bounded and cancelled before releasing the wo
 });
 
 test("matching PNG output, non-default dimensions and seed remain valid for each model", async () => {
-  for (const model of ["qwen-image-2.1-turbo", "flux-3-image-klein"] as const) {
-    const flux = model === "flux-3-image-klein";
+  for (const model of ["qwen-image-2.1-turbo", "minimax-h3-image"] as const) {
+    const h3 = model === "minimax-h3-image";
     const manager = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0 }, run: async () => {} });
-    const provider = new ImageGenerationProvider("http://image.test", manager, async () => Response.json({
+    const provider = new ImageGenerationProvider("http://image.test", manager, models, async () => Response.json({
       object: "image_generation", status: "succeeded", durationMs: 1,
-      artifact: { ...imageArtifact(flux ? "black-forest-labs/flux-3-image-klein" : "AtomicChat/Qwen-Image-2.1-Turbo-GGUF", flux ? 16 : 8),
+      artifact: { ...imageArtifact(h3 ? "AtomicChat/MiniMax-H3-Image-GGUF" : "AtomicChat/Qwen-Image-2.1-Turbo-GGUF", h3 ? 6 : 8),
         width: 100, height: 777, seed: 42, format: "png", mimeType: "image/png" },
-    }), undefined, undefined, "http://image.test", "image");
+    }));
     try {
       const result = await provider.generate({ model, prompt: "A cat", width: 100, height: 777, seed: 42, format: "png" });
       expect(result.artifact).toMatchObject({ width: 100, height: 777, seed: 42, format: "png" });
@@ -178,7 +169,7 @@ test("a stalled worker metadata stream is cancelled on deadline and releases cap
   const abort = new AbortController();
   let cancelled = false;
   const manager = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0 }, run: async () => {} });
-  const provider = new ImageGenerationProvider("http://image.test", manager, async () => new Response(new ReadableStream({
+  const provider = new ImageGenerationProvider("http://image.test", manager, models, async () => new Response(new ReadableStream({
     pull() { reading.resolve(); }, cancel() { cancelled = true; },
   })));
   const generation = provider.generate({ prompt: "A cat" }, abort.signal).catch(error => error);
@@ -191,44 +182,44 @@ test("a stalled worker metadata stream is cancelled on deadline and releases cap
   } finally { abort.abort(); await manager.close(); }
 });
 
-test("a shared image worker receives explicit FLUX intent on the existing endpoint", async () => {
+test("a shared image worker receives explicit H3 intent on the existing endpoint", async () => {
   const calls: string[] = [];
   const manager = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0 },
     run: async (action, variant) => { calls.push(`${action}:${variant}`); },
   });
-  const provider = new ImageGenerationProvider("http://image.test", manager, async (url, init) => {
+  const provider = new ImageGenerationProvider("http://image.test", manager, models, async (url, init) => {
     expect(url.origin).toBe("http://image.test");
-    expect(JSON.parse(String(init.body))).toMatchObject({ model: "flux-3-image-klein" });
+    expect(JSON.parse(String(init.body))).toMatchObject({ model: "minimax-h3-image" });
     return Response.json({ object: "image_generation", status: "succeeded", durationMs: 1,
-      artifact: imageArtifact("leejet/flux-3-image-klein-GGUF", 16) });
-  }, undefined, undefined, "http://image.test", "image");
+      artifact: imageArtifact("AtomicChat/MiniMax-H3-Image-GGUF", 6) });
+  });
   try {
-    const result = await provider.generate({ prompt: "A cat", model: "flux-3-image-klein" });
-    expect(result.artifact.steps).toBe(16);
+    const result = await provider.generate({ prompt: "A cat", model: "minimax-h3-image" });
+    expect(result.artifact.steps).toBe(6);
     expect(calls).toEqual(["start:image", "stop:image"]);
   } finally { await manager.close(); }
 });
 
-test("Qwen and FLUX cannot overlap and a failed FLUX request releases only its own worker", async () => {
+test("Qwen and H3 cannot overlap and a failed H3 request releases only its own worker", async () => {
   const submitted = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   const calls: string[] = [];
   const manager = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0 },
     run: async (action, variant) => { calls.push(`${action}:${variant}`); },
   });
-  const provider = new ImageGenerationProvider("http://qwen.test", manager, async () => {
-    submitted.resolve(); await finish.promise; throw new Error("failed flux job");
-  }, undefined, undefined, "http://flux.test");
+  const provider = new ImageGenerationProvider("http://qwen.test", manager, models, async () => {
+    submitted.resolve(); await finish.promise; throw new Error("failed image job");
+  }, undefined);
   try {
-    const generation = provider.generate({ prompt: "A photograph", model: "flux-3-image-klein" }).catch(error => error);
+    const generation = provider.generate({ prompt: "A photograph", model: "minimax-h3-image" }).catch(error => error);
     await submitted.promise;
     const { MediaVariantBusyError } = await import("@larm/backends");
-    for (const variant of ["image", "image-flux3", "music", "mesh", "stable-audio"] as const) {
+    for (const variant of ["image", "music", "mesh", "stable-audio"] as const) {
       await expect(manager.acquire(variant)).rejects.toBeInstanceOf(MediaVariantBusyError);
     }
     finish.resolve();
-    expect((await generation).message).toBe("failed flux job");
-    expect(calls).toEqual(["start:image-flux3", "stop:image-flux3"]);
+    expect((await generation).message).toBe("failed image job");
+    expect(calls).toEqual(["start:image", "stop:image"]);
     await (await manager.acquire("image"))();
     expect(manager.isOccupied()).toBe(false);
   } finally { finish.resolve(); await manager.close(); }
@@ -257,7 +248,7 @@ test("cancellation during cold startup does not submit an image and releases the
     script: "unused", idleTtlMs: { image: 60_000, music: 60_000 },
     run: async () => { started.resolve(); await finish.promise; },
   });
-  const provider = new ImageGenerationProvider("http://image.test", manager, (async () => {
+  const provider = new ImageGenerationProvider("http://image.test", manager, models, (async () => {
     submitted = true;
     return new Response();
   }));
@@ -279,7 +270,7 @@ test("upstream errors cancel the response body and release the media reservation
   const manager = new MediaVariantManager({
     script: "unused", idleTtlMs: { image: 60_000, music: 60_000 }, run: async () => {},
   });
-  const provider = new ImageGenerationProvider("http://image.test", manager, (async () => new Response(
+  const provider = new ImageGenerationProvider("http://image.test", manager, models, (async () => new Response(
     new ReadableStream({ cancel() { cancelled = true; } }), { status: 503 },
   )));
   try {
@@ -299,7 +290,7 @@ test("arbitrary requested dimensions pass through and return only after worker s
     run: async (action) => { if (action === "stop") { stopping.resolve(); await stopped.promise; } },
   });
   const artifact = { ...imageArtifact("AtomicChat/Qwen-Image-2.1-Turbo-GGUF", 8), width: 1200, height: 777 };
-  const provider = new ImageGenerationProvider("http://image.test", manager, async (_input, init) => {
+  const provider = new ImageGenerationProvider("http://image.test", manager, models, async (_input, init) => {
     posts++;
     expect(JSON.parse(init.body as string)).toMatchObject({ width: 1200, height: 777 });
     return Response.json({ object: "image_generation", status: "succeeded", artifact, durationMs: 1 });
@@ -323,12 +314,12 @@ test("invalid Turbo requests including dimension bounds are rejected before star
   const manager = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0 },
     run: async (action, variant) => { calls.push(`${action}:${variant}`); },
   });
-  const provider = new ImageGenerationProvider("http://image.test", manager, async () => {
+  const provider = new ImageGenerationProvider("http://image.test", manager, models, async () => {
     throw new Error("invalid input must not reach inference");
   });
   const app = new Hono(); registerImageGenerationRoutes(app, provider);
   try {
-    for (const invalid of [{ model: "qwen-image-2.1" }, { steps: 40 }, { width: 99 }, { width: 1281 },
+    for (const invalid of [{ model: "qwen-image-2.1" }, { model: "flux-3-image-klein" }, { steps: 8 }, { model: "qwen-image-2.1-turbo", steps: 6 }, { steps: 40 }, { width: 99 }, { width: 1281 },
       { height: 99 }, { height: 1281 }, { width: 100.5 }, { height: true }]) {
       const result = await app.request("/v1/images/generations", { method: "POST",
         headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "A portrait", ...invalid }) });
@@ -351,7 +342,7 @@ test("a worker exit returns 503, logs a terminal event without input, and allows
       if (action === "start" && fail) throw new Error("image worker exited before becoming healthy (state=failed)");
     },
   });
-  const provider = new ImageGenerationProvider("http://image.test", manager, async () => {
+  const provider = new ImageGenerationProvider("http://image.test", manager, models, async () => {
     submitted++;
     throw new Error("upstream failed");
   });
@@ -381,7 +372,7 @@ test("image deadline errors return structured 504 after cleanup", async () => {
   const { Hono } = await import("hono");
   const { registerImageGenerationRoutes } = await import("./routes/image-generations");
   const manager = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0 }, run: async () => {} });
-  const provider = new ImageGenerationProvider("http://image.test", manager, async () => {
+  const provider = new ImageGenerationProvider("http://image.test", manager, models, async () => {
     throw new DOMException("deadline", "TimeoutError");
   });
   const app = new Hono(); registerImageGenerationRoutes(app, provider);
@@ -404,7 +395,7 @@ test("image memory admission returns the common contract without starting or for
     throw new MediaVariantResourceError("memory_exhausted", "needs 32 GiB", [{ node: "n",
       usableMemoryGB: 112, committedMemoryGB: 102, incrementalMemoryGB: 32, availableMemoryGB: 10 }]);
   }, run: async () => { starts++; } });
-  const provider = new ImageGenerationProvider("http://image.test", variants, async () => { submissions++; throw new Error("must not submit"); });
+  const provider = new ImageGenerationProvider("http://image.test", variants, models, async () => { submissions++; throw new Error("must not submit"); });
   const app = new Hono(); registerImageGenerationRoutes(app, provider);
   try {
     const response = await app.request("/v1/images/generations", { method: "POST",
@@ -418,4 +409,56 @@ test("image memory admission returns the common contract without starting or for
     expect(starts).toBe(0); expect(submissions).toBe(0);
     expect(variants.isOccupied()).toBe(false);
   } finally { await variants.close(); }
+});
+
+test("an omitted model uses configuration even when Qwen is selected as primary", async () => {
+  const config = structuredClone(models); config.defaultModel = "qwen-image-2.1-turbo";
+  const manager = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0 }, run: async () => {} });
+  const provider = new ImageGenerationProvider("http://image.test", manager, config, async () => Response.json({
+    object: "image_generation", status: "succeeded", durationMs: 1,
+    artifact: imageArtifact("AtomicChat/Qwen-Image-2.1-Turbo-GGUF", 8),
+  }));
+  try {
+    expect((await provider.generate({ prompt: "A cat", steps: 8 })).artifact.steps).toBe(8);
+  } finally { await manager.close(); }
+});
+
+test("worker memory refusal maps to the common resource contract after cleanup", async () => {
+  const { Hono } = await import("hono");
+  const { registerImageGenerationRoutes } = await import("./routes/image-generations");
+  const manager = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0 }, run: async () => {} });
+  const provider = new ImageGenerationProvider("http://image.test", manager, models, async () => Response.json({
+    error: "image_resource_exhausted", message: "private native detail",
+  }, { status: 503 }));
+  const app = new Hono(); registerImageGenerationRoutes(app, provider);
+  try {
+    const response = await app.request("/v1/images/generations", { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "A cat" }) });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: "resource_exhausted", reason: "live_memory_exhausted" } });
+    expect(manager.isOccupied()).toBe(false);
+  } finally { await manager.close(); }
+});
+
+test("3D prompt images follow the primary or explicit secondary without fixing their steps", async () => {
+  const { OnDemandMeshProvider } = await import("./mesh-provider");
+  const { meshGenerationRequestSchema } = await import("@larm/core");
+  const manager = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0 }, run: async () => {} });
+  const submitted: Record<string, unknown>[] = [];
+  const image = new ImageGenerationProvider("http://image.test", manager, models, async (_url, init) => {
+    const input = JSON.parse(String(init.body)); submitted.push(input);
+    const model = models.models[input.model === "qwen-image-2.1-turbo" ? "qwen-image-2.1-turbo" : models.defaultModel]!;
+    return Response.json({ object: "image_generation", status: "succeeded", durationMs: 1,
+      artifact: { ...imageArtifact(model.modelSource, model.steps), width: 768, height: 768, seed: 42,
+        format: "png", mimeType: "image/png" } });
+  });
+  const mesh = new OnDemandMeshProvider(manager, "http://mesh.test", image);
+  try {
+    for (const imageModel of [undefined, "qwen-image-2.1-turbo"]) {
+      const request = meshGenerationRequestSchema.parse({ source: { type: "prompt", prompt: "A robot", imageModel } });
+      expect(await mesh.image(request, new AbortController().signal)).toBe("image_test");
+      expect(submitted.at(-1)?.model).toBe(imageModel);
+      expect(submitted.at(-1)?.steps).toBeUndefined();
+    }
+  } finally { await manager.close(); }
 });

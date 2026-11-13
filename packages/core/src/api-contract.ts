@@ -109,6 +109,7 @@ import {
   imageGenerationRequestSchema,
   imageGenerationResponseSchema,
 } from "./image-artifact";
+import { imageArtifactGenerationSchema, imageGenerationRecordSchema } from "./image-generation-history";
 import {
   clusterStateSchema,
   runtimeDefinitionSchema,
@@ -338,6 +339,8 @@ export function createOpenApiDocument(version: string): Record<string, unknown> 
     MusicFavorite: jsonSchema(musicFavoriteSchema),
     MusicFavoriteList: jsonSchema(musicFavoriteListSchema),
     ImageArtifact: jsonSchema(imageArtifactSchema),
+    ImageArtifactGeneration: jsonSchema(imageArtifactGenerationSchema),
+    ImageGenerationRecord: jsonSchema(imageGenerationRecordSchema),
     ImageImportReceipt: jsonSchema(imageImportReceiptSchema),
     ImageGenerationRequest: jsonSchema(imageGenerationRequestSchema),
     ImageGenerationResponse: jsonSchema(imageGenerationResponseSchema),

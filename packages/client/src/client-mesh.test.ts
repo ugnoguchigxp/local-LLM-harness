@@ -12,7 +12,7 @@ test("mesh SDK uses Control token, preserves the key and supports poll/search/ca
   } });
   await client.mesh.generate({ source: { type: "prompt", prompt: "toy" } }, key);
   expect(new Headers(calls[0]!.init?.headers).get("idempotency-key")).toBe(key);
-  expect(JSON.parse(String(calls[0]!.init?.body)).source.imageModel).toBe("qwen-image-2.1-turbo");
+  expect(JSON.parse(String(calls[0]!.init?.body)).source.imageModel).toBeUndefined();
   await client.mesh.job(jobId); await client.mesh.list({ q: "ロボット" }); await client.mesh.cancel(jobId);
   expect(calls.filter((c) => c.init?.method === "POST")).toHaveLength(1);
   await expect(client.mesh.content("../escape")).rejects.toThrow();

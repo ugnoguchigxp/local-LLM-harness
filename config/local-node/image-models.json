@@ -1,13 +1,69 @@
 {
-  "flux-3-image-klein": {
-    "engine": "/srv/ai/apps/flux3-image-runtime/stable-diffusion.cpp/build-hip/bin/sd-server",
-    "model": "/srv/ai/models/leejet/flux-3-image-klein-GGUF/flux3-image-klein-Q8_0.gguf",
-    "encoder": "/srv/ai/models/Qwen/Qwen3-VL-4B-Instruct-GGUF/Qwen3VL-4B-Instruct-Q8_0.gguf",
-    "vae": "/srv/ai/models/Comfy-Org/flux2-dev/split_files/vae/flux2-vae.safetensors",
-    "upsampler": "/srv/ai/models/black-forest-labs/flux-3-image-klein-pup",
-    "modelSource": "leejet/flux-3-image-klein-GGUF",
-    "modelRevision": "1c2ad2f9b9247ccca6506a23bdb033fdb0873321",
-    "engineRevision": "e239e4b0fd3de49834cec67031a44796ca465abc",
-    "upsamplerRevision": "3f3edb52b2c55de0d49feab28598b68f7f8e4830"
+  "version": 1,
+  "defaultModel": "minimax-h3-image",
+  "models": {
+    "minimax-h3-image": {
+      "backend": "sdcpp-cli",
+      "engine": "/srv/ai/apps/h3-image-trial-20261112/stable-diffusion.cpp/build-hip/bin/sd-cli",
+      "model": "/srv/ai/models/AtomicChat/MiniMax-H3-Image-GGUF/MiniMax-H3-Image-Q8_0.gguf",
+      "encoder": "/srv/ai/models/leejet/MiniMax-H3-GGUF/qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
+      "vae": "/srv/ai/models/Comfy-Org/MiniMax-H3-Image/vae/minimax_h3_image_vae_fp16.safetensors",
+      "modelSource": "AtomicChat/MiniMax-H3-Image-GGUF",
+      "modelRevision": "5da8538f0b9a7a8a0afd1ff6ed22ade4b0134094",
+      "engineRevision": "32d516c0197ed5ca31305b8575e14eb1451fad33",
+      "encoderRevision": "d9c4c6312b4728a68a15a35626d84775a6523783",
+      "vaeRevision": "0bb149f51e3156ed4b90dd45d5620346bfe1df8f",
+      "steps": 6,
+      "alignment": 64,
+      "cfgScale": 1,
+      "sigmas": [
+        1,
+        0.9675236940383911,
+        0.8875485062599182,
+        0.75,
+        0.5327739119529724,
+        0.23200887441635132,
+        0
+      ],
+      "engineArguments": [
+        "--flash-attn",
+        "off,diffusion=on,vae=on",
+        "--auto-fit",
+        "on",
+        "--max-vram",
+        "24",
+        "--mmap",
+        "--offload-to-cpu"
+      ],
+      "minimumAvailableMemoryGiB": 48
+    },
+    "qwen-image-2.1-turbo": {
+      "backend": "sdcpp-http",
+      "engine": "/srv/ai/apps/qwen-image-turbo-benchmark/stable-diffusion.cpp/build-hip/bin/sd-server",
+      "model": "/srv/ai/models/AtomicChat/Qwen-Image-2.1-Turbo-GGUF/Qwen-Image-2.1-Turbo-AD-Q4_K.gguf",
+      "encoder": "/srv/ai/models/Qwen/Qwen3-VL-8B-Instruct-GGUF/Qwen3VL-8B-Instruct-Q8_0.gguf",
+      "vae": "/srv/ai/models/Comfy-Org/Qwen-Image-2.1/vae/qwen_image_2.1_vae_bf16.safetensors",
+      "modelSource": "AtomicChat/Qwen-Image-2.1-Turbo-GGUF",
+      "modelRevision": "bb25d06bc74119c12207243d68917951e6d9c232",
+      "engineRevision": "f89d9b13d730eabeede7314ce49dacd18d3c90c2",
+      "steps": 8,
+      "alignment": 32,
+      "cfgScale": 1,
+      "sigmas": [
+        1,
+        0.978453,
+        0.95418,
+        0.926626,
+        0.89508,
+        0.845148,
+        0.704534,
+        0.414568,
+        0
+      ],
+      "engineArguments": [
+        "--diffusion-fa"
+      ],
+      "minimumAvailableMemoryGiB": 48
+    }
   }
 }

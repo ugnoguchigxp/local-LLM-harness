@@ -16,7 +16,7 @@ for service in larm-image-qwen21.service larm-music-ace-step.service larm-mesh-t
     exit 1
   fi
 done
-for service in larm-image-qwen21.service larm-music-ace-step.service larm-mesh-trellis2.service larm-audio-stable.service larm-image-flux3.service; do
+for service in larm-image-qwen21.service larm-music-ace-step.service larm-mesh-trellis2.service larm-audio-stable.service; do
   install -m 0644 "${source_root}/deploy/local-node/systemd/${service}" "/etc/systemd/system/${service}"
 done
 install -m 0644 "${source_root}/deploy/local-node/polkit/60-larm-media-control.rules" /etc/polkit-1/rules.d/60-larm-media-control.rules
@@ -25,6 +25,11 @@ cat >/etc/systemd/system/larm-daemon.service.d/30-mesh-storage.conf <<'CONF'
 [Service]
 ReadWritePaths=/srv/ai/data/generated/3d
 CONF
+# Retire only the known local unit after the active check; retain assets for reviewed cleanup.
+if [[ -f /etc/systemd/system/larm-image-flux3.service ]]; then
+  systemctl disable larm-image-flux3.service
+  rm /etc/systemd/system/larm-image-flux3.service
+fi
 systemctl daemon-reload
-systemctl disable larm-image-qwen21.service larm-music-ace-step.service larm-mesh-trellis2.service larm-audio-stable.service larm-image-flux3.service
+systemctl disable larm-image-qwen21.service larm-music-ace-step.service larm-mesh-trellis2.service larm-audio-stable.service
 printf '%s\n' 'Media workers installed for demand-only start/stop; no model was started.'

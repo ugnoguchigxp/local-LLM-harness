@@ -3,6 +3,7 @@ import base64
 import importlib.util
 import io
 import json
+import sqlite3
 import socket
 import tempfile
 import unittest
@@ -55,6 +56,63 @@ class TurboProviderTest(unittest.TestCase):
         self.assertEqual((artifact["width"], artifact["height"], artifact["steps"], artifact["seed"]), (512, 512, 8, 42))
         self.assertEqual(metadata_path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(artifact["contentUrl"], f'/v1/image-artifacts/{artifact["id"]}/content')
+        self.assertFalse(self.provider.generation_lock.locked())
+        with sqlite3.connect(Path(self.temp.name) / "generation.sqlite3") as db:
+            record = json.loads(db.execute("SELECT record_json FROM image_generations WHERE artifact_id=?", (artifact["id"],)).fetchone()[0])
+        self.assertEqual(record["request"], {"prompt": "A photo", "format": "png", "seed": 42})
+        self.assertEqual(record["inference"]["prompt"], "A photo")
+        self.assertEqual(record["inference"]["sigmas"], module.SIGMAS)
+        self.assertEqual(record["artifactSha256"], artifact["sha256"])
+
+    @patch.object(module, "available_bytes", return_value=64 * 1024**3)
+    def test_history_is_committed_before_artifact_publication(self, _available):
+        self.install_job(self.completed_image())
+        self.provider.command = ["/outside/bin/sd-server", "--diffusion-model", "/models/model-Q8_0.gguf",
+            "--llm", "/models/encoder-Q4_K_M.gguf", "--vae", "/models/vae.safetensors"]
+        rename = module.os.rename
+        prompt = "  猫の絵\n'quoted'; DROP TABLE image_generations; --  "
+        def publish(stage, directory):
+            self.assertFalse(directory.exists())
+            with sqlite3.connect(Path(self.temp.name) / "generation.sqlite3") as db:
+                saved = json.loads(db.execute("SELECT record_json FROM image_generations WHERE artifact_id=?", (directory.name,)).fetchone()[0])
+            self.assertEqual(saved["request"]["prompt"], prompt)
+            self.assertEqual(saved["inference"]["prompt"], prompt)
+            self.assertEqual(saved["runtime"], {"engine": "sd-server", "diffusionModelFile": "model-Q8_0.gguf",
+                "textEncoderFile": "encoder-Q4_K_M.gguf", "vaeFile": "vae.safetensors"})
+            rename(stage, directory)
+        with patch.object(module.os, "rename", side_effect=publish):
+            self.provider.generate({"prompt": prompt})
+        self.assertEqual((Path(self.temp.name) / "generation.sqlite3").stat().st_mode & 0o777, 0o600)
+
+    def test_unwritable_history_prevents_submission(self):
+        (Path(self.temp.name) / "generation.sqlite3").mkdir()
+        self.provider.request = Mock()
+        with self.assertRaises(OSError):
+            self.provider.generate({"prompt": "A cat"})
+        self.provider.request.assert_not_called()
+        self.assertFalse(self.provider.generation_lock.locked())
+
+    @patch.object(module, "available_bytes", return_value=64 * 1024**3)
+    def test_database_write_failure_does_not_publish_an_image(self, _available):
+        self.install_job(self.completed_image())
+        db = module.open_generation_history(Path(self.temp.name))
+        failing = Mock(wraps=db)
+        failing.execute.side_effect = sqlite3.OperationalError("disk full")
+        with patch.object(module, "open_generation_history", return_value=failing):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.provider.generate({"prompt": "A cat"})
+        self.assertEqual(list(Path(self.temp.name).rglob("metadata.json")), [])
+        self.assertFalse(self.provider.generation_lock.locked())
+
+    @patch.object(module, "available_bytes", return_value=64 * 1024**3)
+    def test_failed_publication_removes_the_committed_record_and_stage(self, _available):
+        self.install_job(self.completed_image())
+        with patch.object(module.os, "rename", side_effect=OSError("publish failed")):
+            with self.assertRaisesRegex(OSError, "publish failed"):
+                self.provider.generate({"prompt": "A cat"})
+        self.assertEqual(list(Path(self.temp.name).rglob("metadata.json")), [])
+        with sqlite3.connect(Path(self.temp.name) / "generation.sqlite3") as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM image_generations").fetchone()[0], 0)
         self.assertFalse(self.provider.generation_lock.locked())
 
     @patch.object(module, "available_bytes", return_value=64 * 1024**3)

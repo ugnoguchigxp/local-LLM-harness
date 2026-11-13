@@ -22,6 +22,59 @@
         </tr>
       </thead>
       <tbody>
+        <tr data-kind="contract" data-state="current" data-domain="h3-primary-image-service">
+          <th scope="row">
+            <a href="./h3-primary-qwen-secondary-image-service-2026-11-13.html"
+              >H3プライマリ・QwenセカンダリとFLUX廃止</a
+            >
+          </th>
+          <td>
+            既存APIを共用し、FLUXの新規選択を外すための変更点と互換性。
+            <small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>h3-primary-image-service</code></small
+            >
+          </td>
+          <td>2026-11-13ソース実装。起動・保存・停止の実機受入、本番未配備。</td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="image-generation-history">
+          <th scope="row">
+            <a href="./image-generation-history.html">画像生成promptのSQLite保存と取得</a>
+          </th>
+          <td>
+            画像IDと元request・実効prompt・生成条件を結び、旧画像の記録なしと区別する。
+            <small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>image-generation-history</code></small
+            >
+          </td>
+          <td>実装・対象試験済み。稼働反映は未実施。</td>
+        </tr>
+        <tr
+          data-kind="research"
+          data-state="current"
+          data-domain="minimax-h3-image-qwen21-comparison"
+        >
+          <th scope="row">
+            <a href="./minimax-h3-image-vs-qwen21-turbo-2026-11-12.html"
+              >MiniMax-H3-ImageとQwen Turboの量子化・画質・メモリ・速度比較</a
+            >
+          </th>
+          <td>
+            GGUF、W4A8、NVFP4、FP8のcomponent別容量、AMD HIP対応、公開速度と8060S過去実測の条件。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>minimax-h3-image-qwen21-comparison</code></small
+            >
+          </td>
+          <td>
+            2026-11-12調査・実機追試。H3 Q8＋専用encoder Q4で1024角27.88秒、2048角110.33秒。
+            保存promptによる512角10件は中央値12.23秒。常駐PIDを保持し、Qwenの過去画像と比較。配備は行っていない。
+          </td>
+        </tr>
         <tr data-kind="evidence" data-state="proposed" data-domain="eumenes-router-provider">
           <th scope="row">
             <a href="./eumenes-router-provider-evaluation-2026-11-02.html"
@@ -219,7 +272,15 @@
           </td>
           <td>2026-10-31観測。修正は作業tree、常駐変更・実配備・3D完了は未実施。</td>
         </tr>
-        <tr data-kind="contract" data-state="current" data-domain="image-model-selection">
+        <tr
+          data-kind="contract"
+          data-state="historical"
+          data-domain="image-model-selection"
+          data-successor="h3-primary-qwen-secondary-image-service-2026-11-13.html"
+          data-audit="point-in-time"
+          data-observed-on="2026-11-13"
+          data-target-revision="ad375c68dffeeedcded438debfccab90d7fbc00a"
+        >
           <th scope="row">
             <a href="./image-model-selection-flux3-2026-10-31.html"
               >画像APIのモデル選択とFLUX 3起動</a
@@ -229,11 +290,20 @@
             model指定、専用schedule、補完LLM、重量級排他、未設定応答と配置条件。
             <small
               >分類: <code>contract</code> · 状態:
-              <code>current</code> · 正本領域:
+              <code>historical</code> · 正本領域:
               <code>image-model-selection</code></small
             >
           </td>
-          <td>2026-10-31ソース実装。重み未配置、本番未配備。</td>
+          <td>
+            2026-10-31の旧構成。後継:
+            <a href="./h3-primary-qwen-secondary-image-service-2026-11-13.html" rel="successor"
+              >H3/Qwen構成とFLUX廃止</a
+            >。
+            <small data-audit-summary="true"
+              >2026-11-13、対象revision
+              ad375c68dffeeedcded438debfccab90d7fbc00aの旧構成を確認。</small
+            >
+          </td>
         </tr>
         <tr data-kind="research" data-state="current" data-domain="flux3-qwen21-comparison">
           <th scope="row">

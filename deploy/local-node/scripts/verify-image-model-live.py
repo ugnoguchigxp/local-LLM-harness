@@ -35,7 +35,7 @@ def process_stopped(identity, proc_root=Path("/proc")):
 
 def select_request_process(observations, model, created_at):
     created = datetime.fromisoformat(created_at.replace("Z", "+00:00")).timestamp()
-    needle = "flux3imageklein" if model == "flux-3-image-klein" else "qwenimage21turbo"
+    needle = "qwenimage21turbo" if model == "qwen-image-2.1-turbo" else "minimaxh3image"
     candidates = [item for item in observations
         if needle in "".join(c for c in Path(item["modelPath"]).name.lower() if c.isalnum())
         and item["startedAtEpoch"] <= created]
@@ -64,7 +64,7 @@ class WorkerObserver:
                         group = Path("/sys/fs/cgroup") / value.lstrip("/") / "cgroup.procs"
                 for pid in group.read_text().split() if group is not None and group.exists() else []:
                     command = (Path("/proc") / pid / "cmdline").read_bytes().decode().split("\0")
-                    if not command or Path(command[0]).name != "sd-server" or "--diffusion-model" not in command:
+                    if not command or Path(command[0]).name not in ("sd-server", "sd-cli") or "--diffusion-model" not in command:
                         continue
                     native = process_identity(pid)
                     worker = process_identity(native["parentPid"]) if native else None
@@ -88,7 +88,7 @@ class WorkerObserver:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", required=True)
-    parser.add_argument("--model", choices=["default", "qwen-image-2.1-turbo", "flux-3-image-klein"], required=True)
+    parser.add_argument("--model", choices=["default", "qwen-image-2.1-turbo", "minimax-h3-image"], required=True)
     parser.add_argument("--size", type=int, default=768)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--credential-file", type=Path)
@@ -137,8 +137,8 @@ def main():
         observer.close()
         (args.output / "response.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
         artifact = (result.get("artifacts") or [result["artifact"]])[0]
-        expected_steps = 16 if args.model == "flux-3-image-klein" else 8
-        expected_source = "leejet/flux-3-image-klein-GGUF" if expected_steps == 16 else "AtomicChat/Qwen-Image-2.1-Turbo-GGUF"
+        expected_steps = 8 if args.model == "qwen-image-2.1-turbo" else 6
+        expected_source = "AtomicChat/MiniMax-H3-Image-GGUF" if expected_steps == 6 else "AtomicChat/Qwen-Image-2.1-Turbo-GGUF"
         if artifact.get("model") != expected_source or artifact.get("steps") != expected_steps:
             raise RuntimeError("artifact provenance does not match the requested model")
         summary["artifact"] = artifact

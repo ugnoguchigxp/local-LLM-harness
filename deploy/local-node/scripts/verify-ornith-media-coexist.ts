@@ -63,7 +63,7 @@ try{
  const running:any=await (await fetch('http://127.0.0.1:8083/running')).json();const live=running.running.find((x:any)=>x.model==='ornith15-strix-conversation');check(live,'ornith_not_running');const u=new URL(live.proxy);check(['127.0.0.1','localhost'].includes(u.hostname)&&u.protocol==='http:','invalid_native_origin');native=u.origin;
  result.runtime='ornith15-strix-conversation';
  timer=setInterval(()=>void sample(),200);await sample();
- for(const [model,size] of [['qwen-image-2.1-turbo',imageSize],['flux-3-image-klein',imageSize]] as const){
+ for(const [model,size] of [['qwen-image-2.1-turbo',imageSize],['minimax-h3-image',imageSize]] as const){
   imageActive=false;let imageDone=false;
   const imageStart=Date.now();const pending=image(model,size).then(value=>{imageDone=true;return {value};},error=>{imageDone=true;return {error};});
   while(!imageActive&&!imageDone&&Date.now()-imageStart<15000)await Bun.sleep(100);

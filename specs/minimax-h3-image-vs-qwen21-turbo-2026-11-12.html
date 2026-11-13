@@ -1,0 +1,1321 @@
+<article lang="ja">
+  <h1>MiniMax-H3-ImageとQwen-Image-2.1-Turbo：量子化・画質・メモリ・速度の比較</h1>
+  <p>
+    調査日：2026-11-12 JST。現在のQwen Turboより良い画像を生成できるかを試す目的で、
+    最優先のダウンロード候補はH3-Image Q8_0＋H3専用encoder Q4_K_M＋FP16 VAEとする。
+    常駐モデルの停止・KV解放を行わず、1024角と2048角で比較する。H3は原版一式約135GBだが、
+    AdaLN計算の事前処理と量子化で大幅に縮小できるため、128GB機で不可能とは結論しない。
+    後続のローカル追試で、常駐プロセスを保持したH3 Q8の2048角生成に成功した。
+    起動から終了まで110.33秒、MemAvailableの最大減少は22.17GiBだった。
+    1024角も27.88秒・21.47GiBで生成できた。少数例で品質全体の優劣は確定しない。
+    利用者の指示で4096角の試験は途中停止し、2048以下だけを評価対象にした。
+  </p>
+  <aside>
+    <p>
+      公開一次資料、量子化配布者本人の測定、本repositoryの過去実測を照合した調査である。
+      初回の資料調査では重みの取得、環境の更新、モデル起動、実生成、配備は行っていない。
+      続いて利用者の指示により、既存モデルを保持したローカル追試に着手した。source
+      HEADはad375c68dffeeedcded438debfccab90d7fbc00aで、作業中の変更を含む。
+      初回調査では稼働設定を再確認していない。後続の実メモリ調査は次節に分離し、catalog
+      revisionは未取得。
+      公開能力・Profile・route・lifecycleの変更を行わないため、正本Pageの能力一覧は更新しない。
+    </p>
+  </aside>
+  <section id="local-trial">
+    <h2>利用者が許可したローカル追試</h2>
+    <p>
+      2026-11-12 JST。H3 Q8_0、H3専用Qwen3-VL-32B encoder Q4_K_M、FP16画像VAEを取得し、 Radeon
+      8060Sで動く独立したsd.cppを構築した。全3ファイル40,835,315,520 bytesのSHA-256照合に成功。
+      取得は約37.5分かかったが、生成時間には含めない。
+      既存モデルの停止・KV解放は行わず、現在のQwenサービスとは別のCLIプロセスで2048角の生成に成功。
+      1024角も同じ設定で生成に成功した。4096角は利用者の指示で途中停止し、再試行していない。
+    </p>
+    <dl>
+      <dt>推論エンジン</dt>
+      <dd>
+        stable-diffusion.cpp 32d516c0197ed5ca31305b8575e14eb1451fad33、ggml
+        d803c238f67915fb825a9aa4df27b99356d51597。HIP・gfx1151・Release、VMM無効。
+        元のQwen用エンジンと別のディレクトリでビルドし、ROCm0として8060Sの認識を確認。
+      </dd>
+      <dt>生成条件</dt>
+      <dd>
+        batch 1、seed 42、Euler、6 steps、CFG 1、minimax-h3-image sigma、CPU RNG、
+        diffusionとVAEでFlash Attention、mmap、CPU parameter offload、max-vram 24GiB。 manual VAE
+        tilingとtile size指定を外し、H3 VAE内部の既定256×256・overlap 25%を使用。
+        auto-fitフラグはonだが、CPU parameter backendの明示により自動backend選定は無効になる。
+        追加のprompt expanderは使わず、Qwenの過去2048角試験と同じ詳細な英語の室内captionを入力。
+      </dd>
+      <dt>共存保護と計測範囲</dt>
+      <dd>
+        CLI起動前から終了まで0.2秒間隔でMemAvailable、GTT、VRAM、対象プロセスのRSSとDRMの常駐量を記録。
+        利用可能なhostメモリまたはGPU枠が16GiB未満、host空き32GiB未満でswap-outが16MiBを超えて増加、
+        常駐プロセスが変わる、または本番mediaが起動した場合は試験の子プロセスだけを停止。
+        max-vramは管理対象GPU割り当ての予算であり、PC全体の使用量の上限とは扱わない。
+      </dd>
+      <dt>証跡の保存先</dt>
+      <dd>
+        /srv/ai/data/benchmarks/h3-image-q8-20261112/。
+        download-manifest.json、downloads-verified.json、engine-build.json、plan-2048-and-below.json、
+        各試行のenvironment.json・samples.jsonl・engine.log・result.jsonを保存する。
+        重み、バイナリ、ログ、生成画像はsource repositoryの外へ置く。
+      </dd>
+      <dt>公開能力の変更</dt>
+      <dd>
+        試験用のdownloadとCLI実行のみを対象とする。LARMのProfile、route、runtime登録、
+        公開API、既存サービス設定、deployed releaseは変更しない。
+      </dd>
+    </dl>
+    <details>
+      <summary>取得した重みの検証値</summary>
+      <table>
+        <caption>
+          ダウンロードした3ファイルのサイズと公開値に一致したSHA-256
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">ファイル</th>
+            <th scope="col">bytes</th>
+            <th scope="col">SHA-256</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">AtomicChat/MiniMax-H3-Image-GGUF / MiniMax-H3-Image-Q8_0.gguf</th>
+            <td>21,448,745,184</td>
+            <td><code>828468e9755aa9ef9a60412ca91398daab5b992a4274a310dd6516940d472bab</code></td>
+          </tr>
+          <tr>
+            <th scope="row">leejet/MiniMax-H3-GGUF / qwen3vl_32b_minimax_h3-Q4_K_M.gguf</th>
+            <td>18,218,065,024</td>
+            <td><code>11e6efe70a57ce7f4838c47bdbd1a1c4b8ce10e2b7747f1b065990b70f4b05fc</code></td>
+          </tr>
+          <tr>
+            <th scope="row">
+              Comfy-Org/MiniMax-H3-Image / vae/minimax_h3_image_vae_fp16.safetensors
+            </th>
+            <td>1,168,505,312</td>
+            <td><code>d80e9c2e5cfc9844869961ff5a58c9a9e52182df6bfb30b26018dd7f348721af</code></td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        採用した各Hub revisionは末尾の一次資料欄に記載。engine binaryのSHA-256は
+        <code>3ba304188173f40e832c49b5f605b9e45906ec96c0ca7e705ac0101fd41bcb57</code>。
+      </p>
+    </details>
+    <table>
+      <caption>
+        採用したH3 Q8の実生成結果。各解像度1回、起動・読み込み・生成・保存・終了を含む。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">指標</th>
+          <th scope="col">2048×2048</th>
+          <th scope="col">1024×1024</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">試行</th>
+          <td>interior-2048-trial6、正常終了・画像を目視確認</td>
+          <td>interior-1024-trial1、正常終了・画像を目視確認</td>
+        </tr>
+        <tr>
+          <th scope="row">プロセス起動から終了</th>
+          <td>110.33秒</td>
+          <td>27.88秒</td>
+        </tr>
+        <tr>
+          <th scope="row">conditioning / sampling / VAE</th>
+          <td>2.38 / 101.47 / 4.56秒</td>
+          <td>2.28 / 22.51 / 1.36秒</td>
+        </tr>
+        <tr>
+          <th scope="row">MemAvailableの最大減少</th>
+          <td>22.166GiB</td>
+          <td>21.470GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">最低MemAvailable</th>
+          <td>54.687GiB（開始76.854GiB）</td>
+          <td>56.842GiB（開始78.312GiB）</td>
+        </tr>
+        <tr>
+          <th scope="row">試験プロセスのGPU常駐量</th>
+          <td>GTT 21.418GiB、VRAM 0.067GiBの各最大値</td>
+          <td>GTT 20.627GiB、VRAM 0.061GiBの各最大値</td>
+        </tr>
+        <tr>
+          <th scope="row">最大RSS</th>
+          <td>37.454GiB。主にmmapされたfile-backed pagesを含む。</td>
+          <td>37.405GiB。同じくfile-backed pagesを含む。</td>
+        </tr>
+        <tr>
+          <th scope="row">OS全体のswap-out増分</th>
+          <td>151.234MiB。試験プロセスのVmSwapは0。</td>
+          <td>0MiB。試験プロセスのVmSwapも0。</td>
+        </tr>
+        <tr>
+          <th scope="row">常駐プロセス保持</th>
+          <td>11プロセスのPID・開始時刻が同一。GPU常駐合計も各プロセスでほぼ不変。</td>
+          <td>同じ11プロセスを保持。各プロセスのGPU常駐合計は前後同値。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      Qwenの過去2048角試験407.90秒・24.217GiBに対して、このH3試行は約3.70倍の速度だった。
+      同じPC・caption・seedだが、測定日、エンジンrevision、step数、offload、VAE処理が異なるため、
+      同一実装によるモデル単体の速度比較とはしない。Qwenは本日に再実行していない。
+      Qwenの1024角はAPI経路3回中央値57.53秒・22.427GiBであり、H3のCLI単回27.88秒・21.470GiBと測定範囲も異なる。
+      H3のweight論理量は38.117GiB（engine表示39032.07MiB）だが、encoder、DiT、VAEを同時にGPUへ保持しない。
+      RSS、GPU常駐量、MemAvailable減少は重複を含む異なる指標なので加算しない。 file-backed
+      cacheはOSが回収可能なため、22.17GiBを一式の物理占有量や固定の必要RAMと解釈しない。
+    </p>
+    <p>
+      正常画像では緑の椅子、赤いソファ、白い花瓶と枝、木のテーブル、カーテンを確認した。
+      Qwenより寄った構図で、家具と床の質感は自然だが、この1例で画質が上と断定しない。
+      人物、文字、参照編集、多数参照、透過画像は試していない。
+    </p>
+    <details>
+      <summary>初期試行の停止条件修正とVAEの格子状ノイズ</summary>
+      <p>
+        trial1〜3はhost空き56〜70GiBでもOS全体のswap-out増加約23〜30MiBを検知して停止した。
+        trial4は常駐GPU割り当ての196MiB減少を検知して停止したが、workspaceと重みを区別できない指標のため、
+        モデル解放の証明とは扱わない。初期guardは過敏だったので、swapは低空き時の条件と組み合わせ、
+        GPU総量の一時的減少を停止理由にしないよう修正した。全試行で既存PID・開始時刻を保持した。
+      </p>
+      <p>
+        trial5は116.40秒で保存できたが、手動VAE tile 512×512の出力に16px程度の格子状の乱れがあった。
+        trial6では手動tileを外して内部既定256×256に戻し、VAEにもFlash
+        Attentionを有効化すると乱れが解消した。
+        当初は「完全にtilingを外した」と説明したが、sourceとログで内部tilingの強制を確認して訂正した。
+        2設定を同時に変えているため、この試験だけで個々の寄与までは断定しない。
+        正常画像のcomparisonにはtrial6を使用する。
+      </p>
+      <p>
+        trial2の前にPOSIX_FADV_DONTNEEDで今回新規取得したH3の3ファイルだけをpage cache整理した。
+        既存モデルのfile cache、KV、swap設定、OS全体のdrop_cachesは操作していない。
+        採用試行は直前の試行が重みを読んでおり、OS file cacheがwarmな条件である。
+        OSは既存プロセスの一部のCPU匿名pagesをswapへ退避しており、試験全体が「swap増分0」ではない。
+        中止した4096角を含む一連の試験でswap使用量は調査開始時の約1.21GiBから約3.73GiBに増加した。
+        モデル停止やKV解放の操作を行わなかったことと、OSによるpage退避がなかったことを混同しない。
+      </p>
+    </details>
+  </section>
+  <section id="saved-prompts-512">
+    <h2>保存プロンプト10件の512角再生成</h2>
+    <p>
+      利用者の追加指示により、2026-11-12 21:41:51〜21:43:54 JSTにH3 Q8で10件を512×512生成した。
+      元の文章は翻訳・追記・補完せず、記録されたseedも維持した。参照画像を条件入力する編集試験ではない。
+      設定は前節の採用構成と同一で、6 steps、CPU parameter offload、max-vram 24GiB、mmap、
+      diffusionとVAEのFlash Attention、H3 VAE内部の既定256角処理を使用。
+    </p>
+    <p>
+      現在の画像保存先には89件あったが、metadataにもPNG/WebP埋め込み情報にもprompt本文を確認できなかった。
+      そのため画像とpromptが一緒に残っているLARMの過去検証記録を照合し、現在の保存一覧の画像4件と、
+      過去の検証画像6件を採用した。すべて元画像のSHA-256を検証し、比較用にcopyを保存した。
+      参照画像を必要とする編集promptは対象から外した。
+    </p>
+    <table>
+      <caption>
+        記録された10種類の文章による比較。H3は全件512角、元画像は512〜1024px。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">番号・内容</th>
+          <th scope="col">元Qwenの量子化・寸法</th>
+          <th scope="col">seed</th>
+          <th scope="col">H3起動から終了</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">01 室内写真・英語</th>
+          <td>AD-Q4_K、512×512</td>
+          <td>42</td>
+          <td>12.97秒</td>
+        </tr>
+        <tr>
+          <th scope="row">02 室内写真・日本語</th>
+          <td>AD-Q4_K、512×512</td>
+          <td>42</td>
+          <td>12.12秒</td>
+        </tr>
+        <tr>
+          <th scope="row">03 室内ラフ・英語</th>
+          <td>AD-Q4_K、768×768</td>
+          <td>42</td>
+          <td>12.12秒</td>
+        </tr>
+        <tr>
+          <th scope="row">04 室内ラフ・日本語</th>
+          <td>AD-Q5_K、768×768</td>
+          <td>42</td>
+          <td>12.34秒</td>
+        </tr>
+        <tr>
+          <th scope="row">05 スタジオ人物写真</th>
+          <td>AD-Q4_K、768×768</td>
+          <td>42</td>
+          <td>11.71秒</td>
+        </tr>
+        <tr>
+          <th scope="row">06 カフェの人物写真</th>
+          <td>AD-Q4_K、1024×1024</td>
+          <td>73</td>
+          <td>12.76秒</td>
+        </tr>
+        <tr>
+          <th scope="row">07 焼き鮭の料理写真</th>
+          <td>AD-Q4_K、1024×1024</td>
+          <td>101</td>
+          <td>12.77秒</td>
+        </tr>
+        <tr>
+          <th scope="row">08 秋の渓流と木橋</th>
+          <td>AD-Q4_K、1024×768</td>
+          <td>202</td>
+          <td>12.76秒</td>
+        </tr>
+        <tr>
+          <th scope="row">09 雨の夜道・赤い傘</th>
+          <td>AD-Q4_K、512×512</td>
+          <td>12345</td>
+          <td>11.72秒</td>
+        </tr>
+        <tr>
+          <th scope="row">10 京都の日本語ポスター</th>
+          <td>AD-Q4_K、768×768</td>
+          <td>42</td>
+          <td>11.92秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      10件すべて正常終了し、512角の原寸PNG、画素の非一様性、画像hash、元prompt・seedとの一致を確認した。
+      生成時間の中央値12.230秒、範囲11.714〜12.967秒、一連の実行123.949秒。
+      各プロセスを起動し直しているが、重みのOS file cacheはwarmな条件で、初回downloadは含まない。
+      MemAvailableの最大減少は21.371GiB、全件を通した最低値57.003GiB、
+      OS全体のswap-out増分は128.898MiBだった。11常駐プロセスのPID・開始時刻を全件で保持し、
+      一連の実行前後のGPU GTT・VRAM使用量も同値だった。
+    </p>
+    <p>
+      並べて目視すると、H3の夜景は明るく鮮やかで、京都のposterは指定されたflat graphic
+      illustrationへ近い。
+      英語・日本語の室内ラフは家具の左右や色をおおむね維持するが、構図はQwenと異なる。
+      これは目視所見であり、品質の統計評価ではない。原画像の解像度と量子化が一部異なり、
+      H3の512角は推奨の4MPより小さいため、同条件の画質順位や普遍的な優劣は結論しない。
+      追加のQwen生成、常駐モデル停止、KV解放、runtime登録、配備は行っていない。
+    </p>
+    <dl>
+      <dt>比較用成果物</dt>
+      <dd>
+        /srv/ai/data/benchmarks/h3-image-q8-history-512-20261112/。
+        index.htmlは10件の左右表示・重ね比較・原寸表示・prompt確認に対応。
+        comparison-1.jpgとcomparison-2.jpgは各5件の一覧、comparison.zipは画像20枚と比較ページ・prompt記録の一式。
+      </dd>
+      <dt>再現性と出典</dt>
+      <dd>
+        plan.json、prompts.json、results.json、comparison-summary.json、before.json、after.json、
+        各caseのh3/environment.json・engine.log・samples.jsonl・result.jsonに保存。
+        01・06〜08はqwen-image-turbo-photo-20261010/api-final/results.jsonl、
+        02はqwen-image-turbo-live-20261010/verification.json、
+        03〜05・09・10はqwen-image-turbo-20261010のatomic8-q4またはatomic8-q5/results.jsonlを根拠とする。
+      </dd>
+    </dl>
+    <details>
+      <summary>prompt探索時の確認範囲</summary>
+      <p>
+        画像APIの保存metadataにはprompt欄がなく、既存LLM監査記録でも画像IDと元の画像生成promptを結び付けられなかった。
+        監査記録の削除・変更は行っていない。関連SAAA
+        worktreeには作業中の変更が3ファイルあったためpullせず、
+        その実装を現行の根拠として使わなかった。画像・prompt双方を持つ検証記録を採用した。
+      </p>
+    </details>
+  </section>
+  <section id="illustration-ui-512">
+    <h2>アニメ・ヒーロー・UIの追加5件</h2>
+    <p>
+      2026-11-12、写真への偏りを避ける追加試験として、保存済みQwen画像に対応する5件をH3
+      Q8で512×512生成した。
+      キャラクター3件の元promptはLARMに保存されていなかった。利用者が推定を明示的に認めたため、
+      保存画像を目視して文章を再構成した。UI2件はEumenesの保存済みpromptファイルと生成結果のartifact
+      IDを照合し、原文を維持した。
+      キャラクターは同一promptでのモデル比較ではなく、元画像から推定した内容による差分である。
+    </p>
+    <table>
+      <caption>
+        左に保存済みQwen Turbo、右に今回のH3 Q8。設定は前節と同じ6 steps。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">内容</th>
+          <th scope="col">promptの根拠</th>
+          <th scope="col">元画像</th>
+          <th scope="col">H3起動から終了</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">11 ハリー・ポッターのアニメ絵</th>
+          <td>元画像から推定</td>
+          <td>512×512、seed 0</td>
+          <td>14.64秒</td>
+        </tr>
+        <tr>
+          <th scope="row">12 孫悟空とサイタマ</th>
+          <td>元画像から推定</td>
+          <td>512×512、seed 0</td>
+          <td>14.64秒</td>
+        </tr>
+        <tr>
+          <th scope="row">13 マーベルのソー</th>
+          <td>元画像から推定</td>
+          <td>512×512、seed 0</td>
+          <td>15.47秒</td>
+        </tr>
+        <tr>
+          <th scope="row">14 暗色の3Dモデル一覧UI</th>
+          <td>model-grid-v2.prompt.txt原文</td>
+          <td>640×960、seed 620</td>
+          <td>28.83秒</td>
+        </tr>
+        <tr>
+          <th scope="row">15 保存画像選択UI</th>
+          <td>shared-image-picker.prompt.txt原文</td>
+          <td>640×960、seed 612</td>
+          <td>28.22秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      UIの元promptに含まれる640×960の指定も書き換えず、実行パラメータだけ512角にした。
+      日本語の細かい文字はH3の512角で崩れがあり、元Qwenとの解像度差もある。H3は14の3列×2行と6種類のモデルを描けている。
+      キャラクターの輪郭や色、対決の動作を目視確認したが、promptが異なるため品質順位は結論しない。
+      元画像の量子化値は個別metadataにないため、今回の比較画面ではTurbo GGUFとだけ表記した。
+    </p>
+    <p>
+      全5件の中央値15.468秒、最大MemAvailable減少21.805GiB、最低MemAvailable 56.872GiB。
+      OS全体のswap-out増分は715.836MiBで、11常駐プロセスのPID・開始時刻を保持した。
+      原寸PNG・元画像SHA-256・seed・UI原文一致・ZIP
+      CRC・比較ページの参照とスクリプト構文を確認した。
+      Qwenの再生成、別チャットへの送信、常駐モデル停止、KV解放は行っていない。
+    </p>
+    <p>
+      成果物は /srv/ai/data/benchmarks/h3-image-q8-art-ui-512-20261112/。
+      index.html、comparison-1.jpg（11〜13）、comparison-2.jpg（14〜15）、comparison.zip、prompts.json、plan.json、
+      results.json、comparison-summary.json、verification.jsonと各caseの計測記録を保存した。
+      UI原文・生成結果記録は /srv/ai/apps/eumenes/spec/design/model3d-2026-10-18/ を根拠とする。
+      promptを保存していなかった問題への対処は<a href="./image-generation-history.html"
+        >画像生成履歴の設計</a
+      >に記録する。
+    </p>
+  </section>
+  <section id="live-memory-selection">
+    <h2>常駐モデルを解放しない条件でのH3評価候補</h2>
+    <p>
+      利用者の目的は、既存Qwen Turboへの不満解消ではなく、より良い画像生成の可能性を調べるため、
+      H3の中からダウンロードして比較する価値が最も高い構成を選ぶことである。 先のQwen
+      Q8を推す回答はこの目的を取り違えたため、H3の評価候補へ訂正する。
+      /proc/meminfo、GPUのsysfs、memory PSI、swap counter、画像unitの実効ExecStart、 ControlのGET
+      /healthを読み取った。モデル停止、KV解放、swap操作、画像生成は行っていない。 2026-11-12
+      19:07:46〜48 JSTの3回の観測はほぼ同値だった。
+    </p>
+    <table>
+      <caption>
+        実測snapshot。GiBは2の30乗bytes。UMAの各行は加算しない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">値</th>
+          <th scope="col">解釈</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">MemTotal</th>
+          <td>121.211GiB</td>
+          <td>OSから見える物理メモリ。</td>
+        </tr>
+        <tr>
+          <th scope="row">MemAvailable</th>
+          <td>76.660GiB</td>
+          <td>常駐モデルを保持した状態で、OSが通常回収できるfile cacheを含む利用可能量。</td>
+        </tr>
+        <tr>
+          <th scope="row">MemFree</th>
+          <td>35.840GiB</td>
+          <td>
+            file cache回収前の空き。Cachedは41.995GiBで、全量が直ちに回収可能という意味ではない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">GPU GTT</th>
+          <td>100GiB中30.062GiB使用</td>
+          <td>上限まで69.938GiB。systemの76.660GiBと同じ物理poolであり追加RAMではない。</td>
+        </tr>
+        <tr>
+          <th scope="row">GPU VRAM表示</th>
+          <td>2GiB中1.967GiB使用</td>
+          <td>この2GiB表示だけで生成可否を判断しない。</td>
+        </tr>
+        <tr>
+          <th scope="row">Swap使用</th>
+          <td>1.209GiB</td>
+          <td>
+            3回ともpswpin 30424、pswpout 322449 pagesで増分0。空きswapを生成の余裕に加算しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">memory PSI</th>
+          <td>some/fullのavg10・avg60・avg300は0</td>
+          <td>観測時にメモリ待ちの継続は見えない。将来peakの保証ではない。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      system availableとGPU未使用枠の小さい側から既存floor 16GiBを引く参考計算は約53.97GiB。
+      新規の固定予約を設定する提案ではなく、将来のKV増加、画像workspace、同時処理を保証する枠でもない。
+      raw MemFreeだけを使いfile
+      cacheも一切回収しないなら余裕は別になるが、今回の前提は常駐モデル・KVを意図して解放しないこと。
+      GPU
+      busyは3回とも100%で、これだけでは有効な推論負荷とbusy-poll等を区別できず、画像の速度低下率は推定しない。
+    </p>
+    <p>
+      最優先候補はAtomicChatのMiniMax-H3-Image-Q8_0.gguf、H3専用の
+      qwen3vl_32b_minimax_h3-Q4_K_M.gguf、minimax_h3_image_vae_fp16.safetensorsの組合せ。
+      file合計40,835,315,520 bytes＝40.84GB＝38.03GiB。
+      約54GiBの参考追加余裕に対し、単純な重み差分は約16GiBである。
+      この差はworkspaceの確保や一時コピーを保証するものではないが、Q6へ直ちに妥協せずQ8を最初に試す根拠になる。
+      本体Q8は配布者の比較でBF16への距離が小さく、少ない量子化でH3の可能性を評価する基準に向く。
+      その比較はencoder INT8固定のため、今回提案するencoder Q4を含めた品質保証ではない。 encoder
+      Q4はメモリとsd.cppで公開されている組合せを重視した選択で、instruction追従への影響は検証対象に含める。
+    </p>
+    <table>
+      <caption>
+        最初に取得して比較するH3構成。[S5][S6][S14][S15]
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">部品</th>
+          <th scope="col">配布元・ファイル</th>
+          <th scope="col">容量</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">画像本体</th>
+          <td>AtomicChat/MiniMax-H3-Image-GGUF、MiniMax-H3-Image-Q8_0.gguf</td>
+          <td>21.45GB</td>
+        </tr>
+        <tr>
+          <th scope="row">encoder</th>
+          <td>leejet/MiniMax-H3-GGUF、qwen3vl_32b_minimax_h3-Q4_K_M.gguf</td>
+          <td>18.22GB</td>
+        </tr>
+        <tr>
+          <th scope="row">VAE</th>
+          <td>Comfy-Org/MiniMax-H3-Image、vae/minimax_h3_image_vae_fp16.safetensors</td>
+          <td>1.17GB</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      Q6はQ8から約4.45GiB小さく、Q8でメモリ・時間が実用範囲を外れたときの次候補とする。 pruned
+      BF16＋同じencoder・VAEは約55.53GiBの重みだけで参考追加余裕を上回り、
+      最初の試験として余白が小さい。W4A8/NVFP4は別の精度・kernel要因を持ち込むため、
+      最初のH3画質判定の基準にはQ8を優先する。Q8がそれらより美観や速度で優位と証明したわけではない。
+      H3対応sd.cppを隔離したHIP buildで使い、同じ詳細caption、2048角、6-step scheduleで比較する。
+      caption補完は既存LLMで事前に行い、追加のPEモデルを最初から常駐させない。
+      2Kと既存モデルの共存を確認した後、4Kで細部・切り出しの改善を調べる。
+    </p>
+    <table>
+      <caption>
+        2026-10-10の同一HIP engineによる保存までの過去比較。512・768角はwarm
+        3回中央値、1024角は単発参考。[L1]
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">Qwen Turbo構成</th>
+          <th scope="col">512角</th>
+          <th scope="col">768角</th>
+          <th scope="col">1024角</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">AD-Q4_K</th>
+          <td>11.20秒</td>
+          <td>27.85秒</td>
+          <td>57.08秒</td>
+        </tr>
+        <tr>
+          <th scope="row">Q8_0</th>
+          <td>13.28秒</td>
+          <td>31.24秒</td>
+          <td>55.53秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      このQwen表は既存比較資料であり、Qwenを変更する提案ではない。現在の同時負荷では再測定していない。
+      H3の4Kや参照編集の実行peakが現在の空きへ収まることは未確認。H3 nativeのSpark
+      recipeが要求する106GiBの空きには届かず、既存モデルを保持する条件ではそのrecipeをそのまま採用しない。
+      W4A8は別kernel経路の評価候補、NVFP4はgfx1151でnative高速化を得る第一候補にはしない。
+    </p>
+    <dl>
+      <dt>配備release</dt>
+      <dd>f860294ba28d7e45990732fe343fbe230f1a973f。GET /healthはready。</dd>
+      <dt>実効configRevision</dt>
+      <dd>73bfa004e4f37de8a989a756b5464a99b3d8143f13d907fb6e9364a2de74debf。</dd>
+      <dt>画像の解決先</dt>
+      <dd>
+        qwen-image-2.1-turbo → image variant → larm-image-qwen21.service → sd-server
+        HIP、AD-Q4_K＋encoder Q8＋BF16 VAE。実効ExecStartで確認。
+      </dd>
+      <dt>画像worker状態</dt>
+      <dd>inactive・MainPID 0。調査中に起動していない。</dd>
+      <dt>catalog revision</dt>
+      <dd>未取得。実効unitの確認をcatalog登録・推論受入の代わりにしない。</dd>
+    </dl>
+    <p>
+      これはH3の取得・比較候補の提案で、現在のQwen設定を変更する提案ではない。
+      調査中のOrnith・音声・embedding等のprocessの存在はメモリsnapshotの背景としてのみ扱い、
+      別Profileの希望モデルとの違いをdriftと判定していない。
+    </p>
+  </section>
+  <section id="capabilities">
+    <h2>モデルと出力の違い</h2>
+    <table>
+      <caption>
+        モデル本来の仕様。現在のLARM APIの公開範囲とは別。[S1][S2][S3]
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">MiniMax-H3-Image</th>
+          <th scope="col">Qwen-Image-2.1-Turbo</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">発表</th>
+          <td>2026-11-11の公式発表。動画H3の音声branchを外した画像モデル。</td>
+          <td>2026-10-09の公式Turbo checkpoint。通常版2.1の40-stepと区別。</td>
+        </tr>
+        <tr>
+          <th scope="row">画像本体</th>
+          <td>原版33.1B、50層。事前計算したpruned版は約20.1Bの保存重み。</td>
+          <td>約7B、32層のsingle-stream DiT。</td>
+        </tr>
+        <tr>
+          <th scope="row">テキストエンコーダー</th>
+          <td>H3用Qwen3-VL-32B系、原版約33.4B。通常のQwen3-VLを無条件に代用しない。</td>
+          <td>Qwen3-VL-8B。画像本体7Bとは別。</td>
+        </tr>
+        <tr>
+          <th scope="row">生成・編集</th>
+          <td>同一checkpoint、最大16参照。</td>
+          <td>同一checkpoint。2.1系のモデル仕様は最大10参照。実装側の上限は別。</td>
+        </tr>
+        <tr>
+          <th scope="row">sampling</th>
+          <td>6 NFEs、CFGなし。専用PDD headとschedule。negative prompt非対応。</td>
+          <td>8 steps、CFG 1。保存された専用sigma scheduleを使う。</td>
+        </tr>
+        <tr>
+          <th scope="row">適した生成面積</th>
+          <td>約4〜20MP、約16MP推奨。アップスケーラーなしの直接生成。</td>
+          <td>公式presetは約4.2MP。これを4Kのハード上限や4K品質保証と解釈しない。</td>
+        </tr>
+        <tr>
+          <th scope="row">透過画像</th>
+          <td>native alpha出力の公開仕様を確認できない。</td>
+          <td>RGBAのnative生成・編集・被写体抽出とTurboの作例あり。</td>
+        </tr>
+      </tbody>
+    </table>
+    <table>
+      <caption>
+        代表的な横長・正方形出力。縦長は縦横を反転。[S1][S2]
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">比率</th>
+          <th scope="col">H3・約16MP</th>
+          <th scope="col">Qwen Turbo公式preset・約4.2MP</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">1:1</th>
+          <td>4096×4096</td>
+          <td>2048×2048</td>
+        </tr>
+        <tr>
+          <th scope="row">4:3</th>
+          <td>4736×3552</td>
+          <td>2400×1792</td>
+        </tr>
+        <tr>
+          <th scope="row">3:2</th>
+          <td>5024×3360</td>
+          <td>2528×1696</td>
+        </tr>
+        <tr>
+          <th scope="row">16:9</th>
+          <td>5472×3072</td>
+          <td>2752×1536</td>
+        </tr>
+        <tr>
+          <th scope="row">21:9</th>
+          <td>6272×2688</td>
+          <td>Turboの掲載presetにはない。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      ここでの4Kは4096角の約16.8MPも含む呼称で、一般的な3840×2160の画面規格とは異なる。
+      4096角は2048角の4倍の画素数。高解像度は切り出し・印刷・微細な質感に有利だが、
+      解剖・文字の正確さ・配置制御の優位を画素数だけから導けない。
+    </p>
+    <p>
+      H3の写真の質感・指示追従の強さは開発元の訴求であり、今回Turboとの同一課題の品質評価はしていない。
+      Qwenには人物、透過素材、ポスター、UI、単一編集・複数参照の公式Turbo作例がある。
+      日本語の長文、表の数値、細い文字、複数人物の同一性について両者の優劣は未確認。
+      Qwen通常版2.1の評価や別の動画H3の評価をこの比較へ移さない。[S1][S2][S4]
+    </p>
+  </section>
+  <section id="quantization">
+    <h2>量子化と事前計算を区別する</h2>
+    <p>
+      原版H3のDiTは66.28GB、FP32 VAEは2.34GB、エンコーダーは別に約66.7GBで、一式約135.35GB。
+      68.65GBという表示はエンコーダーを含まない。Comfy-Orgのpruned BF16は40.23GBで、
+      固定6ステップのAdaLN等の出力をまとめて保存する。これによる削減と、数値精度を落とす量子化は別である。
+      必要層だけのエンコーダー読込も全64層・language headの保持と区別する。[S1][S5][S6][S11]
+    </p>
+    <table>
+      <caption>
+        AtomicChat GGUFの画像本体のみ。decimal GB。エンコーダー・VAE・実行bufferは別。[S6][S7]
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">形式</th>
+          <th scope="col">H3本体</th>
+          <th scope="col">Qwen Turbo本体</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">BF16</th>
+          <td>pruned 40.23GB</td>
+          <td>14.23GB</td>
+        </tr>
+        <tr>
+          <th scope="row">Q8_0</th>
+          <td>21.45GB</td>
+          <td>7.59GB</td>
+        </tr>
+        <tr>
+          <th scope="row">AD-Q6_K</th>
+          <td>16.67GB</td>
+          <td>6.71GB</td>
+        </tr>
+        <tr>
+          <th scope="row">AD-Q5_K</th>
+          <td>13.84GB</td>
+          <td>5.40GB</td>
+        </tr>
+        <tr>
+          <th scope="row">AD-Q4_K</th>
+          <td>11.57GB</td>
+          <td>4.20GB</td>
+        </tr>
+        <tr>
+          <th scope="row">AD-Q3_K</th>
+          <td>8.73GB</td>
+          <td>3.60GB</td>
+        </tr>
+        <tr>
+          <th scope="row">AD-Q2_K</th>
+          <td>7.57GB</td>
+          <td>2.55GB</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      ADはtensorごとに精度を割り当て、重要な層を高精度で残す方式。Q4という名前だけで全tensorが4bitとは判断しない。
+      H3配布者のH100・2048角・40 captions評価ではBF16からのLPIPSがQ8 0.090、Q6 0.130、 Q5 0.164、Q4
+      0.254、Q3 0.334、Q2 0.379。 QwenのA100・1024角・48 prompts×2 seeds評価ではQ8 0.037、Q4 0.147。
+      数値は元画像からの距離で、主観画質・指示追従の点数や低下率ではない。
+      課題・解像度・エンコーダー・backendが違い、H3とQwenの数字を直接順位付けしない。
+      H3の量子化評価は編集、4K、生成速度を測っていない。[S6][S7]
+    </p>
+    <table>
+      <caption>
+        W4A8・NVFP4・FP8等の配布をcomponent単位で確認。サイズはHub file
+        metadata。[S5][S8][S9][S10][S11][S12]
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">形式</th>
+          <th scope="col">H3で確認したもの</th>
+          <th scope="col">Qwen Turboで確認したもの</th>
+          <th scope="col">8060Sでの意味</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">INT8 ConvRot</th>
+          <td>Comfy-Org本体20.98GB、エンコーダー27.14GB。</td>
+          <td>Comfy-Org Turbo本体7.26GB、エンコーダー9.35GB。</td>
+          <td>最新comfy-kitchenにはRDNA3.5用INT8 WMMA経路がある。モデル全体の受入は別。</td>
+        </tr>
+        <tr>
+          <th scope="row">W4A8</th>
+          <td>Comfy-Org本体12.55GB。WaveCutは本体とエンコーダーをまとめた別実装で一式約27.5GB。</td>
+          <td>
+            Comfy-Orgエンコーダー6.31GB。これはTurbo画像本体のW4A8ではない。Aikimiには本体もW4A8の専用実装がある。
+          </td>
+          <td>
+            重み4bit・activation
+            8bit。最新HIPにはW4をINT8へ展開してWMMAで掛ける経路がある。CUDA専用packageもあり形式名だけで互換としない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">NVFP4</th>
+          <td>
+            LSDJesusの本体12.54GB。Comfy-OrgのエンコーダーNVFP4
+            AWQは15.69GB。公式PEは別の27B・17.9GB。
+          </td>
+          <td>BennyDaBall本体5.69GB、エンコーダー9.33GB、VAE込み15.70GB。</td>
+          <td>
+            Blackwellのnative FP4とは別。現在のcomfy-kitchen
+            READMEではRDNAはeager経路。読込可能性とnative高速化を分ける。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">FP8・MXFP8</th>
+          <td>
+            LSDJesusのscaled FP8本体20.97GB。SGLangはDiTとエンコーダーのFP8/MXFP8を明示選択可能。
+          </td>
+          <td>ProCreationsの校正済みW8A8 FP8本体7.26GB等。</td>
+          <td>
+            gfx1151はnative FP8 WMMAを持たずBF16へ広げる。容量低下だけで高速化とは判断しない。AMD
+            Instinctの結果を転用しない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      Wは重み、Aは中間のactivationの精度。NVFP4はE2M1値と16要素単位のscaleを使う形式で、
+      整数W4A8、GGUF Q4と同じものではない。AWQ・GPTQは量子化の校正・誤差抑制に関係する方式で、
+      対応GPUやloaderを保証する名称ではない。VAE、norm、embedding等は高精度で残ることが多い。[S9][S10]
+    </p>
+    <p>
+      comfy-kitchenの調査revisionは7d6a22ae8281cd1053a8449530fa0e764a2e51cb。
+      READMEはgfx1150〜1153をRDNA3.5対象とし、HIP実装のw4a8_int8_linearを確認した。 一方ComfyUI
+      c5751c81abe131202eea9e4c66d000589013dd0bのsupports_nvfp4_computeはNVIDIA CC 10以上に限定する。
+      AMD向けNVFP4追加の未merge
+      PRを現行対応として数えない。今回ローカルのComfyUIやkernelを更新・起動していない。[S10]
+    </p>
+    <p>
+      BennyDaBall版は144行列をNVFP4、48行列をBF16に残し、encoderも選択的に量子化するため、
+      NVFP4という名前でもQwen GGUF Q4よりfileが大きい。encoderは公開ComfyUIのfull-precision matmul
+      fallbackを使うという報告である。[S12] ProCreations版は独自FlashInfer
+      loaderとSM120を要求し、既定では初回stepに別FP8本体も保持する。
+      「NVFP4本体4.87GB」を実行一式の容量としない。既定1024角のGPU
+      allocationは33.7GBという別実測である。[S13]
+    </p>
+  </section>
+  <section id="on-demand-memory-comparison">
+    <h2>Qwen Turboのオンデマンド実測とH3候補のメモリ比較</h2>
+    <p>
+      比較対象は現在のQwen Turbo AD-Q4_K＋encoder Q8＋BF16 VAEと、提案中のH3 Q8＋H3専用encoder
+      Q4＋FP16 VAE。 file size、native engineのweight
+      allocation、host全体のMemAvailable減少は異なる指標として比較する。
+      H3の38.03GiBはfile合計であり、生成中の実使用量や必要メモリの実測ではない。
+    </p>
+    <table>
+      <caption>
+        同じ指標がある行だけを比較。生成中のQwen値は2026-10-10の保存証跡。[L1]
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">指標</th>
+          <th scope="col">既存Qwen Turbo Q4</th>
+          <th scope="col">H3 Q8・CPU offloadの追試</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">本体・encoder・VAEのfile合計</th>
+          <td>12.65GiB</td>
+          <td>38.03GiB。差25.38GiB、約3.01倍。</td>
+        </tr>
+        <tr>
+          <th scope="row">native weight allocation</th>
+          <td>約12.0GiB</td>
+          <td>論理weight総量38.12GiB。mmapから順次GPU転送し、全量を同時保持しない。</td>
+        </tr>
+        <tr>
+          <th scope="row">512角・生成中のMemAvailable減少</th>
+          <td>15.77GiB、API 3回中央値。</td>
+          <td>未測定。</td>
+        </tr>
+        <tr>
+          <th scope="row">768角・生成中のMemAvailable減少</th>
+          <td>18.16GiB、API 3回中央値。</td>
+          <td>未測定。</td>
+        </tr>
+        <tr>
+          <th scope="row">1024角・生成中のMemAvailable減少</th>
+          <td>22.43GiB、API 3回中央値。</td>
+          <td>21.47GiB、独立CLI試験1回、内部既定VAE処理。</td>
+        </tr>
+        <tr>
+          <th scope="row">2048角・生成中のMemAvailable減少</th>
+          <td>24.22GiB、独立native試験1回、tile VAE。</td>
+          <td>22.17GiB、独立CLI試験1回、内部既定VAE処理。前節の条件差・swap増分に留意。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      Qwenのhost全体の減少には背景Providerとfile cacheの変化も含まれ、専有peakとは呼ばない。
+      保存summary.jsonとapi-final/results.jsonlを再照合し、通常API
+      12要求すべてで返却時にworkerがinactive・MainPID 0だった。
+      室内1024角3例の起動前と停止後のMemAvailable差は約−292、184、−184MiBで、
+      生成中の22GiBが停止後も同じ大きさで残っている挙動ではない。ただし背景変動込みなので厳密な回収量とはしない。
+    </p>
+    <p>
+      2026-11-12 20:20:55 JSTの再確認ではMemAvailable 76.649GiB、GTT未使用枠69.938GiB、
+      Qwen画像unitはinactive・MainPID 0。既存の常駐モデル・KVは停止・解放していない。
+      Qwenは画像workerが起動していないbaselineなので、H3を単独で評価するときにQwenの生成中22GiBをさらに上乗せして見積もらない。
+      約54GiBの参考追加余裕とH3 file合計との差約16GiBだけでは、H3の生成peakが収まると断定できない。
+      encoderとDiTの保持方法、VAE tile、activation、ロード中コピー、解像度で変わるため、
+      Qwenの実測へ重み差25.38GiBを足してH3のpeak予測とすることも避ける。 比較検証の候補はH3
+      Q8のままとし、後続追試でCLI起動から保存・終了までの追加使用量を測定した。
+      本番APIへの組み込みや、多数参照を含む全workloadの共存受入はこの1例とは別に評価する。
+    </p>
+  </section>
+  <section id="memory">
+    <h2>一式の容量と必要メモリ</h2>
+    <table>
+      <caption>
+        ファイル容量の加算。実行時の必要RAM・VRAMや安全な固定予約値ではない。PEは含めない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">構成</th>
+          <th scope="col">本体＋encoder＋VAE</th>
+          <th scope="col">合計</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">H3 GGUF Q8＋encoder Q4</th>
+          <td>21.45＋18.22＋1.17GB</td>
+          <td>40.84GB、約38.03GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">H3 GGUF Q6＋encoder Q4</th>
+          <td>16.67＋18.22＋1.17GB</td>
+          <td>36.06GB、約33.58GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">H3 GGUF Q4＋encoder Q4</th>
+          <td>11.57＋18.22＋1.17GB</td>
+          <td>30.96GB、約28.83GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">H3 W4A8＋encoder INT8</th>
+          <td>12.55＋27.14＋1.17GB</td>
+          <td>40.86GB、約38.05GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">H3 W4A8＋encoder NVFP4 AWQ</th>
+          <td>12.55＋15.69＋1.17GB</td>
+          <td>29.41GB、約27.39GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">H3 NVFP4＋encoder NVFP4 AWQ</th>
+          <td>12.54＋15.69＋1.17GB</td>
+          <td>29.39GB、約27.37GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">Qwen GGUF Q4＋encoder Q8</th>
+          <td>4.20＋8.71＋0.68GB</td>
+          <td>13.59GB、約12.65GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">Qwen INT8＋encoder W4A8</th>
+          <td>7.26＋6.31＋0.68GB</td>
+          <td>14.24GB、約13.27GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">Qwen選択的NVFP4一式</th>
+          <td>5.69＋9.33＋0.68GB</td>
+          <td>15.70GB、約14.62GiB</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      [S5][S6][S7][S8][S12][S14]の実file sizeから計算。GBは10億bytes、GiBは2の30乗bytes。
+      editingにはvision部分、参照VAE入力、prefix/KV等の追加allocationも必要。
+      一部を段階的にunloadすれば同時GPU保持量は減るが、転送・再読込が増える。 UMAではCPU RAMとGPU
+      VRAMは同じpoolであり、offloadで物理メモリ総量が増えることはない。
+      H3用VAEは動画H3・P-H3のVAEと互換ではない。[S15]
+    </p>
+    <p>
+      SGLangのDGX Spark 128GB実測は、AdaLN事前計算と必要部分のみの保持でnative精度を動かしている。
+      起動前の共有pool空き106GiB以上、検証workloadの最大CUDA reserved約91GiB、その他host/runtime
+      allocationは別。 原版file合計だけで128GB機は不可能とも、全モデルと共存可能とも言えない。
+      同じ最適化のgfx1151適用、量子化後の総使用量は未検証。[S11]
+    </p>
+    <p>
+      本repositoryの2026-10-10実測ではQwen Q4のnative weight allocationは約12.0GiB。
+      1024角写真APIのMemAvailable減少は中央値22.43GiBだった。これは背景Providerやcacheも含み、
+      モデル専有peakではない。過去の34GiB静的予約は実測容量と解釈せず、
+      <a href="./on-demand-live-memory-admission-repair-2026-11-01.html">実測空きに基づく起動判定</a
+      >と区別する。
+    </p>
+  </section>
+  <section id="speed">
+    <h2>生成速度の読み方</h2>
+    <table>
+      <caption>
+        H3・SGLangの公開warm pipeline中央値。2K＝2048角、4K＝4736×3552。[S11]
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">GPU・精度</th>
+          <th scope="col">2K</th>
+          <th scope="col">4K</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">H200×2・native</th>
+          <td>1.123秒</td>
+          <td>5.465秒</td>
+        </tr>
+        <tr>
+          <th scope="row">H200×1・native</th>
+          <td>1.934秒</td>
+          <td>10.133秒</td>
+        </tr>
+        <tr>
+          <th scope="row">RTX PRO 6000 Blackwell×1・native</th>
+          <td>3.434秒</td>
+          <td>18.544秒</td>
+        </tr>
+        <tr>
+          <th scope="row">RTX PRO 6000 Blackwell×1・FP8</th>
+          <td>2.338秒</td>
+          <td>14.445秒</td>
+        </tr>
+        <tr>
+          <th scope="row">DGX Spark×1・native</th>
+          <td>16.21秒</td>
+          <td>84.96秒</td>
+        </tr>
+        <tr>
+          <th scope="row">MI325X×1・native</th>
+          <td>2.190秒</td>
+          <td>10.750秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      6 steps・warm conditioning。起動、download、HTTP、PNG圧縮・保存を除く。
+      同じpromptを繰り返したcacheの効果を含み、新規prompt・参照編集の速度とは同一ではない。
+      Sparkはcache済み重みで起動・warmupからhealthyまで281〜282秒という別測定もある。
+      「4Kを10秒未満」は特定の大容量GPU・複数GPUで成立する訴求で、8060Sの約束ではない。[S4][S11]
+    </p>
+    <table>
+      <caption>
+        量子化配布者本人のNVIDIA測定。測定境界・GPU・画像面積が違い、行間でモデルの速度比を計算しない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">構成</th>
+          <th scope="col">画像</th>
+          <th scope="col">報告値</th>
+          <th scope="col">条件</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">H3 LSDJesus NVFP4</th>
+          <td>2048角</td>
+          <td>3.4 steps/s</td>
+          <td>
+            RTX PRO 6000 Blackwell、samplingのみ。6 stepsで約1.76秒相当、全体時間ではない。[S8]
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">H3 Comfy W4A8</th>
+          <td>2048角</td>
+          <td>2.5 steps/s</td>
+          <td>上記配布者の同一GPU報告。6 stepsで約2.4秒相当。品質比較は少数例。[S8]</td>
+        </tr>
+        <tr>
+          <th scope="row">H3 OrbitQuant W4A8</th>
+          <td>4096角</td>
+          <td>13.53秒、device peak 29.8GiB</td>
+          <td>
+            RTX PRO 6000 Blackwell、warm best-of 2〜3、finished GPU
+            tensorまで。PNG保存等は除外。実24/32GB GPUの測定ではない。[S16]
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Qwen BennyDaBall NVFP4</th>
+          <td>1024角</td>
+          <td>1.739秒</td>
+          <td>
+            RTX 5090、warm 5回中央値、encode・8 steps・VAE・PNG保存込み。encoderはfallback。[S12]
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Qwen ProCreations NVFP4＋FP8初回step</th>
+          <td>2048角</td>
+          <td>5.38秒</td>
+          <td>
+            RTX PRO 6000、独自compiled runtime＋Sage、ロード・コンパイル・PNG保存を除外。[S13]
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <table>
+      <caption>
+        Radeon 8060S・Qwen Turbo AD-Q4_Kの過去実測。2026-10-10、同一室内prompt・seed 42。[L1]
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">出力</th>
+          <th scope="col">要求から応答等まで</th>
+          <th scope="col">MemAvailable減少</th>
+          <th scope="col">測定範囲</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">512角</th>
+          <td>16.05秒</td>
+          <td>15.77GiB</td>
+          <td>API・起動・読込・生成・保存・停止、3回中央値。</td>
+        </tr>
+        <tr>
+          <th scope="row">768角</th>
+          <td>31.41秒</td>
+          <td>18.16GiB</td>
+          <td>同上。</td>
+        </tr>
+        <tr>
+          <th scope="row">1024角</th>
+          <td>57.53秒</td>
+          <td>22.43GiB</td>
+          <td>同上。</td>
+        </tr>
+        <tr>
+          <th scope="row">2048角</th>
+          <td>407.90秒</td>
+          <td>24.22GiB</td>
+          <td>独立native試験1回、tile VAE、起動・保存込み。LARM API経路ではない。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      これらは本日の再測定ではなく、OS file cacheも破棄していない。 同じPCのwarm 768角ではQwen Q4
+      27.85秒、Q8 31.24秒、Q5 37.77秒だった。 低bitほど速いという順序は成立しない。[L1] H3は6
+      stepsでも1
+      stepの本体・attention・encoderが大きく、推奨画素も4倍なので、8/6倍速とは計算できない。
+      8060SでのH3・W4A8・NVFP4の秒数を他GPUから比例換算しない。
+    </p>
+  </section>
+  <section id="selection">
+    <h2>用途と評価候補</h2>
+    <ul>
+      <li>
+        現在の8060Sで普段の512〜1024角：Qwen
+        AD-Q4_Kを基準にする。文字・顔の忠実性を重視する比較にはQ8も残す。
+      </li>
+      <li>
+        高解像度の写真、印刷、切り出し、多数参照：H3を追加評価する。モデル本来の16参照を実装・メモリが支えられるかは別途確認。
+      </li>
+      <li>
+        8060SのH3候補：既存backendとの近さならsd.cppのGGUF Q6/Q8＋H3専用encoder
+        Q4、容量優先の対照にQ4。本体とencoderを一度に最低bitへ落とさない。
+      </li>
+      <li>
+        AMDの別高速化候補：最新HIP kernelのH3 W4A8＋INT8
+        encoderを比較する価値がある。現行ComfyUI・gfx1151での実測前にGGUFより速いとは扱わない。
+      </li>
+      <li>
+        RTX
+        50・Blackwell：NVFP4とW4A8の両方を候補にする。H3本体だけでなくencoder・VAE・追加PEの保持、初回準備、4K・編集時のpeakを測る。
+      </li>
+      <li>
+        透過PNG、UI素材、ロゴ素材：native
+        RGBAを公開しているQwenが機能上の第一候補。現在のLARM画像APIが透過・編集を公開しているという意味ではない。
+      </li>
+    </ul>
+    <p>
+      将来の比較は同じGPU、prompt、参照、出力寸法、batch
+      1で行い、直接入力と同一の英語captionへの補完を分ける。
+      H3の公式PEは任意の別27Bモデルで、既存encoderとは別。Comfy templateの軽量9B補完も別物である。
+      startup、prompt encode、sampling、VAE、保存、停止を分離し、raw寸法と最終寸法、
+      encoderの量子化、実kernel、参照順、最小生成面積、メモリ・swapを記録する。
+      H3のSGLang/vLLM既定では1024角要求を2048角で生成して縮小する。
+      sd.cppの1024角例と同じ内部仕事量とせず、低解像度での高速化と画質の変化を同時に確認する。[S1][S11][S15]
+    </p>
+    <p>
+      sourceのLARM画像APIはQwenを既定とし、両辺100〜1280、8 stepsで生成後にworkerを停止する。
+      H3、4K、参照編集を追加するには別の明示的な実装・受入が必要。
+      この調査で公開APIや既存のruntimeを切り替えていない。
+    </p>
+  </section>
+  <section id="license">
+    <h2>公開重みの利用条件</h2>
+    <p>
+      H3-Imageは独自Community License。EU・英国・韓国・米国を適用地域から除き、
+      年換算売上100万USD超または第三者向けHosted Serviceの提供には事前の書面許可を要求する。
+      条文は地域外でのWorksだけでなくOutputsの利用等にも及ぶ。商用UIへのモデル名表示等もある。
+      日本の小規模ローカル利用と第三者へのAPI提供は同じ条件ではない。[S17] Qwen TurboはQwen Research
+      Licenseで、非商用の定義が研究・評価に限定され、商用は別ライセンスが必要。
+      単に個人・無料なら全用途が許可されるとは読まない。量子化でも元の条件は残る。[S18]
+    </p>
+  </section>
+  <section id="sources">
+    <h2>一次資料とローカル証跡</h2>
+    <ol>
+      <li>
+        [S1]
+        <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3-Image">MiniMax-H3-Image公式card</a
+        >。調査時Hub revision 5f90473023975e6271b0ed1dd84c4e88e4bbc6d3。
+      </li>
+      <li>
+        [S2] <a href="https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo">Qwen Turbo公式card</a>。
+      </li>
+      <li>
+        [S3] <a href="https://github.com/QwenLM/Qwen-Image-2.1">Qwen-Image-2.1公式repository</a>。
+      </li>
+      <li>
+        [S4] <a href="https://www.minimax.io/blog/minimax-h3-image">MiniMax発表、2026-11-11</a>。
+      </li>
+      <li>
+        [S5]
+        <a href="https://huggingface.co/Comfy-Org/MiniMax-H3-Image/tree/main">Comfy-Org H3 files</a
+        >。0bb149f51e3156ed4b90dd45d5620346bfe1df8f。
+      </li>
+      <li>
+        [S6]
+        <a href="https://huggingface.co/AtomicChat/MiniMax-H3-Image-GGUF"
+          >AtomicChat H3 GGUF・配布者評価</a
+        >。5da8538f0b9a7a8a0afd1ff6ed22ade4b0134094。card rawとHub APIも照合。
+      </li>
+      <li>
+        [S7]
+        <a href="https://huggingface.co/AtomicChat/Qwen-Image-2.1-Turbo-GGUF"
+          >AtomicChat Qwen Turbo GGUF</a
+        >。cbcb9ff83b17e1eeef693479a8d34cea355a0ee4。
+      </li>
+      <li>
+        [S8]
+        <a href="https://huggingface.co/LSDJesus/MiniMax-H3-Image-fp8-nvfp4"
+          >LSDJesus H3 FP8・NVFP4</a
+        >。1d810bd38052f3b28792f351e7b1988ac0cefee3。
+      </li>
+      <li>
+        [S9]
+        <a
+          href="https://github.com/Comfy-Org/ComfyUI/blob/c5751c81abe131202eea9e4c66d000589013dd0b/QUANTIZATION.md"
+          >ComfyUI quantization仕様</a
+        >。
+      </li>
+      <li>
+        [S10]
+        <a
+          href="https://github.com/Comfy-Org/comfy-kitchen/blob/7d6a22ae8281cd1053a8449530fa0e764a2e51cb/README.md"
+          >comfy-kitchen対応GPU・HIP</a
+        >、<a
+          href="https://github.com/Comfy-Org/comfy-kitchen/blob/7d6a22ae8281cd1053a8449530fa0e764a2e51cb/comfy_kitchen/backends/hip/__init__.py"
+          >HIP W4A8実装</a
+        >、<a
+          href="https://github.com/Comfy-Org/ComfyUI/blob/c5751c81abe131202eea9e4c66d000589013dd0b/comfy/model_management.py"
+          >ComfyUI compute対応判定</a
+        >。
+      </li>
+      <li>
+        [S11]
+        <a href="https://docs.sglang.io/cookbook/diffusion/MiniMax/MiniMax-H3-Image"
+          >SGLang H3-Image cookbook・ハードウェア別実測</a
+        >。複数source revisionの測定を含むため、各表の条件を参照。
+      </li>
+      <li>
+        [S12]
+        <a href="https://huggingface.co/BennyDaBall/Qwen-Image-2.1-Turbo-NVFP4"
+          >BennyDaBall Qwen Turbo NVFP4</a
+        >。6f7476af2b4165b4388fbdec6b55e50f891918dd。
+      </li>
+      <li>
+        [S13]
+        <a href="https://huggingface.co/ProCreations/Image-2.1-Turbo-Calibrated-NVFP4"
+          >ProCreations校正済みNVFP4</a
+        >。独自loader・初回FP8 stepの保持条件を含む。
+      </li>
+      <li>
+        [S14]
+        <a href="https://huggingface.co/leejet/MiniMax-H3-GGUF/tree/main">H3用encoder GGUF</a>
+        d9c4c6312b4728a68a15a35626d84775a6523783、<a
+          href="https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/tree/main"
+          >Qwen 8B encoder</a
+        >
+        f982a07559d4a2f6c8744d840bf6fccab30eea96、<a
+          href="https://huggingface.co/Comfy-Org/Qwen-Image-2.1/tree/main"
+          >Qwen Comfy files</a
+        >
+        aacf31a6d48e707f352ecba714cee0680da3479b。byte sizeはHub APIから取得。
+      </li>
+      <li>
+        [S15]
+        <a
+          href="https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/minimax_h3_image.md"
+          >sd.cpp H3-Image手順</a
+        >、<a href="https://github.com/leejet/stable-diffusion.cpp/pull/2324"
+          >2026-11-10 merge済み対応PR</a
+        >。
+      </li>
+      <li>
+        [S16]
+        <a href="https://huggingface.co/WaveCut/MiniMax-H3-Image-OrbitQuant-W4A8"
+          >WaveCut OrbitQuant W4A8</a
+        >
+        e1297eb2cdaa689bce13fb4c0e453fe3c824fbe5、<a
+          href="https://huggingface.co/Aikimi/Forge-Neo-Image-2.1-Turbo-W4A8"
+          >Aikimi Qwen W4A8</a
+        >
+        8e9d48eb0db6c092658cf095c62dd144fcb99a4e。
+      </li>
+      <li>
+        [S17]
+        <a href="https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE"
+          >H3-Image LICENSE</a
+        >。
+      </li>
+      <li>
+        [S18]
+        <a href="https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/main/LICENSE"
+          >Qwen Turbo LICENSE</a
+        >。
+      </li>
+      <li>
+        [L1] <a href="./qwen-image-2.1-turbo-benchmark.html">8060Sの2026-10-10測定</a>、<a
+          href="./qwen-image-2.1-turbo-on-demand.html"
+          >オンデマンドAPIと受入記録</a
+        >。現時点の稼働確認ではない。
+      </li>
+    </ol>
+  </section>
+</article>

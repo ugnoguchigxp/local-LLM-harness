@@ -601,7 +601,7 @@ test("v3 public profile selectors return exact provider and service endpoints wi
         { name: "tts", endpoint: "/v1/audio/speech", model: "audio8-tts-realistic-0.6b" },
         { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
-      services: [{ name: "mesh", endpoint: "/v1/3d/generations", model: "trellis2-4b" }, { name: "image", endpoint: "/v1/images/generations", model: "qwen-image-2.1-turbo" }],
+      services: [{ name: "mesh", endpoint: "/v1/3d/generations", model: "trellis2-4b" }, { name: "image", endpoint: "/v1/images/generations", model: "minimax-h3-image" }],
     },
     "SAAA-w-music": {
       id: "saaa-conversation-gemma4-26b-voice",
@@ -1156,7 +1156,25 @@ test("generated image artifact APIs fail closed when storage is unavailable", as
   expect((await app.request("/v1/image-artifacts")).status).toBe(503);
   expect((await app.request("/v1/image-artifacts/missing")).status).toBe(503);
   expect((await app.request("/v1/image-artifacts/missing/content")).status).toBe(503);
+  expect((await app.request("/v1/image-artifacts/missing/generation")).status).toBe(503);
   expect((await app.request("/v1/image-artifacts/missing", { method: "DELETE" })).status).toBe(503);
+});
+
+test("image prompt history requires the Control bearer and never starts a Provider", async () => {
+  let reads = 0;
+  const imageArtifactManager = { generation: async (id: string) => {
+    reads++; return { artifactId: id, generation: null };
+  } } as unknown as ImageArtifactManager;
+  const { app } = await makeApp(true, false, {}, { apiToken: "history-control-test", imageArtifactManager });
+  const path = "/v1/image-artifacts/image_01/generation";
+  expect((await app.request(path)).status).toBe(401);
+  expect((await app.request(path, { headers: { authorization: "Bearer wrong" } })).status).toBe(401);
+  expect(reads).toBe(0);
+  const response = await app.request(path, { headers: { authorization: "Bearer history-control-test" } });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  expect(await response.json()).toEqual({ artifactId: "image_01", generation: null });
+  expect(reads).toBe(1);
 });
 
 test("GET /v1/release-convergence exposes only strict root-authored convergence state", async () => {

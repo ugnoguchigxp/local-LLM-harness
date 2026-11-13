@@ -6,6 +6,7 @@ import { readBodyLimited, RequestBodyError } from "../http-body";
 import { Hono } from "hono";
 import { errorBody } from "../app-http";
 import type { ImageArtifactManager } from "../image-artifact-manager";
+import { ImageGenerationHistoryError } from "../image-generation-store";
 
 export function registerImageArtifactRoutes(app: Hono, manager?: ImageArtifactManager, imports?: ImageImportManager, authConfigured = false): void {
   const principal = (authorization?: string) => authorization ?? "";
@@ -79,6 +80,21 @@ export function registerImageArtifactRoutes(app: Hono, manager?: ImageArtifactMa
     return c.body(Bun.file(artifact.path).stream());
   });
 
+  app.get("/v1/image-artifacts/:id/generation", async (c) => {
+    c.header("cache-control", "private, no-store");
+    if (!manager) return c.json(errorBody("not_configured", "generated image storage is not configured"), 503);
+    try {
+      const result = await manager.generation(c.req.param("id"));
+      if (!result) return c.json(errorBody("not_found", "image artifact not found"), 404);
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof ImageGenerationHistoryError) {
+        return c.json(errorBody("image_generation_history_unavailable", error.message), 503);
+      }
+      throw error;
+    }
+  });
+
   app.get("/v1/image-artifacts/:id", async (c) => {
     if (!manager) {
       return c.json(errorBody("not_configured", "generated image storage is not configured"), 503);
@@ -94,9 +110,16 @@ export function registerImageArtifactRoutes(app: Hono, manager?: ImageArtifactMa
       return c.json(errorBody("not_configured", "generated image storage is not configured"), 503);
     }
     const id = c.req.param("id");
-    if (!await (imports ? imports.removeArtifact(id) : manager.delete(id))) {
-      return c.json(errorBody("not_found", "image artifact not found"), 404);
+    try {
+      if (!await (imports ? imports.removeArtifact(id) : manager.delete(id))) {
+        return c.json(errorBody("not_found", "image artifact not found"), 404);
+      }
+      return c.json({ id, deleted: true as const });
+    } catch (error) {
+      if (error instanceof ImageGenerationHistoryError) {
+        return c.json(errorBody("image_generation_history_unavailable", error.message), 503);
+      }
+      throw error;
     }
-    return c.json({ id, deleted: true as const });
   });
 }

@@ -13,13 +13,13 @@ export class OnDemandMeshProvider implements MeshProvider {
     private readonly imageProvider?: ImageGenerationProvider) {}
   async image(input: MeshGenerationRequest, signal: AbortSignal) {
     if (input.source.type === "image-artifact") return input.source.id;
-    if (!this.imageProvider) throw new MeshError("image_unavailable", 503, "Qwen image generation is not configured");
+    if (!this.imageProvider) throw new MeshError("image_unavailable", 503, "image generation is not configured");
     const deadline = Date.now() + 600_000;
     while (true) {
       signal.throwIfAborted();
       try {
         const result = await this.imageProvider.generate({ model: input.source.imageModel, prompt: input.source.prompt,
-          width: 768, height: 768, steps: 8, seed: input.source.imageSeed, format: "png" }, signal);
+          width: 768, height: 768, seed: input.source.imageSeed, format: "png" }, signal);
         return result.artifact.id;
       } catch (error) {
         if (!(error instanceof MediaVariantBusyError) && !(error instanceof MediaVariantResourceError)) throw error;
