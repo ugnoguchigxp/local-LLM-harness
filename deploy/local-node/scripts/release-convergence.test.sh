@@ -184,6 +184,18 @@ jq -se --arg commit "${first_commit}" '
   and all(.[]; .releaseCommit == $commit and (.configRevision | length == 64))
 ' "${state_root}/activation-events.jsonl" >/dev/null
 
+# A watched Provider config must not be replaced when a release republishes the
+# same content; llama-swap reloads and restarts models on an inode replacement.
+provider_inode="$(stat -c '%d:%i' "${provider_config_root}/llama-swap.yaml")"
+build "${first_commit}" >/dev/null
+activate >/dev/null
+[[ "$(stat -c '%d:%i' "${provider_config_root}/llama-swap.yaml")" == "${provider_inode}" ]]
+# Matching bytes must not hide an incorrectly restricted managed file.
+chmod 0600 "${provider_config_root}/llama-swap.yaml"
+build "${first_commit}" >/dev/null
+activate >/dev/null
+[[ "$(stat -c '%a' "${provider_config_root}/llama-swap.yaml")" == "644" ]]
+
 test_revision="$(printf '0%.0s' {1..64})"
 jq -n --arg commit "${first_commit}" --arg revision "${test_revision}" --arg epoch "epoch-test" \
   --arg observedAt "$(date --utc +%Y-%m-%dT%H:%M:%SZ)" \

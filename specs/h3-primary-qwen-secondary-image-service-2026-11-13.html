@@ -1,13 +1,39 @@
 <article lang="ja">
   <h1>H3プライマリ・Qwenセカンダリの共通画像生成とFLUX廃止</h1>
   <p>
-    2026-11-13。利用者の指示により、共通画像生成APIをH3既定・Qwen明示選択へ改修した。ソース実装済み。稼働releaseへの反映は未実施。画像生成だけの隔離受入と本番配備を区別する。
+    2026-11-13。H3 Q8_0をプライマリ、Qwen Turbo
+    AD-Q4_Kをmodel明示選択のセカンダリとする共通画像APIを実装し、本番へ反映・実機受入した。いずれも要求時だけ起動し、画像・生成履歴の保存後に停止する。以下では本番の結果と、先行した設計・隔離試験を区別する。
   </p>
-  <p>
-    利用者は2026-11-13に本番反映を承認した。配備候補は現在の稼働release
-    f860294ba28d7e45990732fe343fbe230f1a973fを基準に画像関連の差分だけを適用し、既存の音声・文書機能を維持する。署名済みbuilderと既存activatorを使用する。完了時のrelease
-    IDと生成受入結果は稼働API、正本Pages、配備証拠directoryで確認する。
-  </p>
+  <section id="production-acceptance">
+    <h2>本番反映と受入結果</h2>
+    <p>
+      2026-11-13 14:04〜14:07
+      JST、利用者の明示承認により本番へ反映した。稼働releaseを土台に画像関連57ファイルのみを適用したcommit
+      f38d716d369cf62d4601df2c0eb3a1c7fc080121を、署名付きbuilderと既存root
+      activatorで配備した。install・audit・check・coverageとproduction依存監査が成功。config
+      revisionはbeb28d13e6c1ee4931298bfa375bad3e31ca281521ce61bd3626e55649951fe5。音声・文書機能の実装とLLMのモデル定義は変更していない。
+    </p>
+    <p>
+      本番のPOST /v1/images/generationsでmodel省略H3を512角・6 stepsで14.547秒、明示Qwenを512角・8
+      stepsで18.255秒で確認した。画像decode・寸法・SHA、停止後の再取得、SQLiteに元request・実効promptが保存されていることを確認。FLUX指定は起動前400。共通画像unitはinactive・MainPID
+      0・disabled、旧FLUX
+      unitはnot-found。両画像モデルは常駐しない。FLUX重みの物理削除はしていない。
+    </p>
+    <aside>
+      <p>
+        配備時の副作用：既存activatorが同一内容のllama-swap設定を原子的に置き換え、watcherのreloadにより会話モデルOrnithのPID
+        3333621が1556616へ変わった。配備前の常駐processは10/11件を保持し、当該process内のKVは維持できなかった。モデルは同じ構成で再起動し、Gateway起動時の実推論とreadinessを通過した。画像生成試験の間は再起動後の11件すべてのPID・開始tickを保持した。隔離試験時の11件維持と、本番配備時の結果を混同しない。
+      </p>
+    </aside>
+    <p>
+      再発防止として、設定内容・owner・mode・link数が正しい場合は既存inodeを保つ条件をactivatorへ追加した。同一設定の再公開でinodeが変わらないことと、mode不正の修正、変更あり・署名拒否・rollback等を含むrelease
+      convergence試験が成功した。installed root helperには既存v2
+      profile検証を保ったままこの関数の差分だけを適用し、追加のdaemon再起動は行っていない。本体releaseの不変ファイルは変更していない。証拠は/srv/ai/data/benchmarks/h3-primary-image-api-20261113/deployment/acceptance.jsonとconfig-publication-fix.json。
+    </p>
+    <p>
+      正本Pagesの画像生成欄も本番反映済みの状態へ更新し、読み戻して確認した。旧設計・隔離試験の記録は以下に履歴として残す。
+    </p>
+  </section>
   <section id="contract">
     <h2>共通の利用契約</h2>
     <p>
@@ -158,7 +184,7 @@
     </ol>
   </section>
   <section id="acceptance">
-    <h2>検証と配備状態</h2>
+    <h2>配備前の検証記録</h2>
     <p>
       固定試験ではH3既定・Qwen選択・設定に従う既定変更、誤stepsとFLUX拒否、資産欠落時の無起動、失敗・取消・timeout時の停止、応答metadata照合、履歴と旧FLUX記録の読み取りを確認する。生成受入は既存residentを維持し、sourceの同じ公開route実装から隔離loopback
       workerを使う。証拠は/srv/ai/data/benchmarks/h3-primary-image-api-20261113/。本番port
