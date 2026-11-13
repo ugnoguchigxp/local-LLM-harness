@@ -1,0 +1,233 @@
+<article lang="ja">
+  <h1>H3プライマリ・Qwenセカンダリの共通画像生成とFLUX廃止</h1>
+  <p>
+    2026-11-13。H3 Q8_0をプライマリ、Qwen Turbo
+    AD-Q4_Kをmodel明示選択のセカンダリとする共通画像APIを実装し、本番へ反映・実機受入した。いずれも要求時だけ起動し、画像・生成履歴の保存後に停止する。以下では本番の結果と、先行した設計・隔離試験を区別する。
+  </p>
+  <section id="production-acceptance">
+    <h2>本番反映と受入結果</h2>
+    <p>
+      2026-11-13 14:04〜14:07
+      JST、利用者の明示承認により本番へ反映した。稼働releaseを土台に画像関連57ファイルのみを適用したcommit
+      f38d716d369cf62d4601df2c0eb3a1c7fc080121を、署名付きbuilderと既存root
+      activatorで配備した。install・audit・check・coverageとproduction依存監査が成功。config
+      revisionはbeb28d13e6c1ee4931298bfa375bad3e31ca281521ce61bd3626e55649951fe5。音声・文書機能の実装とLLMのモデル定義は変更していない。
+    </p>
+    <p>
+      本番のPOST /v1/images/generationsでmodel省略H3を512角・6 stepsで14.547秒、明示Qwenを512角・8
+      stepsで18.255秒で確認した。画像decode・寸法・SHA、停止後の再取得、SQLiteに元request・実効promptが保存されていることを確認。FLUX指定は起動前400。共通画像unitはinactive・MainPID
+      0・disabled、旧FLUX
+      unitはnot-found。両画像モデルは常駐しない。FLUX重みの物理削除はしていない。
+    </p>
+    <aside>
+      <p>
+        配備時の副作用：既存activatorが同一内容のllama-swap設定を原子的に置き換え、watcherのreloadにより会話モデルOrnithのPID
+        3333621が1556616へ変わった。配備前の常駐processは10/11件を保持し、当該process内のKVは維持できなかった。モデルは同じ構成で再起動し、Gateway起動時の実推論とreadinessを通過した。画像生成試験の間は再起動後の11件すべてのPID・開始tickを保持した。隔離試験時の11件維持と、本番配備時の結果を混同しない。
+      </p>
+    </aside>
+    <p>
+      再発防止として、設定内容・owner・mode・link数が正しい場合は既存inodeを保つ条件をactivatorへ追加した。同一設定の再公開でinodeが変わらないことと、mode不正の修正、変更あり・署名拒否・rollback等を含むrelease
+      convergence試験が成功した。installed root helperには既存v2
+      profile検証を保ったままこの関数の差分だけを適用し、追加のdaemon再起動は行っていない。本体releaseの不変ファイルは変更していない。証拠は/srv/ai/data/benchmarks/h3-primary-image-api-20261113/deployment/acceptance.jsonとconfig-publication-fix.json。
+    </p>
+    <p>
+      正本Pagesの画像生成欄も本番反映済みの状態へ更新し、読み戻して確認した。旧設計・隔離試験の記録は以下に履歴として残す。
+    </p>
+  </section>
+  <section id="contract">
+    <h2>共通の利用契約</h2>
+    <p>
+      POST /v1/images/generations、Control
+      Bearer、artifactとartifacts、contentUrl、画像一覧・削除を維持する。セカンダリ専用APIや公開portは追加しない。modelとstepsは省略でき、設定のdefaultModelと選択したモデルのscheduleで決まる。
+    </p>
+    <table>
+      <caption>
+        同じAPI内のモデル選択
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">model指定</th>
+          <th scope="col">実行</th>
+          <th scope="col">steps</th>
+          <th scope="col">内部整列</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">省略</th>
+          <td>プライマリH3 Q8_0</td>
+          <td>6</td>
+          <td>64</td>
+        </tr>
+        <tr>
+          <th scope="row">minimax-h3-image</th>
+          <td>H3 Q8_0</td>
+          <td>6</td>
+          <td>64</td>
+        </tr>
+        <tr>
+          <th scope="row">qwen-image-2.1-turbo</th>
+          <td>セカンダリQwen Turbo AD-Q4_K</td>
+          <td>8</td>
+          <td>32</td>
+        </tr>
+        <tr>
+          <th scope="row">flux-3-image-klein、その他</th>
+          <td>400。起動しない</td>
+          <td>該当なし</td>
+          <td>該当なし</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      出力は各辺100〜1280、既定512角、seed既定0、WebP既定・PNG選択。内部はモデルの整列単位へ切り上げ、指定寸法に縮小する。steps指定時は選択モデルの値との一致が必要。modelなし・steps=8の旧要求はH3へ合わないため400。Qwenを意図するclientはmodelを明記する。明示選択の失敗・未準備時に別モデルへ切り替えない。
+    </p>
+    <pre><code class="language-json">{"prompt":"月明かりの図書館にいる魔法使いのアニメ絵","width":512,"height":512}</code></pre>
+    <pre><code class="language-json">{"model":"qwen-image-2.1-turbo","prompt":"月明かりの図書館にいる魔法使いのアニメ絵","width":512,"height":512}</code></pre>
+    <p>
+      3Dのprompt入力でsource.imageModelを省略した場合も同じプライマリに委譲する。下絵は768角PNG、stepsは選択モデルの既定。明示的なQwen選択を維持する。
+    </p>
+  </section>
+  <section id="runtime">
+    <h2>設定と実行経路</h2>
+    <p>
+      config/local-node/image-models.jsonをversion
+      1のdefaultModelとmodels辞書にする。各モデルはbackend、engine・重み・encoder・VAEの絶対pathとsource
+      revision、steps・sigma・CFG・整列・起動前必要メモリを持つ。runtime-variants.yamlの既定と許可一覧の一致をdaemon起動時に検査する。coreに設定・要求・履歴の契約、daemonに転送と選択結果の照合、backendに重量級排他とunit操作を置く。
+    </p>
+    <table>
+      <caption>
+        固定した本体とengine revision
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">H3</th>
+          <th scope="col">Qwen</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">本体</th>
+          <td>AtomicChat/MiniMax-H3-Image-GGUF、MiniMax-H3-Image-Q8_0.gguf</td>
+          <td>AtomicChat/Qwen-Image-2.1-Turbo-GGUF、Qwen-Image-2.1-Turbo-AD-Q4_K.gguf</td>
+        </tr>
+        <tr>
+          <th scope="row">本体revision</th>
+          <td>5da8538f0b9a7a8a0afd1ff6ed22ade4b0134094</td>
+          <td>bb25d06bc74119c12207243d68917951e6d9c232</td>
+        </tr>
+        <tr>
+          <th scope="row">engine revision</th>
+          <td>32d516c0197ed5ca31305b8575e14eb1451fad33</td>
+          <td>f89d9b13d730eabeede7314ce49dacd18d3c90c2</td>
+        </tr>
+        <tr>
+          <th scope="row">encoder</th>
+          <td>H3用Qwen3-VL-32B Q4_K_M</td>
+          <td>Qwen3-VL-8B Q8_0</td>
+        </tr>
+        <tr>
+          <th scope="row">VAE</th>
+          <td>H3 FP16</td>
+          <td>Qwen Image 2.1 BF16</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      共通workerの入口はimage-model-router.py。既存unit名larm-image-qwen21.serviceは運用互換のため維持するが、その名称で実モデルを判断しない。healthは要求受付可能を示し、この時点ではモデルをロードしない。要求で選択したモデルの資産だけを検査し、H3は検証済みsd-cli、Qwenは従来sd-server経由で生成する。CLI/HTTPの差は画像保存の内側のadapterに閉じる。
+    </p>
+    <p>
+      H3はEuler 6 steps、CFG 1、H3 sigma列、CPU RNG、16 threads、mmap、CPU parameter
+      offload、max-vram 24、diffusion/VAE Flash Attention。手動VAE tile 512は使わない。Qwenは従来8
+      stepsとsigma列を保つ。モデル本体・補助資産・build・venvはrepository外に置く。
+    </p>
+  </section>
+  <section id="lifecycle">
+    <h2>メモリ・排他・保存</h2>
+    <p>
+      両モデルとも起動直前にMemAvailable 48 GiB以上を必要とし、生成中16 GiBの安全床を守る。48
+      GiBは最大出力域を考慮した保守的な設定値であり、常に48
+      GiBを消費する意味ではない。常駐モデル・KVの解放は行わず、不足時は共通のresource_exhausted契約で返す。image・music・mesh・stable-audioは共通排他で、両画像モデルの同時ロードを許可しない。
+    </p>
+    <p>
+      生成後は共通の画像公開・SQLite保存を通り、所有するnative
+      processを停止してから成功を返す。CLIのpromptは0700の一時directory内の0600ファイルで渡し、引数や通常ログへ出さない。取消・失敗・timeoutでも選択したprocessだけを回収する。既定の900秒deadline、worker_stop_failed、競合409、未準備503を維持する。
+    </p>
+    <p>
+      GET
+      /v1/image-artifacts/{id}/generationは元request・実効prompt・本体revision・ファイル名・生成条件をモデル停止後に返す。新規生成のmodel許可schemaと履歴schemaを分け、廃止したFLUXの既存記録も読めるようにした。旧画像の未知promptを推定して保存することはしない。
+    </p>
+  </section>
+  <section id="retirement">
+    <h2>FLUXの廃止と削除方針</h2>
+    <p>
+      新規生成の許可model、別variant、catalogとOpenAPIの選択説明、polkitの操作許可からFLUXを除去した。専用provider・caption
+      upsampler・準備script・unit・専用試験もソースから削除した。移行中に旧FLUX
+      unitが動いている場合の競合検査だけは残し、外部要求を途中停止しない。
+    </p>
+    <ol>
+      <li>
+        配備時に旧FLUX
+        unitがinactiveであることを確認する。install-media-services.shはactiveなら中断し、inactiveの既存unitをdisableして既知のunitファイルだけを削除する。重みはinstallerで削除しない。
+      </li>
+      <li>
+        旧releaseによるrollbackが不要になった後、旧環境ファイル、/srv/ai/apps/flux3-image-runtime、/srv/ai/models/leejet/flux-3-image-klein-GGUF、/srv/ai/models/black-forest-labs/flux-3-image-klein-pupを、他の設定から参照されていないことを確認して削除候補にする。今回は物理削除していない。
+      </li>
+      <li>
+        旧encoderのQwen3-VL-4Bとflux2
+        VAEは他モデルとの共有の可能性があるため一括削除しない。現行設定・外部アプリの参照と共有cacheを確認したものだけ個別に整理する。
+      </li>
+      <li>
+        /srv/ai/data/generated/images、generation.sqlite3、過去の比較画像・受入記録はモデル廃止を理由に削除しない。履歴資料は旧時点の証拠として残す。
+      </li>
+    </ol>
+  </section>
+  <section id="acceptance">
+    <h2>配備前の検証記録</h2>
+    <p>
+      固定試験ではH3既定・Qwen選択・設定に従う既定変更、誤stepsとFLUX拒否、資産欠落時の無起動、失敗・取消・timeout時の停止、応答metadata照合、履歴と旧FLUX記録の読み取りを確認する。生成受入は既存residentを維持し、sourceの同じ公開route実装から隔離loopback
+      workerを使う。証拠は/srv/ai/data/benchmarks/h3-primary-image-api-20261113/。本番port
+      9810への配備とconsumer画面からの受入は未実施。
+    </p>
+    <p>
+      隔離実機受入は3要求すべて成功。model省略H3の512角12.993秒、明示Qwenの512角14.512秒、明示H3の301×257
+      PNGは8.782秒。各要求の保存画像SHA・元request・実効promptと停止を確認。11件の既存resident
+      PIDと開始tickは前後一致。H3の512角でMemAvailable低下21.11 GiB、Qwenは16.90 GiB、観測最少60.29
+      GiB。モデル単体の専用メモリではなくホスト全体の差分であり、入力・cache状態に依存する。
+    </p>
+    <p>
+      bun run checkの全gateが成功。主試験1169 pass・11 skip、配備試験90
+      passとshell/Pythonの運用試験も成功した。Pillowを持つ既存venvで共通native
+      workerの15試験が成功。別変更を含まないHEAD基準の画像関連候補もrepository外へ切り出し、型検査と175件の対象試験が成功した。候補とimage-changes.patchは受入証拠directoryに保存した。これは署名・配備済みreleaseではない。
+    </p>
+    <dl>
+      <dt>確認日</dt>
+      <dd>2026-11-13 JST</dd>
+      <dt>source基準</dt>
+      <dd>
+        ad375c68dffeeedcded438debfccab90d7fbc00a＋本作業と既存の未コミット変更。commit済みreleaseではない。
+      </dd>
+      <dt>稼働release</dt>
+      <dd>
+        f860294ba28d7e45990732fe343fbe230f1a973f。稼働releaseのファイルとunitは今回変更していない。
+      </dd>
+      <dt>作業ソースのcatalog revision</dt>
+      <dd>
+        beb28d13e6c1ee4931298bfa375bad3e31ca281521ce61bd3626e55649951fe5。image-models.jsonの実行定義は別ファイルで、engineと本体revisionは上表を参照。
+      </dd>
+      <dt>稼働catalog revision</dt>
+      <dd>73bfa004e4f37de8a989a756b5464a99b3d8143f13d907fb6e9364a2de74debf。</dd>
+    </dl>
+    <p>
+      全体コンセプトとモデル一覧の正本Pagesにも、ソース実装と稼働releaseの違いを明記して同期し、読み戻して確認した。HTMLは保管資料とし、利用者への説明は会話内で行う。
+    </p>
+    <ul>
+      <li>
+        <a href="./minimax-h3-image-vs-qwen21-turbo-2026-11-12.html">H3量子化と過去の実機比較</a>
+      </li>
+      <li><a href="./image-generation-history.html">promptのSQLite保存契約</a></li>
+      <li><a href="./image-model-selection-flux3-2026-10-31.html">旧FLUX選択構造の履歴</a></li>
+    </ul>
+  </section>
+</article>

@@ -1,5 +1,6 @@
 import { resourceErrorFields } from "./resource-errors";
 import { z } from "zod";
+import { imageModelIdSchema } from "./image-model-config";
 
 export const meshIdSchema = z.string().regex(/^mesh_[a-f0-9]{32}$/);
 export const meshJobIdSchema = z.string().regex(/^meshjob_[a-f0-9]{32}$/);
@@ -10,7 +11,7 @@ export const meshGenerationRequestSchema = z.object({
   source: z.discriminatedUnion("type", [
     z.object({ type: z.literal("image-artifact"), id: z.string().regex(/^image_[a-f0-9]{32}$/) }).strict(),
     z.object({ type: z.literal("prompt"), prompt: z.string().trim().min(1).max(8192),
-      imageModel: z.literal("qwen-image-2.1-turbo").default("qwen-image-2.1-turbo"),
+      imageModel: imageModelIdSchema.optional(),
       imageSeed: z.number().int().min(0).max(2147483647).default(42) }).strict(),
   ]),
   title: z.string().trim().min(1).max(256).default("3D asset"),

@@ -22,6 +22,61 @@
         </tr>
       </thead>
       <tbody>
+        <tr data-kind="contract" data-state="current" data-domain="h3-primary-image-service">
+          <th scope="row">
+            <a href="./h3-primary-qwen-secondary-image-service-2026-11-13.html"
+              >H3プライマリ・QwenセカンダリとFLUX廃止</a
+            >
+          </th>
+          <td>
+            既存APIを共用し、FLUXの新規選択を外すための変更点と互換性。
+            <small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>h3-primary-image-service</code></small
+            >
+          </td>
+          <td>
+            2026-11-13、f38d716d369cへ本番反映。H3/Qwenの生成・履歴・停止を受入。配備時の会話モデル1件再起動と再発防止を記録。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="image-generation-history">
+          <th scope="row">
+            <a href="./image-generation-history.html">画像生成promptのSQLite保存と取得</a>
+          </th>
+          <td>
+            画像IDと元request・実効prompt・生成条件を結び、旧画像の記録なしと区別する。
+            <small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>image-generation-history</code></small
+            >
+          </td>
+          <td>実装・対象試験済み。稼働反映は未実施。</td>
+        </tr>
+        <tr
+          data-kind="research"
+          data-state="current"
+          data-domain="minimax-h3-image-qwen21-comparison"
+        >
+          <th scope="row">
+            <a href="./minimax-h3-image-vs-qwen21-turbo-2026-11-12.html"
+              >MiniMax-H3-ImageとQwen Turboの量子化・画質・メモリ・速度比較</a
+            >
+          </th>
+          <td>
+            GGUF、W4A8、NVFP4、FP8のcomponent別容量、AMD HIP対応、公開速度と8060S過去実測の条件。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>minimax-h3-image-qwen21-comparison</code></small
+            >
+          </td>
+          <td>
+            2026-11-12調査・実機追試。H3 Q8＋専用encoder Q4で1024角27.88秒、2048角110.33秒。
+            保存promptによる512角10件は中央値12.23秒。常駐PIDを保持し、Qwenの過去画像と比較。配備は行っていない。
+          </td>
+        </tr>
         <tr data-kind="evidence" data-state="proposed" data-domain="eumenes-router-provider">
           <th scope="row">
             <a href="./eumenes-router-provider-evaluation-2026-11-02.html"
@@ -219,7 +274,15 @@
           </td>
           <td>2026-10-31観測。修正は作業tree、常駐変更・実配備・3D完了は未実施。</td>
         </tr>
-        <tr data-kind="contract" data-state="current" data-domain="image-model-selection">
+        <tr
+          data-kind="contract"
+          data-state="historical"
+          data-domain="image-model-selection"
+          data-successor="h3-primary-qwen-secondary-image-service-2026-11-13.html"
+          data-audit="point-in-time"
+          data-observed-on="2026-11-13"
+          data-target-revision="ad375c68dffeeedcded438debfccab90d7fbc00a"
+        >
           <th scope="row">
             <a href="./image-model-selection-flux3-2026-10-31.html"
               >画像APIのモデル選択とFLUX 3起動</a
@@ -229,11 +292,20 @@
             model指定、専用schedule、補完LLM、重量級排他、未設定応答と配置条件。
             <small
               >分類: <code>contract</code> · 状態:
-              <code>current</code> · 正本領域:
+              <code>historical</code> · 正本領域:
               <code>image-model-selection</code></small
             >
           </td>
-          <td>2026-10-31ソース実装。重み未配置、本番未配備。</td>
+          <td>
+            2026-10-31の旧構成。後継:
+            <a href="./h3-primary-qwen-secondary-image-service-2026-11-13.html" rel="successor"
+              >H3/Qwen構成とFLUX廃止</a
+            >。
+            <small data-audit-summary="true"
+              >2026-11-13、対象revision
+              ad375c68dffeeedcded438debfccab90d7fbc00aの旧構成を確認。</small
+            >
+          </td>
         </tr>
         <tr data-kind="research" data-state="current" data-domain="flux3-qwen21-comparison">
           <th scope="row">
@@ -1364,6 +1436,63 @@
             JST。承認済み声を標準日本語TTSへ配備。実APIのPCM一致とVOICEVOX停止を確認。consumerは再接続して試用する。
           </td>
         </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="audio8-feminine-voice">
+          <th scope="row">
+            <a href="./audio8-feminine-voice-2026-11-07.html"
+              >Audio8の追加女性声とeumenesの声選択</a
+            >
+          </th>
+          <td>
+            同じ会話Profileで選べる女性voice、参照bankの検証、presentationを定義する。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>audio8-feminine-voice</code></small
+            >
+          </td>
+          <td>
+            2026-11-07
+            JST。Cの1.35倍速を配備。実Connectionの女性WAV／PCM、旧声の一致とeumenesの一覧契約を検証。利用環境の画面操作は未確認。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="audio8-tts-speed-options">
+          <th scope="row">
+            <a href="./audio8-tts-speed-options-2026-11-12.html"
+              >Audio8 TTSの追加高速化候補とVOICEVOXへの復帰判断</a
+            >
+          </th>
+          <td>
+            公式の追加最適化とAMD環境の適用条件を照合し、現在の声を維持する候補と復帰判断を整理する。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>audio8-tts-speed-options</code></small
+            >
+          </td>
+          <td>
+            2026-11-12 JST。AMD
+            Attentionの設定だけを検証・反映。Warm時の大幅な短縮は確認できず、出力射影削減は利用者の指示で不採用。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="audio8-tts-latency">
+          <th scope="row">
+            <a href="./audio8-tts-latency-investigation-2026-11-07.html"
+              >Audio8日本語TTSの生成遅延と高速化余地の実機調査</a
+            >
+          </th>
+          <td>
+            Profileから実Providerを追い、HTTPと段階別時間、同一モデルでの事前計算・GPU
+            graph・候補削減・compileを比較する。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>audio8-tts-latency</code></small
+            >
+          </td>
+          <td>
+            2026-11-07
+            JST。カスタム声の同文試聴後に高速版を本番反映。28文字約4.5秒・63文字約9.1秒と、試聴済みWAVの一致を実Connectionで検証。
+          </td>
+        </tr>
         <tr
           data-kind="evidence"
           data-state="current"
@@ -2170,6 +2299,19 @@
             7f79874707ba359ced233ff6f355636fa7e20d5eの調査に基づく提案。新backendと実機受入は未実施。
           </td>
         </tr>
+        <tr data-kind="contract" data-state="current" data-domain="docling-files-api">
+          <th scope="row"><a href="./docling-files-api.html">Docling停止中の文書ファイルAPI</a></th>
+          <td>
+            WikiFilesと共有ロック、ETag条件付き保存、応答喪失時の照合、旧Wiki API集約。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>docling-files-api</code></small
+            >
+          </td>
+          <td>
+            2026-11-07、本番配備と停止中の保存受入に成功。通常起動時の索引同期も別枠で受入済み。Eumenes画面からの操作は未確認。
+          </td>
+        </tr>
         <tr
           data-kind="evidence"
           data-state="current"
@@ -2459,6 +2601,34 @@
               >観測 2026-09-16 · target revision da0566cc94114efd610186d8d91d6ac356918603</small
             >
             <span data-successor-note="後継文書なし">後継文書なし</span>
+          </td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="historical"
+          data-domain="larm-capability-inventory"
+          data-successor="none"
+          data-audit="point-in-time"
+          data-observed-on="2026-11-03"
+          data-target-revision="bd5db2455d68671acbf46418713eaa0e95cfd7a7"
+        >
+          <th scope="row">
+            <a href="./larm-capability-inventory-2026-11-03.html"
+              >LARMの提供能力とオンデマンドサービス一覧</a
+            >
+          </th>
+          <td>
+            公開Profile、モデル、35 runtime、メディア・計算・Local
+            Serviceの横断棚卸とPage継続保守。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>historical</code> · 正本領域:
+              <code>larm-capability-inventory</code></small
+            >
+          </td>
+          <td>
+            26 Profile、17公開alias、Local Service 4件。<small data-audit-summary="true"
+              >観測 2026-11-03 · target revision bd5db2455d68671acbf46418713eaa0e95cfd7a7</small
+            ><span data-successor-note="後継文書なし">後継文書なし</span>
           </td>
         </tr>
         <tr data-kind="contract" data-state="current" data-domain="public-api">
@@ -4068,6 +4238,20 @@
             <code>current</code> · 正本領域:
             <code>media-on-demand-delivery</code>。2026-10-06の配備・検証結果。
           </td>
+        </tr>
+        <tr data-kind="evidence" data-state="implemented" data-domain="mirage-poc-evaluation">
+          <th scope="row">
+            <a href="./mirage-poc-evaluation-2026-11-09.html">Mirage CPU PoCと既存VLM比較</a>
+          </th>
+          <td>
+            公式SDKの独立実装と実機の認識・Decision・遅延評価
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>implemented</code> · 正本領域:
+              <code>mirage-poc-evaluation</code></small
+            >
+          </td>
+          <td>2026-11-09の実測記録。本番統合前の探索評価。</td>
         </tr>
       </tbody>
     </table>

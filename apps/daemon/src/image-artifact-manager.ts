@@ -5,12 +5,14 @@ import {
   storedImageArtifactMetadataSchema,
   type ImageArtifact,
   type ImageArtifactList,
+  type ImageArtifactGeneration,
   type StoredImageArtifactMetadata,
 } from "@larm/core";
 import {
   GeneratedImageArtifactRetention,
   type GeneratedImagePruneResult,
 } from "@larm/backends";
+import { ImageGenerationHistoryError, ImageGenerationStore } from "./image-generation-store";
 
 const MAX_METADATA_BYTES = 64 * 1024;
 
@@ -24,6 +26,7 @@ export type ImageArtifactContent = {
 
 export class ImageArtifactManager {
   private readonly retention: GeneratedImageArtifactRetention;
+  private readonly history: ImageGenerationStore;
   private timer?: ReturnType<typeof setInterval>;
   private operationTail: Promise<void> = Promise.resolve();
 
@@ -35,6 +38,7 @@ export class ImageArtifactManager {
       pruneIntervalMs?: number;
     } = {},
   ) {
+    this.history = new ImageGenerationStore(artifactRoot);
     this.retention = new GeneratedImageArtifactRetention({
       artifactRoot,
       maxBytes: options.maxBytes,
@@ -54,7 +58,14 @@ export class ImageArtifactManager {
 
   async initialize(): Promise<GeneratedImagePruneResult> {
     await mkdir(this.artifactRoot, { recursive: true, mode: 0o700 });
-    return await this.prune();
+    try { return await this.prune(); }
+    catch (error) {
+      if (!(error instanceof ImageGenerationHistoryError)) throw error;
+      console.warn("image generation history unavailable; saved images retained and pruning deferred");
+      const stored = await this.retention.list();
+      return { removedArtifactIds: [], remainingArtifacts: stored.length,
+        remainingBytes: stored.reduce((sum, item) => sum + item.bytes, 0) };
+    }
   }
 
   close(): void {
@@ -64,7 +75,10 @@ export class ImageArtifactManager {
 
   async prune(requiredBytes = 0, protectedArtifactIds = new Set<string>()): Promise<GeneratedImagePruneResult> {
     return await this.serialized(async () =>
-      await this.retention.prune(requiredBytes, protectedArtifactIds)
+      await this.history.withRemoval(
+        () => this.retention.prune(requiredBytes, protectedArtifactIds),
+        (result) => result.removedArtifactIds,
+      )
     );
   }
 
@@ -119,6 +133,17 @@ export class ImageArtifactManager {
     });
   }
 
+  async generation(artifactId: string): Promise<ImageArtifactGeneration | undefined> {
+    return this.serialized(async () => {
+      const stored = (await this.retention.list()).find((item) => item.artifactId === artifactId);
+      if (!stored) return undefined;
+      const metadata = await this.readMetadata(stored.directory, artifactId);
+      if (!metadata) return undefined;
+      const generation = this.history.get(this.publicArtifact(metadata));
+      return { artifactId, generation };
+    });
+  }
+
   async copyForMesh(artifactId: string): Promise<{ data: Buffer; mimeType: "image/png" | "image/webp" } | undefined> {
     return this.serialized(async () => {
       const item = (await this.retention.list()).find((v) => v.artifactId === artifactId);
@@ -135,7 +160,9 @@ export class ImageArtifactManager {
   }
 
   async delete(artifactId: string): Promise<boolean> {
-    return await this.serialized(async () => await this.retention.remove(artifactId));
+    return await this.serialized(() => this.history.withRemoval(
+      () => this.retention.remove(artifactId), () => [artifactId],
+    ));
   }
 
   /** Import admission never evicts another image to make room. */

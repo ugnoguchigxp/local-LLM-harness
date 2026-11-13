@@ -248,14 +248,18 @@ deploy/local-node/scripts/runtime-variant.sh stop image
 ```
 
 musicはACE-Stepをloopback port 8090へ起動し、LARMの`/v1/music/*` APIから利用します。imageは
-Qwen-Image 2.1をloopback port 8091へ起動し、GPU denoiseとCPU FP32 VAE decodeを行います。
+共通workerをloopback port 8091へ起動します。`image-models.json`の既定はH3 Q8_0（6 steps）、
+`model=qwen-image-2.1-turbo`で既存Qwen Turbo AD-Q4_K（8 steps）を同じ画像APIから明示選択します。
+H3は検証済みsd-cli、Qwenはsd-serverを内部で起動し、生成後に停止します。FLUXは廃止しました。
 生成物は`/srv/ai/data/generated/images`へ書き、LARMの認証付き`/v1/image-artifacts/*`から取得します。
-起動scriptは反対側のVariantを停止し、Variant予約に加えて16 GiBの`MemAvailable` floorを要求します。
+起動scriptは稼働中の別Variantとの競合を拒否します。画像はnative起動直前に48 GiB以上の
+`MemAvailable`を確認し、生成中は16 GiBの安全床を守ります。既存の常駐モデルを解放しません。
 両unitはinstall後もdisabledで、明示起動されるまでmemoryを消費しません。
 `SAAA-w-Image`と`SAAA-w-music`のConnection作成だけでは、これらのunitは起動しません。
 `POST /v1/images/generations`と`POST /v1/music/generations`が対応unitを起動します。
 画像は同期応答、楽曲は非同期jobです。画像生成物は`/v1/image-artifacts/*`から取得します。
-実機でのcold起動、競合、生成、idle停止はデプロイ後に確認してください。
+この変更のソース・隔離実機受入と本番配備を区別します。移行条件、旧clientのsteps指定、
+FLUX資産の削除方針は[H3プライマリ画像生成](../../specs/h3-primary-qwen-secondary-image-service-2026-11-13.html)を参照してください。
 
 Personal State製品contractは別gateです。systemd unitは
 `LARM_PERSONAL_STATE_ENABLED=false`と`LARM_PERSONAL_STATE_JOURNAL_ROOT=/var/lib/larm/personal-state`を
@@ -496,6 +500,11 @@ explicitly if that compensation is incomplete.
 Audio8 は warm 最低数 1、VOICEVOX は 0、両方とも解放後の待機時間 0 です。
 `tts-voicevox` は元の VOICEVOX を明示選択する復帰用プロファイルとして残します。
 Audio8 はユーザーサービス、内部待受先は 127.0.0.1:8097 です。
+gfx1151 では `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1` で memory-efficient Attention を有効にします。
+計算経路変更前の生成用コンパイルキャッシュを再利用しないよう、
+`TORCHINDUCTOR_CACHE_DIR=/srv/ai/cache/audio8-tts/inductor-aotriton-gfx1151` を使います。
+モデル・codec・参照 codes は起動時にメモリへ読み込みますが、計算のコンパイルと初回準備は
+最初の明示的な合成時に行います。health や claim は合成を行いません。
 
 準備済みの Audio8 モデルと検証済み ROCm 環境があるホストでは、
 `bash deploy/local-node/scripts/prepare-audio8-runtime.sh` で独立した実行環境と参照声を準備できます。
@@ -509,13 +518,19 @@ Audio8 は 150 文字までです。voice 省略時は `audio8-ja-butler-v1` を
 （160 Hz +4.5 dB、300 Hz +2.5 dB）、各段の音量調整を含む固定presetです。
 `speed=1` はこの選択した声のpresetをそのまま使う意味で、1.43を再度掛けません。
 `audio8-ja-01`／`audio8-ja-02` も明示選択でき、この2声は従来どおり後処理なしです。
+女性声 `audio8-ja-feminine-clear-v1`（Audio8 女性・透明感・1.35倍速）も明示選択できます。
+女性声には音程を変えない1.35倍のテンポと音量調整を適用します。低音EQは使わず、既定声は執事のままです。
+声一覧は女性声を `feminine`、執事を `masculine` として返します。
+eumenesでは会話Profileを変えずに「声」の選択欄から選びます。
 `/health` は `default_voice`、`default_output_preset`、`default_output_processing` を返します。
 
 公開する調整は引き続き speed=1、pitch_scale=0、intonation_scale=1 に限定します。
 未対応の調整や stream=true は明示的に拒否します。既定声の後処理には FFmpeg の
 atempo／equalizer が必要です。準備コマンドはこの依存と固定参照のchecksumを確認し、
-`/srv/ai/models/Edge0/audio8-ja-voices-v2` に参照bankを作成します。元のbankは保持します。
+`/srv/ai/models/Edge0/audio8-ja-voices-v4` に参照bankを作成します。元のbankは保持します。
 参照07の元試聴ディレクトリを移した場合は `AUDIO8_SELECTED_VOICE_SAMPLES` で指定します。
+女性声の準備済みbankを移した場合は `AUDIO8_FEMININE_VOICE_BANK` で指定します。
+準備コマンドは音声生成を行わず、各参照の固定transcriptとchecksumを検証して取り込みます。
 
 正式な LARM リリースへ組み込む際の増分登録は `install-audio8-service.sh` で行えますが、
 LARM daemon と同じユーザーで実行します。この登録はサービスの有効化・起動を行いません。

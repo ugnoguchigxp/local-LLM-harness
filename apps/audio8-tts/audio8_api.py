@@ -23,6 +23,8 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from scipy.signal import resample_poly
 
+from audio8_optimization import Audio8Optimization, CompilationUnavailable
+
 MODEL = "audio8-tts-realistic-0.6b"
 REVISION = "1e857568bfd4f02931aca3988ee773a44d2d26d3"
 SAMPLE_RATE = 24000
@@ -36,8 +38,9 @@ CONTROLS = {
     "pitch_scale": {"minimum": 0, "maximum": 0, "default": 0},
     "intonation_scale": {"minimum": 1, "maximum": 1, "default": 1},
 }
-DEFAULT_VOICE_MANIFEST = "/srv/ai/models/Edge0/audio8-ja-voices-v2/manifest.json"
+DEFAULT_VOICE_MANIFEST = "/srv/ai/models/Edge0/audio8-ja-voices-v4/manifest.json"
 APPROVED_OUTPUT_PRESET = "butler-chest-speed143-v1"
+FEMININE_OUTPUT_PRESET = "feminine-clear-speed135-v1"
 OUTPUT_PRESETS = {
     APPROVED_OUTPUT_PRESET: {
         "tempo": 1.43,
@@ -48,6 +51,7 @@ OUTPUT_PRESETS = {
         "rms": 0.08,
         "peak": 0.95,
     },
+    FEMININE_OUTPUT_PRESET: {"tempo": 1.35, "chest_eq": [], "rms": 0.08, "peak": 0.95},
 }
 
 
@@ -93,6 +97,8 @@ def read_voices(manifest_path: Path, expected_manifest: dict | None = None) -> d
         preset_id = v.get("output_preset")
         if preset_id is not None and (not isinstance(preset_id, str) or preset_id not in OUTPUT_PRESETS):
             raise RuntimeError("unknown voice output preset")
+        if v.get("voice_presentation", "unspecified") not in ("masculine", "feminine", "androgynous", "unspecified"):
+            raise RuntimeError("unknown voice presentation")
         path = checked_file(manifest_path.parent, v["file"], v["bytes"], v["sha256"])
         codes = np.load(path, allow_pickle=False)
         if codes.ndim != 2 or codes.shape[0] != 10 or not 0 < codes.shape[1] <= 320:
@@ -115,6 +121,9 @@ def load_model(root: Path):
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     os.environ.setdefault("MIOPEN_FIND_MODE", "FAST")
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+    cache = Path(os.getenv("XDG_CACHE_HOME", "/srv/ai/cache")) / "audio8-tts"
+    os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(cache / "inductor"))
+    os.environ.setdefault("TRITON_CACHE_DIR", str(cache / "triton"))
     import torch
     from transformers import AutoModel, AutoProcessor
 
@@ -143,6 +152,8 @@ class Audio8Engine:
         if any(v.get("output_preset") for v in self.voices.values()) and shutil.which("ffmpeg") is None:
             raise RuntimeError("The selected Audio8 voice requires FFmpeg")
         self.torch, self.processor, self.model = load_model(root)
+        self.optimization = Audio8Optimization(self.torch, self.model,
+                                               os.getenv("AUDIO8_INFERENCE_MODE", "compiled"))
 
     def generate(self, text: str, voice: str, cancel: threading.Event, deadline: float):
         from transformers import StoppingCriteria, StoppingCriteriaList
@@ -160,10 +171,7 @@ class Audio8Engine:
         inputs = {key: value.to("cuda") for key, value in inputs.items()}
         try:
             with torch.inference_mode():
-                output = self.model.generate(**inputs, max_new_tokens=MAX_FRAMES, temperature=0.8,
-                                            top_p=0.95, top_k=50, do_sample=True,
-                                            return_dict_in_generate=True,
-                                            stopping_criteria=StoppingCriteriaList([Stop()]))
+                output = self._generate_codes(inputs, StoppingCriteriaList([Stop()]), cancel, deadline)
                 if cancel.is_set() or time.monotonic() >= deadline:
                     raise GenerationStopped()
                 if not bool(output.finished[0]):
@@ -176,6 +184,21 @@ class Audio8Engine:
         finally:
             # Cancellation cannot release the slot while a codec kernel is still running.
             torch.cuda.synchronize()
+
+    def _generate_codes(self, inputs, criteria, cancel, deadline):
+        options = dict(max_new_tokens=MAX_FRAMES, temperature=0.8, top_p=0.95, top_k=50,
+                       do_sample=True, return_dict_in_generate=True, stopping_criteria=criteria)
+        try:
+            return self.model.generate(**inputs, **options)
+        except CompilationUnavailable:
+            self.optimization.disable_compile()
+            if cancel.is_set() or time.monotonic() >= deadline:
+                raise GenerationStopped()
+            # Retry the whole utterance with fresh caches and the same reference/RNG.
+            # Partial frames from the failed attempt never reach the client.
+            self.torch.manual_seed(42)
+            self.torch.cuda.manual_seed_all(42)
+            return self.model.generate(**inputs, **options)
 
 
 def check_processing_deadline(cancel, deadline):
@@ -233,8 +256,10 @@ def apply_output_preset(pcm: bytes, preset_id: str, cancel=None, deadline=None) 
         f'equalizer=frequency={eq["frequency_hz"]}:width_type=q:width={eq["q"]}:gain={eq["gain_db"]}'
         for eq in preset["chest_eq"]
     )
-    data = filter_pcm(pcm, filters, cancel, deadline)
-    return normalized_pcm(data, preset)
+    if filters:
+        data = filter_pcm(pcm, filters, cancel, deadline)
+        pcm = normalized_pcm(data, preset)
+    return pcm
 
 
 def encode_audio(audio, rate: int, response_format: str, *, output_preset=None,
@@ -373,7 +398,8 @@ def create_app(engine_factory=Audio8Engine, deadline_seconds: float = 90.0):
         instance = engine()
         return {"default_voice": instance.default_voice, "voices": [{
             "id": v["id"], "name": v["id"], "display_name": v["display_name"],
-            "language": "ja", "voice_presentation": "unspecified", "styles": [], "capabilities": CONTROLS,
+            "language": "ja", "voice_presentation": v.get("voice_presentation", "unspecified"),
+            "styles": [], "capabilities": CONTROLS,
         } for v in instance.voices.values()]}
 
     @app.post("/v1/audio/speech")

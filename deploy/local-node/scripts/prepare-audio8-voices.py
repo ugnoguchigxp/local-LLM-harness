@@ -15,6 +15,8 @@ def main():
     parser.add_argument('--samples', type=Path, required=True)
     parser.add_argument('--selected-samples', type=Path,
         default=Path('/srv/ai/results/larm/tts/2026-11-01-audio8-dry-husky-tone-speed143'))
+    parser.add_argument('--reference-bank', type=Path, action='append', default=[],
+        help='Additional prepared bank directory; may be repeated. All assets remain checksum-pinned.')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[3]
@@ -23,12 +25,20 @@ def main():
         parser.error('Voice assets must be outside the source repository')
     manifest = json.loads((repo/'apps/audio8-tts/voice-manifest.json').read_text())
     env = json.loads((args.samples/'environment.json').read_text())
-    source_bank = json.loads((args.selected_samples/'voice-bank-v1/manifest.json').read_text())
-    if env['revision'] != REVISION or source_bank['model_revision'] != REVISION or manifest['model_revision'] != REVISION:
+    if env['revision'] != REVISION or manifest['model_revision'] != REVISION:
         parser.error('Reference samples belong to a different Audio8 revision')
     corpus = {r['id']: r for r in json.loads((args.samples/'corpus.json').read_text())}
     metrics = {r['id']: r for r in map(json.loads, (args.samples/'metrics.jsonl').read_text().splitlines())}
-    selected = {r['source_case']: r for r in source_bank['voices']}
+    selected = {}
+    for bank_path in [args.selected_samples/'voice-bank-v1', *args.reference_bank]:
+        source_bank = json.loads((bank_path/'manifest.json').read_text())
+        if source_bank['model_revision'] != REVISION:
+            parser.error('Reference bank belongs to a different Audio8 revision')
+        for source in source_bank['voices']:
+            case = source['source_case']
+            if case in selected or case in metrics:
+                parser.error(f'Duplicate reference source: {case}')
+            selected[case] = (source, bank_path)
     assets = []
     for voice in manifest['voices']:
         case = voice['source_case']
@@ -41,10 +51,10 @@ def main():
                 codes = codes[0]
             codes = codes[:, :record['frames']]
         elif case in selected:
-            source = selected[case]
+            source, bank_path = selected[case]
             if source['reference_text'] != voice['reference_text'] or Path(source['file']).name != source['file']:
                 parser.error('Selected reference differs from the pinned transcript or path')
-            path = args.selected_samples/'voice-bank-v1'/source['file']
+            path = bank_path/source['file']
             if path.is_symlink():
                 parser.error('Selected reference must not be a symlink')
             data = path.read_bytes()

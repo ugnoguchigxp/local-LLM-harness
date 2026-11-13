@@ -49,13 +49,14 @@ await postControlJson(mesh.url, {
   resolution: 512, seed: 42, title, tags
 }, { "Idempotency-Key": savedUuid });</code></pre>
     <p>
-      source.imageModelはprompt入力のときだけ使用し、同じcatalogのmedia.image.generateサービスのmodelを指定する。現在の広告値は3Dがtrellis2-4b、画像がqwen-image-2.1-turboで、実際のrequest
+      source.imageModelはprompt入力のときだけ使用し、同じcatalogのmedia.image.generateサービスのmodelを指定する。2026-11-13の作業ソースの広告値は3Dがtrellis2-4b、画像がminimax-h3-imageで、実際のrequest
       schemaが両値を受理することを試験する。既存image-artifactを入力する場合、sourceはtypeとidだけにする。
     </p>
     <p>
       descriptionには512固定、3Dは12
       steps固定でstepsフィールドを送らないこと、画像IDまたはprompt入力、PNG/WebP・20
-      MiB・最大4096px、URL・ホストパス・直接upload非対応、Qwen画像は768角・8 steps・PNG、Control
+      MiB・最大4096px、URL・ホストパス・直接upload非対応、下絵は768角・PNGで、imageModel省略時は画像サービスのプライマリH3（6
+      steps）、Qwen明示選択時は8 steps、Control
       Bearerと再送キーが必要、接続取得不要、job追跡と保存後停止を記載する。
     </p>
     <p>

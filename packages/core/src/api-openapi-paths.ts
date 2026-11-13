@@ -7,6 +7,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
   for (const [method, path, operationId] of API_OPERATIONS) {
     const successSchema = SUCCESS_SCHEMA_BY_OPERATION[operationId];
     const requestSchema = (() => {
+      if (operationId === "writeDoclingDocument") return "DoclingDocumentWrite";
       if (operationId === "drainAdmission") return "AdmissionDrainRequest";
       if (operationId === "createComputeJob") return "ComputeRequest";
       if (operationId === "ensureLocalService") return "LocalServiceLeaseRequest";
@@ -143,6 +144,10 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       : undefined;
     const success = {
       description: "Success",
+      ...(path.startsWith("/v1/docling/documents/") ? { headers: {
+        ETag: { description: "Strong validator covering the complete article record; send unchanged as If-Match",
+          schema: { type: "string", pattern: '^"[a-f0-9]{64}"$' } },
+      } } : {}),
       ...(successContent && !["releaseLocalServiceLease", "stopLocalService"].includes(operationId) ? { content: successContent } : {}),
       ...(activityHeaders ? { headers: activityHeaders } : {}),
     };
@@ -160,8 +165,10 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       } : {}),
       ...(operationId === "countChatInputTokens" ? {
         description: "Count the complete claimed LLM Chat Completions input, including template, tools, history and image embeddings, without running inference or retaining the payload. Use the same Provider bearer and model as inference. Returns fits=false for a context budget excess; generation rechecks the budget. This is not an inference reservation or an idempotency receipt. Context views and generation-attempt headers are not accepted; supply the complete messages.",
+      } : operationId === "getImageArtifactGeneration" ? {
+        description: "Retrieve the saved generation request and effective inference prompt/parameters for an existing image, without starting a model. Control Bearer required. generation=null means no recorded prompt (legacy or imported image); it is never inferred from pixels. Unknown image returns 404. Corrupt or unavailable SQLite history returns 503 image_generation_history_unavailable. Images are published only after their generation record is committed. Image deletion and pool pruning remove the corresponding history. Response is private, no-store.",
       } : operationId === "createImageGeneration" ? {
-        description: "Synchronous on-demand image generation. Omitted model selects qwen-image-2.1-turbo (8 steps); model=flux-3-image-klein selects the optional FLUX worker (16 steps, automatic local caption expansion). An unavailable FLUX worker returns 503 image_model_unavailable without starting Qwen. Defaults: 512x512, seed 0, WebP. Width and height independently accept any integer from 100 through 1280. Generation rounds each axis up to model alignment (Qwen: 32, FLUX: 16) and resizes to the exact requested output dimensions; PNG is optional. Control starts and loads the selected model, stores the artifact, and stops the worker before returning 200. Explicit model selection never falls back to a different model. steps, when present, must match the selected model. Read artifacts[0] or artifact; contentUrl is relative to Control and remains available after worker shutdown. Discover this service from the catalog and call with the Control bearer; Agent Connection creation, readiness polling, renewal and Provider credentials are not required. Connection status and providers[].readiness describe the selected Providers, not this service. A media conflict returns 409 media_variant_busy. Worker startup failure returns 503 image_generation_failed; image startup health polling is limited to 60 seconds by default and detects a worker exit immediately, with bounded control lock and cleanup time in addition. The generation deadline is 900 seconds; expiration returns 504 image_generation_timeout after cleanup. Shutdown failure returns 503 worker_stop_failed. Cold startup is included in request latency; do not automatically resubmit POST.",
+        description: "Synchronous on-demand image generation. Omitted model selects the configured primary (local-node: minimax-h3-image, 6 steps); model=qwen-image-2.1-turbo explicitly selects the secondary (8 steps) on this same endpoint. FLUX is retired and rejected. An unavailable selected model returns 503 image_model_unavailable. Defaults: 512x512, seed 0, WebP. Width and height independently accept any integer from 100 through 1280. Generation rounds each axis up to model alignment (H3: 64, Qwen: 32) and resizes to the exact requested output dimensions; PNG is optional. Control starts and loads the selected model, stores the artifact, and stops the worker before returning 200. Explicit model selection never falls back to a different model. steps, when present, must match the selected model. Read artifacts[0] or artifact; contentUrl is relative to Control and remains available after worker shutdown. Discover this service from the catalog and call with the Control bearer; Agent Connection creation, readiness polling, renewal and Provider credentials are not required. Connection status and providers[].readiness describe the selected Providers, not this service. A media conflict returns 409 media_variant_busy. Worker startup failure returns 503 image_generation_failed; image startup health polling is limited to 60 seconds by default and detects a worker exit immediately, with bounded control lock and cleanup time in addition. The generation deadline is 900 seconds; expiration returns 504 image_generation_timeout after cleanup. Shutdown failure returns 503 worker_stop_failed. Cold startup is included in request latency; do not automatically resubmit POST.",
       } : operationId === "createMusicGeneration" ? {
         description: "Returns a 202 job. instrumental=true selects Stable Audio Small Music; instrumental=false (legacy default) or lyrics selects ACE-Step Normal. task=sound-effect or model=stable-audio-3-small-sfx selects Stable Audio Small SFX. model=auto and legacy ACE aliases use task routing; XL is unavailable. Stable musical controls are prompt hints. durationSeconds accepts fractional seconds: Stable Music/SFX 1 through 120, ACE-Step 1 through 600. Omitted durations default to 120 for instrumental music, 5 for sound effects, and 180 for vocals; explicit values are never shortened. An explicit Stable Music model defaults to instrumental unless instrumental=false is supplied, which is rejected. GET /v1/music/providers includes per-model task, default duration and duration limits. Completed tracks are stored indefinitely by default and listed or searched at GET /v1/music/tracks. Default output is Ogg Opus at a target 128 kbps with variable bitrate (VBR) and 48 kHz; mp3, wav, and flac remain explicit options. Opus is encoded from ACE-Step temporary float32 WAV or Stable Audio in-memory PCM16 WAV; intermediates are deleted on success or failure. Control starts the model on demand; poll the job or follow events. Completed means the artifact is stored and the worker stopped. Download result.audioUrl relative to Control. Submit once; polling does not start a model.",
       } : {}),
@@ -170,6 +177,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       "x-larm-governance": apiOperationGovernance(path, operationId),
       "x-larm-policy": apiOperationPolicy(path, operationId),
       security: path.startsWith("/v1/management/local-services/") ? [{ localServiceManagementBearer: [] }]
+        : path.startsWith("/v1/docling/") ? [{ bearerAuth: [] }, { localServiceBearer: [] }]
         : /^\/v1\/local-service/.test(path) ? [{ localServiceBearer: [] }]
         : publicOperation ? [] : management
         ? [{ bearerAuth: [], managementToken: [] }]
@@ -370,6 +378,20 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
         requestBody: { required: true, content: { "multipart/form-data": { schema: { type: "object", additionalProperties: false, required: ["file"], properties: { file: { type: "string", format: "binary", description: "One static JPEG/PNG/WebP, matching part Content-Type, <=16777216 bytes, <=2000px per edge" } } }, encoding: { file: { contentType: "image/jpeg, image/png, image/webp" } } } } },
       } : {}),
       ...(operationId === "getImageImport" ? { description: "Read a durable receipt using the same Control bearer and the upload UUID. Does not start or retry work. 404: no admitted receipt (safe to resend same key/bytes); 410: expired key, do not automatically issue a new key. Failed receipt is HTTP 200 here.", parameters: [{ name: "requestId", in: "path", required: true, schema: { type: "string", format: "uuid" } }] } : {}),
+      ...(path.startsWith("/v1/docling/") ? {
+        description: "Resident file-only Docling access; never ensure or renew Docling/OCR/LLM. Uses configured allowed namespaces and the deployed shared write lock. UTF-8 Markdown and opaque recovery strings are preserved. PUT create requires If-None-Match: * and a client-generated stable wiki UUID; update requires the exact strong If-Match ETag (428 if missing, 412 on mismatch). 20 MiB JSON transport, 8 MiB each Markdown/recovery. Identity encoding only. On timeout, disconnect or 5xx do not automatically replay: GET the same ID and compare contentDigest (SHA256 of ASCII markdownSha256 + LF + recoverySha256) plus title. Readback and fsync complete before success. GET /v1/docling/capabilities discovers limits; list returns allowed namespaces. No delete or independent version history.",
+        parameters: [
+          ...(path.includes("{id}") ? [{ name: "id", in: "path", required: true, schema: { type: "string", pattern: "^wiki-[a-f0-9]{32}$" } }] : []),
+          ...(operationId === "writeDoclingDocument" ? [
+            { name: "If-Match", in: "header", description: "Required for update; mutually exclusive with If-None-Match", schema: { type: "string", pattern: '^"[a-f0-9]{64}"$' } },
+            { name: "If-None-Match", in: "header", description: "Required for create; mutually exclusive with If-Match", schema: { type: "string", const: "*" } },
+          ] : []),
+          ...(operationId === "listDoclingDocuments" ? [
+            { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 100 } },
+            { name: "cursor", in: "query", schema: { type: "string", pattern: "^wiki-[a-f0-9]{32}$" } },
+          ] : []),
+        ],
+      } : {}),
       responses: {
         ...Object.fromEntries(SUCCESS_STATUSES_BY_OPERATION[operationId].map((status) => [status, success])),
         ...(operationId === "deleteComputeJob" ? { "204": { description: "Terminal calculation and artifacts deleted" } } : {}),
@@ -391,6 +413,10 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
           ["503", "resource_exhausted (memory admission; retry after capacity changes), image_model_unavailable, image_generation_failed or worker_stop_failed"],
           ["504", "image_generation_timeout: generation deadline exceeded, cleanup completed"],
         ].map(([status, description]) => [status!, { description, content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }])) : {}),
+        ...(operationId === "getImageArtifactGeneration" ? {
+          "404": { description: "Image artifact not found", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "503": { description: "image_generation_history_unavailable or storage not configured", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+        } : {}),
         ...(operationId === "getServiceActivity"
           ? {
             "503": {

@@ -103,3 +103,4 @@ export { LlamaPromptRetention } from "./prompt-retention";
 export * from "./llama-chat";
 
 export * from "./native-text-chat-input";
+export * from "./docling-files";

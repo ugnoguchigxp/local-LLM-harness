@@ -1,0 +1,502 @@
+<article lang="ja">
+  <h1>LARMの提供能力とオンデマンドサービス一覧</h1>
+  <p>
+    <time>2026-11-03</time
+    >、22時58分ごろ（日本時間）の読み取り棚卸。製品コンセプトの正本Pageと、その子Pageのモデル・Profile一覧を刷新した時点の根拠を記録する。Profile・model
+    alias・runtime・モデル資産は異なる単位である。
+  </p>
+  <dl>
+    <dt>稼働release</dt>
+    <dd><code>bd5db2455d68671acbf46418713eaa0e95cfd7a7</code></dd>
+    <dt>catalog revision</dt>
+    <dd><code>73bfa004e4f37de8a989a756b5464a99b3d8143f13d907fb6e9364a2de74debf</code></dd>
+    <dt>参照source HEAD</dt>
+    <dd><code>ad375c68dffeeedcded438debfccab90d7fbc00a</code></dd>
+    <dt>公開catalog</dt>
+    <dd>26 Profile、58 Provider記載、modelとprotocolの組26件。GET /v1/modelsは17 alias。</dd>
+    <dt>実行定義と状態</dt>
+    <dd>35 runtime。観測時9 HOT、26 COLD。Local Service 4件はstopped。</dd>
+  </dl>
+  <section id="concept">
+    <h2>現在のコンセプト</h2>
+    <p>
+      LARMはLinux上のローカルAIと登録済みサービスを、要求に応じて起動、共有、保持、切替、停止する制御基盤である。利用側が要求するAgent
+      ProfileとProvider subsetを意図の源泉とし、route、runtime、backendへ解決する。ポートやsystemd
+      unit、現在動作中のモデルを恒久的なProvider identityにしない。
+    </p>
+    <p>
+      既定Agent
+      Profileは<code>lfm2.5</code>だが、その実体は<code>llm-lfm25</code>から選ぶ<code>ornith15-strix-conversation</code>、Ornith
+      1.5
+      STRIX_LEANである。ContextStill通常背景Profileも同じruntimeを共有する。公開Profileの最大contextを全並列sessionの保証容量とは扱わず、要求contextTokensとclaimのcapacity、KV、競合Providerで評価する。
+    </p>
+    <p>
+      Local
+      Serviceはsystemd管理のホストprocessを標準とする。10月6日のコンテナ初期案と、リポジトリ同梱の旧docling用v1設定を、現在の有効配備設定と混同しない。会話、知識、仕事の判断、各Appのデータとjobの意味は利用側に残す。
+    </p>
+  </section>
+  <section id="models">
+    <h2>用途別のモデル</h2>
+    <table>
+      <caption>
+        公開Profileから選ぶ主なモデル
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">用途</th>
+          <th scope="col">モデル</th>
+          <th scope="col">選択Profile</th>
+          <th scope="col">条件</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">会話と画像理解</th>
+          <td>Ornith 1.5 35B A3B STRIX_LEAN ROCmFP4</td>
+          <td>通常 lfm2.5／ornith1.5Strix、画像 ornith1.5Strix-vision</td>
+          <td>
+            公開modelは ornith1.5-strix／ornith-1.5-strix-lean。Profile名 lfm2.5 の実体は現在Ornith
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">長文の背景処理</th>
+          <td>同じOrnith STRIX_LEAN</td>
+          <td>contextStill → contextstill-background</td>
+          <td>既定128K、200000指定の主担当枠。会話と共通runtime</td>
+        </tr>
+        <tr>
+          <th scope="row">別構成の会話</th>
+          <td>Gemma 4 26B A4B QAT Q4_0</td>
+          <td>SAAA-gemma4-26b／SAAA-gemma4-26b-64k</td>
+          <td>公開model gemma4-26b-a4b。通常262144、補助65536 tokens</td>
+        </tr>
+        <tr>
+          <th scope="row">実験的な軽量会話</th>
+          <td>LFM3 1.7B QAD Q4_0</td>
+          <td>lfm3.1.7b</td>
+          <td>32768 tokens。明示選択</td>
+        </tr>
+        <tr>
+          <th scope="row">画像理解</th>
+          <td>LFM3 VL 2B QAD Q4_0 とvision F16</td>
+          <td>lfm3-vl-2b／visualPerception</td>
+          <td>Chat Completionsと専用視覚APIは別Provider</td>
+        </tr>
+        <tr>
+          <th scope="row">背景workerと長文tier</th>
+          <td>Qwen 3.8 27B Q4_0 とMTP</td>
+          <td>nightworker-background、contextstill-background-64k／128k</td>
+          <td>64K／128Kは別runtime構成。Q4_K_XL・EfficientThink Q3はworker routeのfallback</td>
+        </tr>
+        <tr>
+          <th scope="row">相づち分類</th>
+          <td>Qwen 3.5 2B Q4_K_M</td>
+          <td>saaa-backchannel-default／backchannelQwen35</td>
+          <td>公開model backchannel-default／backchannel-qwen35-2b</td>
+        </tr>
+        <tr>
+          <th scope="row">音声認識</th>
+          <td>Granite Speech 4.1 2B Q8、Qwen3 ASR 1.7B</td>
+          <td>asr-granite／asr-qwen</td>
+          <td>
+            通常会話ProfileはGranite。汎用stt-defaultはWhisper Large v3 Turbo Q5、Qwen fallback
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">日本語音声合成</th>
+          <td>Audio8 TTS Realistic 0.6B</td>
+          <td>tts-default／tts-audio8</td>
+          <td>通常の日本語TTS。1入力150文字、24kHz WAV／PCM</td>
+        </tr>
+        <tr>
+          <th scope="row">別音声合成</th>
+          <td>KittenTTS Nano 0.8 FP32、VOICEVOX、Qwen3 TTS 0.6B CustomVoice</td>
+          <td>tts-english／tts-voicevox／tts-expressive</td>
+          <td>英語、明示rollback、表現TTS</td>
+        </tr>
+        <tr>
+          <th scope="row">Embedding</th>
+          <td>intfloat multilingual e5 small ONNX QInt8</td>
+          <td>contextstill-embedding、各Profileの embedding</td>
+          <td>384次元、512 tokens、query／passage prefix、L2正規化</td>
+        </tr>
+        <tr>
+          <th scope="row">表情と会話意図</th>
+          <td>Ruri v3 30M</td>
+          <td>各会話Profileの system-one／ruri-user-intent</td>
+          <td>表情model ruri-v3-30m-speaking-attitude、意図試用alias in</td>
+        </tr>
+        <tr>
+          <th scope="row">文脈判定</th>
+          <td>Ruri Conv20 Structure FP32</td>
+          <td>通常Profile lfm2.5 の context-judgment</td>
+          <td>eumenes-ruri-context-v1。表情Providerと別。最新発話と候補説明を採点</td>
+        </tr>
+        <tr>
+          <th scope="row">その他の判断</th>
+          <td>Laya multilingual、LiquidAI d1 3B、Router xsmall v2 INT8</td>
+          <td>ContextStillの system-one、decisionGeneral／decisionTraining、eumenes-router</td>
+          <td>Routerは試用・未校正。d1のゲーム用Profileも明示選択</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+  <section id="services">
+    <h2>オンデマンドサービス</h2>
+    <table>
+      <caption>
+        メディア、計算と登録済みLocal Service
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">用途</th>
+          <th scope="col">サービスまたはモデル</th>
+          <th scope="col">入口</th>
+          <th scope="col">起動停止と条件</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">画像生成</th>
+          <td>Qwen Image 2.1 Turbo AD Q4_K／FLUX 3 Image Klein</td>
+          <td>POST /v1/images/generations</td>
+          <td>生成要求で起動し保存後停止。Qwen 8 steps、FLUX 16 steps。各辺100〜1280、WebP／PNG</td>
+        </tr>
+        <tr>
+          <th scope="row">音楽と効果音</th>
+          <td>ACE Step 1.5 Turbo Normal／Stable Audio 3 Small Music・SFX</td>
+          <td>POST /v1/music/generations</td>
+          <td>ボーカルはACE Step、歌なしと効果音はStable Audio。非同期job。終了後worker停止</td>
+        </tr>
+        <tr>
+          <th scope="row">3D生成</th>
+          <td>TRELLIS.2 4B</td>
+          <td>POST /v1/3d/generations</td>
+          <td>画像artifactまたはpromptを入力。512・12 steps固定、GLB。非同期job、終了後停止</td>
+        </tr>
+        <tr>
+          <th scope="row">Python計算</th>
+          <td>CPU計算環境</td>
+          <td>POST /v1/compute/jobs</td>
+          <td>
+            要求単位の隔離process。numpy／scipy／sympy／pandas／matplotlib等。1
+            job、60秒、2GiB、結果24時間
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">手描き図と共同編集</th>
+          <td>excalidraw-host</td>
+          <td>登録済みhosting gateway</td>
+          <td>利用要求で起動。lease 120秒、idle 120秒。2 CPU、起動予約1GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">OCR</th>
+          <td>ocr-host、RapidOCR／PP OCRv6 Small</td>
+          <td>hosting gatewayの POST /api/analyze</td>
+          <td>画像と動画。lease 120秒、idle 60秒。4 CPU、起動予約2GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">物体認識</th>
+          <td>object-recognition-host、YOLO26n ONNX／OpenCV</td>
+          <td>登録済みhosting gateway</td>
+          <td>画像と動画の物体・位置を認識。lease 120秒、idle 60秒。4 CPU、起動予約2GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">文書処理と知識ストア</th>
+          <td>docling-desk</td>
+          <td>Local Serviceのensureと接続先解決</td>
+          <td>
+            登録済みホストprocess。lease 300秒、idle 120秒。4
+            CPU、起動予約8GiB。登録・停止状態の確認で業務受入完了とはしない
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      画像、音楽、3Dは重量級media
+      groupで排他制御し、起動前の最低空きメモリは設定値16GB、生成後の保持TTLは0秒。Local
+      Serviceのleaseとidle回収、computeの要求単位processは別契約である。
+    </p>
+    <p>
+      Local
+      Serviceの有効設定はdaemonのdrop-inが指定する<code>/etc/larm-local-services/docling-desk/active-services.json</code>。4件すべてsystemd-process、minInstances=0、GPU
+      accessなし。状態取得と実行定義の確認のみで、doclingを含む全業務経路の受入完了とはしない。
+    </p>
+  </section>
+  <section id="runtimes">
+    <h2>全runtimeの公開範囲</h2>
+    <table>
+      <caption>
+        稼働releaseの35定義
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">runtime</th>
+          <th scope="col">資産</th>
+          <th scope="col">公開範囲</th>
+          <th scope="col">保持方針と観測時状態</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">lfm3-vl</th>
+          <td>LFM3-VL-2B-QAD-Q4_0.gguf、mmproj-LFM3-VL-2B-F16.gguf</td>
+          <td>公開Profileのroute候補</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">ornith-general</th>
+          <td>Ornith-1.5-35B-A3B-ROCmFP4.gguf</td>
+          <td>route定義のみ</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">qwen-worker-agent</th>
+          <td>Qwen3.8-27B-UD-Q4_K_XL.gguf、mtp-Qwen3.8-27B-Q4_0.gguf</td>
+          <td>公開Profileのroute候補</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">qwen-worker-agent-efficientthink</th>
+          <td>Qwen3.8-27B-EfficientThink-SimPO-Q3-LynnStyle.gguf、mtp-Qwen3.8-27B-Q4_0.gguf</td>
+          <td>公開Profileのroute候補</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">qwen-worker-fast</th>
+          <td>Qwen3.8-27B-Q4_0.gguf、mtp-Qwen3.8-27B-Q4_0.gguf</td>
+          <td>公開Profileのroute候補</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">ornith-contextstill</th>
+          <td>Ornith-1.5-35B-A3B-ROCmFP4.gguf、mmproj-Ornith-1.5-35B-BF16.gguf</td>
+          <td>runtime定義のみ</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">qwen-contextstill-64k</th>
+          <td>Qwen3.8-27B-Q4_0.gguf、mtp-Qwen3.8-27B-Q4_0.gguf</td>
+          <td>公開Profileのroute候補</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">qwen35-decision</th>
+          <td>Qwen3.5-2B-Q4_K_M.gguf</td>
+          <td>公開Profileのroute候補</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">lfm25-backchannel-jp</th>
+          <td>LFM2.5-1.2B-JP-Q4_K_M.gguf</td>
+          <td>route定義のみ</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">gemma3-backchannel</th>
+          <td>gemma-3-1b-it-Q4_K_M.gguf</td>
+          <td>route定義のみ</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">gemma4-conversation</th>
+          <td>gemma-4-E4B_q4_0-it.gguf</td>
+          <td>route定義のみ</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">gemma4-26b-conversation</th>
+          <td>gemma-4-26B_q4_0-it.gguf</td>
+          <td>公開Profileのroute候補</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">ornith15-strix-conversation</th>
+          <td>Ornith-1.5-35B-ROCmFP4-STRIX_LEAN.gguf、mmproj-Ornith-1.5-35B-BF16.gguf</td>
+          <td>公開Profileのroute候補</td>
+          <td>warm／HOT</td>
+        </tr>
+        <tr>
+          <th scope="row">ornith15-conversation</th>
+          <td>Ornith-1.5-35B-Q5_K_M.gguf、mmproj-Ornith-1.5-35B-BF16.gguf</td>
+          <td>runtime定義のみ</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">qwen36-35b</th>
+          <td>Qwen3.6-35B-A3B-UD-Q4_K_M.gguf</td>
+          <td>route定義のみ</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">ornith15-35b</th>
+          <td>Ornith-1.5-35B-Q5_K_M.gguf、mmproj-Ornith-1.5-35B-BF16.gguf</td>
+          <td>route定義のみ</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">ornith15-35b-speed</th>
+          <td>Ornith-1.5-35B-A3B-ROCmFP4.gguf、mmproj-Ornith-1.5-35B-BF16.gguf</td>
+          <td>route定義のみ</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">ornith15-35b-agent</th>
+          <td>Ornith-1.5-35B-A3B-ROCmFP4.gguf、mmproj-Ornith-1.5-35B-BF16.gguf</td>
+          <td>route定義のみ</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">qwen-asr</th>
+          <td>qwen3-asr-main</td>
+          <td>公開Profileのroute候補</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">whisper-asr</th>
+          <td>ggml-large-v3-turbo-q5_0.bin</td>
+          <td>route定義のみ</td>
+          <td>warm／HOT</td>
+        </tr>
+        <tr>
+          <th scope="row">audio8-tts-realistic</th>
+          <td>audio8-tts-realistic-snapshot</td>
+          <td>公開Profileのroute候補</td>
+          <td>warm／HOT</td>
+        </tr>
+        <tr>
+          <th scope="row">voicevox-tts</th>
+          <td>外部管理VOICEVOX資産</td>
+          <td>公開Profileのroute候補</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">kittentts-nano</th>
+          <td>kitten_tts_nano_v0_8.onnx、voices.npz、config.json</td>
+          <td>公開Profileのroute候補</td>
+          <td>warm／HOT</td>
+        </tr>
+        <tr>
+          <th scope="row">qwen-tts</th>
+          <td>qwen3-tts-expressive</td>
+          <td>公開Profileのroute候補</td>
+          <td>warm／HOT</td>
+        </tr>
+        <tr>
+          <th scope="row">multilingual-e5-small</th>
+          <td>multilingual-e5-small-onnx-qint8</td>
+          <td>公開Profileのroute候補</td>
+          <td>warm／HOT</td>
+        </tr>
+        <tr>
+          <th scope="row">laya-system-one</th>
+          <td>laya-multilingual</td>
+          <td>公開Profileのroute候補</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">ruri-system-one</th>
+          <td>ruri-v3-30m</td>
+          <td>公開Profileのroute候補</td>
+          <td>warm／HOT</td>
+        </tr>
+        <tr>
+          <th scope="row">granite-asr</th>
+          <td>granite-speech-4.1-2b-Q8_0.gguf</td>
+          <td>公開Profileのroute候補</td>
+          <td>warm／HOT</td>
+        </tr>
+        <tr>
+          <th scope="row">d1-system-one</th>
+          <td>d1-3b</td>
+          <td>公開Profileのroute候補</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">lfm3-vl-perception</th>
+          <td>LFM3-VL-2B-QAD-Q4_0.gguf、mmproj-LFM3-VL-2B-F16.gguf</td>
+          <td>公開Profileのroute候補</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">lfm25-conversation</th>
+          <td>LFM2.5-24B-A2B-QAD-Q4_0.gguf</td>
+          <td>runtime定義のみ</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">lfm3-conversation</th>
+          <td>LFM3-1.7B-QAD-Q4_0.gguf</td>
+          <td>公開Profileのroute候補</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">qwen38-rocmfp4-fast-conversation</th>
+          <td>Qwen3.8-27B-ROCmFP4-FAST.gguf</td>
+          <td>route定義のみ</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">router-system-one</th>
+          <td>router-xsmall-v2-int8</td>
+          <td>公開Profileのroute候補</td>
+          <td>要求時起動／COLD</td>
+        </tr>
+        <tr>
+          <th scope="row">ruri-context</th>
+          <td>ruri-context-conv20-structure-v1-s0-fp32-v1</td>
+          <td>公開Profileのroute候補</td>
+          <td>warm／HOT</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      公開Profileのroute候補は通常接続またはfallbackから選ぶ。route定義のみ、runtime定義のみの構成を、一般consumerに公開されたモデルとして数えない。warmは保持方針、HOTとCOLDは瞬間の状態であり、現在のworkloadとBindingは別に確認する。
+    </p>
+  </section>
+  <section id="evidence">
+    <h2>確認範囲</h2>
+    <p>
+      稼働LARMのGET /health、GET /v3/agent-profiles、認証済みGET /v1/models、GET /state、GET
+      /v1/local-servicesを取得した。稼働releaseのProfile、route、runtime、model manifest、有効Local
+      Service設定と照合し、モデル資産の配置先の存在を確認した。全weightのchecksum、snapshot内の完全性、全Profileの推論品質、consumer受入は再検証していない。cold起動、生成、配備、再起動、データ移行は実施していない。
+    </p>
+    <p>
+      model manifestは40資産。MTP、vision projector、voice、configを含み、モデル種類数ではない。Qwen
+      ASR 0.6B、ReazonSpeech K2、ReazonSpeech ESPnet、Kotoba
+      Whisperの旧評価用配置先は存在しなかった。manifest残存を利用可能と断定しない。
+    </p>
+  </section>
+  <section id="maintenance">
+    <h2>継続メンテナンス</h2>
+    <p>
+      正本Pageは<code>page_9fab9c53bce8819181c9c8256a3b303a</code>、現行一覧の子Pageは<code>page_c3561fb29c948191b0ed41084fc7f6d0</code>。Pageのnative
+      Agent
+      Instructionsに対象、一次資料、状態の区別、確認日、通知条件を保存し、正本Pageの自動更新controllerを有効にした。保存済みscheduleは60分間隔である。
+    </p>
+    <p>
+      クラウドの更新処理がgnosisのLAN
+      APIやローカル作業ツリーへ到達できるとは限らない。取得不能な領域は最終確認日と確認済み値を保持し、source更新を配備済みと読み替えない。意味のある変更、失敗、必要な対応時だけ通知する。リポジトリ変更時もPageと一覧を同期し、過去の受入記録を現在値の証明に流用しない。
+    </p>
+  </section>
+  <section id="references">
+    <h2>個別契約と記録</h2>
+    <ul>
+      <li><a href="./concept.html">製品コンセプト正本への案内</a></li>
+      <li><a href="./agent-provider-connection-api.html">Agent Connection API</a></li>
+      <li>
+        <a href="./local-service-host-process-design-and-acceptance.html"
+          >Local Serviceのホストprocess契約</a
+        >
+      </li>
+      <li>
+        <a href="./ocr-object-on-demand-hosting-2026-10-13.html">OCRと物体認識の実装・配備記録</a>
+      </li>
+      <li><a href="./image-model-selection-flux3-2026-10-31.html">画像モデル選択</a></li>
+      <li><a href="./eumenes-cpu-compute-api-2026-10-20.html">CPU計算API</a></li>
+      <li>
+        <a href="./ruri-context-provider-deployment-2026-11-03.html">Ruri文脈判定の配備記録</a>
+      </li>
+    </ul>
+  </section>
+</article>

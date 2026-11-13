@@ -1,79 +1,38 @@
 <article lang="ja">
   <h1>LARM コンセプト正本への案内</h1>
   <p>
-    LARMの製品コンセプトと責務境界の正本は、ChatGPT Page「LARMの全体コンセプト」です。 Page
-    IDは<code>page_9fab9c53bce8819181c9c8256a3b303a</code>です。
-    現行の方針、SAAA・ContextStillとの境界、Provider lifecycle、モデル選択、 優先度、Local Service
-    Runtimeへの拡張方針、運用上の未完了条件を同Pageで管理します。
+    LARMの製品コンセプトと責務境界の正本は、ChatGPT Page「LARMの全体コンセプト」。Page
+    IDは<code>page_9fab9c53bce8819181c9c8256a3b303a</code>である。詳細なモデル・Profile一覧の子Pageは<code>page_c3561fb29c948191b0ed41084fc7f6d0</code>。2026年11月3日に現在の実装と稼働catalogに合わせて両Pageを刷新した。
   </p>
-  <p>
-    このファイルはリポジトリ内の既存参照を保つための案内です。
-    2026年8月29日版の旧コンセプト本文はGit履歴に残します。 個別のAPI・実装契約は引き続きSpec
-    HTML文書で管理します。
-  </p>
-  <section id="local-service-runtime-direction">
-    <h2>Local Service Runtimeの拡張方針</h2>
-    <aside>
-      <p>
-        2026年10月7日の最新利用者合意では、信頼済みLocal
-        Serviceの標準方式をsystemd管理のホストprocessとし、mutable状態だけを個別化してruntime・モデル・cacheを共有する。<a
-          href="./local-service-host-process-direction-and-plan.html"
-          >標準化方針と実装計画</a
-        >に変更順序と受入条件を記録した。下記は10月6日にPageへ反映した方針の記録であり、コンテナを初期対象にする部分は今回の合意が後継となる。製品コンセプト正本Pageへの今回の同期は未実施。
-      </p>
-    </aside>
+  <section id="current-concept">
+    <h2>現在の方針</h2>
     <p>
-      2026年10月6日に正本Pageへ追加した方針。既存Model / AI Provider
-      Runtimeを維持し、登録済みの専門ツールとWebアプリを実行可能にするLocal Service
-      Runtimeを段階的に追加する。一般サービス管理は実装済みではなく、API・manifest・具体的な実装計画は次の設計段階で確定する。
+      LARMはLinux上のローカルAIと登録済みサービスを、要求に応じて起動、共有、保持、切替、停止する制御基盤である。Agent
+      ProfileとProvider
+      subsetからroute、runtime、backendへ解決する。会話や知識、仕事、業務API、UIの意味とデータの正本は利用側に残す。
     </p>
-    <ul>
-      <li>
-        AI Providerは要求Agent ProfileとProvider
-        subsetからroute、runtime、backendへ解決する。一般サービス要求でこの選択・認可・容量判断を迂回しない。
-      </li>
-      <li>
-        SAAAとPluginはTool、Resource URI、Skill、Artifact
-        HostとUIの意味を管理する。各Appは業務ロジック、永続データとjobを管理し、LARMは起動、readiness、endpoint、状態、停止、依存と資源調停を担当する。
-      </li>
-      <li>
-        docling-deskをSource / Document Knowledgeの初期候補とし、ContextStillはCompiled / Derived
-        Knowledgeを担う方向とする。Wiki移行とReference
-        APIはApp側の別案件とする。vulnWorkbenchは必要時に起動するSecurity Diagnostic
-        Workbenchの候補とする。
-      </li>
-      <li>
-        論理ID、実行定義、revision、instanceとendpoint
-        generationを分ける。固定port、動的port、gatewayは比較対象であり、動的portは必須にしない。
-      </li>
-      <li>
-        長時間job、WebView利用、共有参照と依存をidle停止から保護する。通常の利用権解放と管理者の全体停止を分け、crash、期限切れ、再起動と孤児processを扱う。
-      </li>
-      <li>
-        承認済みmanifestのみ起動し、利用側から任意command、cwd、envを受け取らない。最小段階にもreadiness、認証認可と共有利用の停止保護を含める。
-      </li>
-      <li>
-        単一Linux
-        host上のdocling-deskを初期対象とし、既存systemd制御から承認済みコンテナ構成を起動する。今回は環境分離の実証としてコンテナを採用し、他サービスへは強制しない。分散scheduler、GUI管理画面、Wiki移行とOntology導入は初期範囲から外す。
-      </li>
-    </ul>
     <p>
-      この節はリポジトリ利用者向けの要点であり、製品コンセプトの正本は引き続き上記Pageとする。次の実装計画では既存基盤の再利用案と分離案を比較し、既存LLM
-      / ASR / TTS / Embeddingの回帰を含む受入条件を確定する。
+      Local
+      Serviceの標準はsystemd管理のホストprocessである。10月6日のコンテナ初期案は後継方針に置き換わった。現在の登録済みサービスと利用可能モデル、稼働releaseと確認範囲は<a
+        href="./larm-capability-inventory-2026-11-03.html"
+        >2026年11月3日の提供能力棚卸</a
+      >を参照する。
+    </p>
+    <p>
+      Profile名、公開alias、model
+      weight、runtime、現在のprocessは別の概念である。登録、公開、配置、起動、推論受入とconsumer受入を区別し、現在動くモデルだけから構成ドリフトやsession容量を判断しない。
     </p>
   </section>
-  <section id="implementation-plan">
-    <h2>初期実装計画</h2>
+  <section id="maintenance">
+    <h2>継続更新</h2>
     <p>
-      <a href="./docling-isolated-service-implementation-plan.html"
-        >docling-deskの環境分離とオンデマンドホスティング実装計画</a
-      >は10月6日のコンテナ案であり、共通lifecycleのsource実装は<a
-        href="./docling-isolated-service-implementation-results-2026-10-06.html"
-        >実装結果</a
-      >に記録している。実機配備は未完了。現在の初期計画は<a
-        href="./local-service-host-process-direction-and-plan.html"
-        >ホストprocess標準化</a
-      >を参照する。
+      Pageのnative Agent
+      Instructionsに保守対象と一次資料、確認日、通知条件を保存し、正本Pageの自動更新を有効にした。Profile、route、model、service登録、APIやlifecycle
+      policyの変更時には親Pageの要点と子Pageの一覧を同期する。クラウドからローカルの一次資料に到達できない場合は最終確認日を保持し、source変更を本番配備と読み替えない。
+    </p>
+    <p>
+      このファイルは既存参照を保つ案内である。過去のコンセプト本文はGit履歴に保持し、個別契約と時点の受入記録はSpec
+      HTMLで管理する。
     </p>
   </section>
   <section id="contracts">
@@ -82,8 +41,14 @@
       <li>
         <a href="./agent-profile-selection-and-connection-vnext.html">公開ProfileとConnection</a>
       </li>
+      <li><a href="./agent-provider-connection-api.html">Agent Provider Connection API</a></li>
       <li><a href="./dynamic-provider-daemon-lifecycle.html">Provider daemon lifecycle</a></li>
       <li><a href="./provider-priority-scheduling.html">優先度と競合</a></li>
+      <li>
+        <a href="./local-service-host-process-design-and-acceptance.html"
+          >Local Serviceのホストprocess契約</a
+        >
+      </li>
       <li><a href="./api.html">公開API</a></li>
     </ul>
   </section>

@@ -10,8 +10,10 @@ Environment=XDG_CACHE_HOME=/srv/ai/cache
 Environment=HF_HUB_OFFLINE=1
 Environment=TOKENIZERS_PARALLELISM=false
 Environment=MIOPEN_FIND_MODE=FAST
+Environment=TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1
+Environment=TORCHINDUCTOR_CACHE_DIR=/srv/ai/cache/audio8-tts/inductor-aotriton-gfx1151
 Environment=AUDIO8_MODEL_ROOT=/srv/ai/models/Edge0/Audio8-TTS-Realistic-0.6b
-Environment=AUDIO8_VOICE_MANIFEST=/srv/ai/models/Edge0/audio8-ja-voices-v2/manifest.json
+Environment=AUDIO8_VOICE_MANIFEST=/srv/ai/models/Edge0/audio8-ja-voices-v4/manifest.json
 Environment=OMP_NUM_THREADS=4
 Environment=OPENBLAS_NUM_THREADS=1
 Environment=PYTHONDONTWRITEBYTECODE=1

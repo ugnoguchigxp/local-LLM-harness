@@ -35,7 +35,7 @@ export function createAppRequestPolicy(
       c.header("x-larm-config-revision", deps.getConfigRevision?.() ?? identity.configRevision);
       if (c.req.path === "/v1/activity" || c.req.path === "/v1/chat/completions/input-tokens") c.header("cache-control", "no-store");
       if (isPersonalStateApiPath(c.req.path)) c.header("cache-control", "no-store");
-      if (/^\/v1\/(?:local-services|local-service-leases|management\/local-services)(?:\/|$)/.test(c.req.path)) {
+      if (/^\/v1\/(?:docling|local-services|local-service-leases|management\/local-services)(?:\/|$)/.test(c.req.path)) {
         await next(); return; // Local service routes enforce their own scoped credentials.
       }
       const publicPath = c.req.path === "/health" || c.req.path === "/ready";

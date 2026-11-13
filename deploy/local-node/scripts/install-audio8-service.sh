@@ -10,7 +10,7 @@ unit_dir="${config_root}/systemd/user"
 target="${unit_dir}/audio8-tts.service"
 test -x /srv/ai/apps/audio8-tts-runtime/.venv/bin/python
 test -f /srv/ai/models/Edge0/Audio8-TTS-Realistic-0.6b/model.safetensors
-test -f /srv/ai/models/Edge0/audio8-ja-voices-v2/manifest.json
+test -f /srv/ai/models/Edge0/audio8-ja-voices-v4/manifest.json
 if [[ -L "${target}" || ( -e "${target}" && ! -f "${target}" ) ]]; then
   echo "Refusing unsafe installation target: ${target}" >&2
   exit 1

@@ -32,6 +32,13 @@ When design decisions, specifications, implementation plans, or research results
 - Existing Markdown may remain until deliberately migrated. New design artifacts use HTML.
 - After creating or editing documents, run `bun run docs:check:fix` and resolve every remaining diagnostic.
 
+## Concept and capability maintenance
+
+- Keep the canonical Page `LARMの全体コンセプト` (`page_9fab9c53bce8819181c9c8256a3b303a`) and its child `LARMのモデルとProfileの現行一覧` (`page_c3561fb29c948191b0ed41084fc7f6d0`) current when changing public capabilities, Profile selection, model/runtime mappings, service registration, API contracts, or lifecycle policy.
+- Use the Pages tools when available. Preserve human edits and reconcile the relevant sections; if Page access is unavailable, record the pending synchronization in a Spec HTML document and report the gap.
+- Distinguish source configuration from the deployed release and effective service configuration. Record the verification date, source revision, deployed release, and catalog revision for inventories; never infer deployment or inference acceptance from registration alone.
+- Page maintenance is read-only with respect to the running system: do not start models, deploy, restart services, or migrate data just to refresh documentation. Preserve the last verified date when a source is inaccessible.
+
 ## Architecture boundaries
 
 - Keep OS-independent registry, planning, lease, and resolve logic in `packages/core`.

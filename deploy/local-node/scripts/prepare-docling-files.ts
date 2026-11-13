@@ -1,0 +1,13 @@
+import { cp, mkdir, writeFile, readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { createHash } from "node:crypto";
+const stage = resolve(process.argv[2] ?? "/srv/ai/local-services-prepared/docling-files");
+await mkdir(stage, { recursive: true });
+const build = await Bun.build({ entrypoints: ["deploy/local-node/scripts/docling-gateway.ts"], target: "bun", outdir: stage, naming: "gateway.js" });
+if (!build.success) throw new Error("docling_gateway_build_failed");
+for (const name of ["worker.py", "docling_lifecycle.py"]) await cp(`deploy/local-node/docling-files/${name}`, `${stage}/${name}`);
+const files: Record<string, string> = {};
+for (const name of ["docling_lifecycle.py", "gateway.js", "worker.py"]) files[name] = createHash("sha256").update(await readFile(`${stage}/${name}`)).digest("hex");
+const bundleDigest = createHash("sha256").update(JSON.stringify(files)).digest("hex");
+await writeFile(`${stage}/bundle.json`, JSON.stringify({ schemaVersion: 1, bundleDigest, files }, null, 2));
+console.log(JSON.stringify({ stage, bundleDigest, activation: "administrator installation after deploying the updated LARM daemon; does not start Docling" }));

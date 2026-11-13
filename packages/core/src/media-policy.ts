@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { RuntimeDefinition } from "./schema";
 import { isLiteralLoopbackHost } from "./network";
+import { imageModelIdSchema } from "./image-model-config";
 
 const variantSchema = z.object({
   healthUrl: z.string().url(),
@@ -8,13 +9,14 @@ const variantSchema = z.object({
   // Read old deployments, but never use this historical estimate as a reservation.
   estimatedMemoryGB: z.number().positive().optional(),
   service: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.@:-]*\.service$/),
-  models: z.array(z.enum(["qwen-image-2.1-turbo", "flux-3-image-klein"])).optional(),
+  models: z.array(imageModelIdSchema).optional(),
+  defaultModel: imageModelIdSchema.optional(),
 });
 
 /** Demand-only media workers must stop after each request. */
 export const mediaPolicySchema = z.object({
   groups: z.object({ "accelerator-media-heavy": z.object({ minimumAvailableMemoryGB: z.number().nonnegative() }) }),
-  variants: z.object({ image: variantSchema, "image-flux3": variantSchema.optional(), music: variantSchema, mesh: variantSchema.optional(), "stable-audio": variantSchema }),
+  variants: z.object({ image: variantSchema, music: variantSchema, mesh: variantSchema.optional(), "stable-audio": variantSchema }),
 });
 
 

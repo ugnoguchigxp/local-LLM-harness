@@ -1,0 +1,5 @@
+cactus-compute==4.1.0
+numpy==2.5.4
+pillow==13.0.0
+psutil==7.2.2
+opencv-python-headless==5.0.0.93

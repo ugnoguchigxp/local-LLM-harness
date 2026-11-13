@@ -1,4 +1,5 @@
 import { imageImportReceiptSchema } from "./image-import";
+import { doclingDocumentSchema, doclingDocumentListSchema, doclingDocumentWriteSchema, doclingFileCapabilitySchema } from "./docling-documents";
 import { meshRetryRequestSchema, meshAssetSchema, meshAssetListSchema, meshGenerationRequestSchema, meshJobSchema, meshAssetPatchSchema } from "./mesh";
 import { decisionDatasetSchema, decisionTrainingJobSchema, decisionTrainingRequestSchema, decisionAdapterDetailSchema } from "./decision-general";
 import { chatInputContractSchema, chatInputTokenCountSchema } from "./chat-input";
@@ -105,6 +106,7 @@ import {
   imageGenerationRequestSchema,
   imageGenerationResponseSchema,
 } from "./image-artifact";
+import { imageArtifactGenerationSchema, imageGenerationRecordSchema } from "./image-generation-history";
 import {
   clusterStateSchema,
   runtimeDefinitionSchema,
@@ -237,6 +239,10 @@ export function createOpenApiDocument(version: string): Record<string, unknown> 
     } },
     MeshRetryRequest: meshJson(meshRetryRequestSchema), MeshGenerationRequest: meshJson(meshGenerationRequestSchema), MeshJob: meshJson(meshJobSchema), MeshAssetPatch: meshJson(meshAssetPatchSchema),
     LocalServiceList: jsonSchema(localServiceListSchema),
+    DoclingFileCapabilities: jsonSchema(doclingFileCapabilitySchema),
+    DoclingDocument: jsonSchema(doclingDocumentSchema),
+    DoclingDocumentList: jsonSchema(doclingDocumentListSchema),
+    DoclingDocumentWrite: jsonSchema(doclingDocumentWriteSchema),
     LocalServiceStatus: jsonSchema(localServiceStatusSchema),
     LocalServiceLease: jsonSchema(localServiceLeaseSchema),
     LocalServiceLeaseRequest: jsonSchema(localServiceLeaseRequestSchema),
@@ -325,6 +331,8 @@ export function createOpenApiDocument(version: string): Record<string, unknown> 
     MusicFavorite: jsonSchema(musicFavoriteSchema),
     MusicFavoriteList: jsonSchema(musicFavoriteListSchema),
     ImageArtifact: jsonSchema(imageArtifactSchema),
+    ImageArtifactGeneration: jsonSchema(imageArtifactGenerationSchema),
+    ImageGenerationRecord: jsonSchema(imageGenerationRecordSchema),
     ImageImportReceipt: jsonSchema(imageImportReceiptSchema),
     ImageGenerationRequest: jsonSchema(imageGenerationRequestSchema),
     ImageGenerationResponse: jsonSchema(imageGenerationResponseSchema),

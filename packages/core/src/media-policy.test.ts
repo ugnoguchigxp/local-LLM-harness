@@ -19,6 +19,6 @@ test("local media workers have distinct ports from Provider services and each ot
   old.variants.mesh!.healthUrl = "http://other-node.example:8093/health";
   expect(() => validateMediaPolicyPorts(old, registry.runtimes, "local-node")).not.toThrow();
   old.variants.mesh!.healthUrl = policy.variants.mesh!.healthUrl;
-  old.variants["image-flux3"] = { ...old.variants.image };
+  old.variants.mesh = { ...old.variants.image };
   expect(() => validateMediaPolicyPorts(old, registry.runtimes, "local-node")).not.toThrow();
 });

@@ -15,6 +15,7 @@ import wave
 import numpy as np
 from fastapi.testclient import TestClient
 from audio8_api import (MODEL, REVISION, NATIVE_RATE, SAMPLE_RATE, APPROVED_OUTPUT_PRESET,
+                       FEMININE_OUTPUT_PRESET, filter_pcm,
                        create_app, encode_audio, read_voices, apply_output_preset,
                        InvalidGeneration, GenerationStopped)
 
@@ -62,6 +63,7 @@ class ProviderTests(unittest.TestCase):
         voice = self.client.get('/v1/audio/voices').json()['voices'][0]
         self.assertEqual(voice['capabilities']['speed'], {'minimum': 1, 'maximum': 1, 'default': 1})
         self.assertEqual(voice['styles'], [])
+        self.assertEqual(voice['voice_presentation'], 'unspecified')
         self.assertEqual(self.client.get('/v1/audio/voices?model=voicevox-core').status_code, 404)
 
     def test_real_resampling_preserves_duration_pitch_and_pcm_metadata(self):
@@ -206,19 +208,49 @@ class AssetAndAudioTests(unittest.TestCase):
             for preset in ['unreviewed-preset', {'tempo': 100}]:
                 path.write_text(json.dumps({**manifest, 'voices': [{**voice, 'output_preset': preset}]}))
                 with self.assertRaises(RuntimeError): read_voices(path)
+            path.write_text(json.dumps({**manifest, 'voices': [{**voice, 'voice_presentation': 'unknown'}]}))
+            with self.assertRaises(RuntimeError): read_voices(path)
 
 
 class ButlerEngine(FakeEngine):
     default_voice = 'audio8-ja-butler-v1'
     voices = {
         'audio8-ja-butler-v1': {'id': 'audio8-ja-butler-v1', 'display_name': 'Butler 1.43x',
-                               'output_preset': APPROVED_OUTPUT_PRESET},
+                               'output_preset': APPROVED_OUTPUT_PRESET, 'voice_presentation': 'masculine'},
         'audio8-ja-01': {'id': 'audio8-ja-01', 'display_name': 'Legacy'},
+        'audio8-ja-feminine-clear-v1': {'id': 'audio8-ja-feminine-clear-v1',
+            'display_name': 'Feminine clear', 'voice_presentation': 'feminine',
+            'output_preset': FEMININE_OUTPUT_PRESET},
     }
 
 
 @unittest.skipUnless(shutil.which('ffmpeg'), 'The approved output preset requires FFmpeg')
 class ButlerPresetTests(unittest.TestCase):
+    def test_feminine_voice_is_selectable_without_male_processing_or_changing_default(self):
+        engine = ButlerEngine()
+        with TestClient(create_app(lambda: engine)) as client:
+            catalog = client.get('/v1/audio/voices').json()
+            presentations = {v['id']: v['voice_presentation'] for v in catalog['voices']}
+            self.assertEqual(presentations['audio8-ja-feminine-clear-v1'], 'feminine')
+            self.assertEqual(presentations['audio8-ja-butler-v1'], 'masculine')
+            with patch('audio8_api.filter_pcm', wraps=filter_pcm) as process:
+                fields = {'input': '確認。', 'voice': 'audio8-ja-feminine-clear-v1'}
+                response = client.post('/v1/audio/speech', json=fields)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(engine.calls[-1][1], fields['voice'])
+                with wave.open(io.BytesIO(response.content)) as wav:
+                    self.assertAlmostEqual(wav.getnframes()/24000, 1/1.35, delta=.08)
+                    pcm = wav.readframes(wav.getnframes())
+                    signal = np.frombuffer(pcm, dtype='<i2')
+                    frequencies = np.fft.rfftfreq(len(signal), 1/24000)
+                    self.assertAlmostEqual(frequencies[np.argmax(np.abs(np.fft.rfft(signal)))], 1000, delta=3)
+                raw = client.post('/v1/audio/speech', json={**fields, 'response_format': 'pcm'})
+                self.assertEqual(raw.content, pcm)
+                self.assertEqual([call.args[1] for call in process.call_args_list], ['atempo=1.35', 'atempo=1.35'])
+            self.assertEqual(client.get('/v1/audio/voices').json()['default_voice'], 'audio8-ja-butler-v1')
+            self.assertEqual(client.post('/v1/audio/speech', json={'input': '確認。'}).status_code, 200)
+            self.assertEqual(engine.calls[-1][1], 'audio8-ja-butler-v1')
+
     def test_default_voice_is_used_with_wav_pcm_parity_and_explicit_legacy_voice_preserved(self):
         engine = ButlerEngine()
         with TestClient(create_app(lambda: engine)) as client:

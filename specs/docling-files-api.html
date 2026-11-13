@@ -1,0 +1,320 @@
+<article lang="ja">
+  <h1>Docling停止中の文書ファイルAPI</h1>
+  <p>
+    <time>2026-11-07</time
+    >。EumenesのArtifact内Markdown・Plateエディタ用の現行契約。source実装、本番配備、本番保存領域でのAPI受入を完了。Docling停止中の試験と、本体を通常起動する索引同期試験を分離して実施した。Eumenes
+    Artifactの画面操作は未確認。
+  </p>
+  <section id="architecture">
+    <h2>保存正本と責務</h2>
+    <p>
+      LARM daemonが既存認証付きHTTP入口を提供し、専用ユーザーの常駐ファイルサービスへUnix
+      socketで渡す。EumenesはSSH、共有フォルダ、ファイルの絶対パス、実行コマンドを指定しない。ファイルサービスは配備済みDoclingの<code>WikiFiles.load/read/stage/publish</code>と<code>exclusive_write(data, "index", wait=5)</code>を再利用する。DoclingのStore、アプリfactory、OCR、LLM、Local
+      Serviceのensure・renew・activityを呼ばない。
+    </p>
+    <p>
+      正本はDoclingの<code>content/manifests/wiki.json</code>と、そのkeyが指す本文。復元情報は記事metadataの予約キー<code>larm_editor_recovery_v1</code>へ不透明なUTF-8文字列として保存する。Plate
+      JSONと取込原文の形式・解釈・復元はEumenesが担う。JSON文字列の内容、BOM、改行、空白を変更しない。既存metadataと別記事は保持する。既存のimmutable
+      stagingとmanifest切替を使い、独自の版履歴や削除APIを追加しない。
+    </p>
+    <p>
+      保存先、Python、site-packages、実行ユーザーはsystemdの有効Docling
+      member設定とEnvironmentFileから取得する。namespaceは管理者が明示許可する。保存先をリポジトリ既定値や現在のモデル・portから推測しない。設定と利用するDocling実装のハッシュをbindingへ記録し、変更検出時は503で拒否する。再配備・保存先変更時はbindingと常駐サービスを更新する。manifest未作成は旧SQLiteからの通常移行が未完了の可能性があるため503で拒否し、空のmanifestで置換しない。
+    </p>
+    <p>
+      LARM側はSQLiteと検索索引を更新しない。通常のDocling知識ストア初期化と<code>Store.sync_wiki()</code>が、ファイルから派生索引を同期する。常駐サービスはAF_UNIXだけを許可し、書込み可能領域をcontentと既存共有ロックに制限する。
+    </p>
+  </section>
+  <section id="connection">
+    <h2>入口・発見・認証</h2>
+    <p>
+      Eumenesが既に利用するLARM base
+      URLを使用する。認証済み<code>GET /v1/docling/capabilities</code>が契約version、文書basePath、容量制限を返す。今回の実機のLARM
+      listenerはport
+      9810だが、consumerへホスト名・接続先を固定しない。<code>GET /v1/docling/documents</code>は許可namespace一覧も返す。本APIの利用にDocling
+      lease取得は不要。
+    </p>
+    <p>
+      各要求に<code>Authorization: Bearer &lt;既存LARM_API_TOKEN&gt;</code>を付ける。既存Local Service
+      principalで<code>services</code>に<code>docling-desk</code>を許可されたtokenも利用できる。認証未設定時に匿名へ開放しない。Provider
+      Connection
+      tokenは対象外。APIは許可namespace内だけを表示・更新し、領域外のIDは404とする。本文・復元情報・認証値を通常ログへ出さない。ファイルサービスのsocketは専用ユーザーとLARM
+      daemonのgroupだけが利用できる。
+    </p>
+    <p>
+      本文を送る要求は<code>Content-Type: application/json; charset=utf-8</code>、Content-Encodingはidentityとする。応答はJSON、Cache-Controlはno-store。Doclingが停止していても本APIは利用できるが、LARM
+      daemonとファイルサービスは稼働が必要。無効設定は503
+      <code>docling_files_disabled</code
+      >、認証不成立は401、service/namespaceの不許可は403。
+    </p>
+  </section>
+  <section id="operations">
+    <h2>操作とデータ形式</h2>
+    <p>
+      機械可読な要求・応答schemaと認証方式は、既存LARMの<code>GET /openapi.json</code>にも登録する。
+    </p>
+    <table>
+      <caption>
+        契約version larm.docling-files.v1
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">要求</th>
+          <th scope="col">条件・応答</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">GET /v1/docling/capabilities</th>
+          <td>契約version、basePath、requiresDocling=false、上限、contentDigest計算法。</td>
+        </tr>
+        <tr>
+          <th scope="row">GET /v1/docling/documents?limit=100&amp;cursor=wiki-ID</th>
+          <td>
+            200。documents、namespaces、nextCursor。ID昇順。cursorは前頁のnextCursorをそのまま渡す。頁間はsnapshot固定ではないため並行する新規記事の反映は再一覧で確認する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">GET /v1/docling/documents/:id</th>
+          <td>200。記事情報とmarkdown・recovery、ETag header。存在しない・許可外は404。</td>
+        </tr>
+        <tr>
+          <th scope="row">PUT /v1/docling/documents/:id、新規</th>
+          <td>
+            If-None-Match:
+            *。201。IDはconsumerが送信前にUUIDからハイフンを除きwiki-を付けて生成する。namespace、path、title、markdown、recoveryをすべて指定。既存IDは412、同じnamespace/pathは409。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">PUT /v1/docling/documents/:id、更新</th>
+          <td>
+            If-Matchに直前の引用符付き強いETagをそのまま指定。200。markdown・recoveryは必須、titleは省略時保持。namespace/path変更、任意metadata、コマンド等の追加fieldは拒否。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      本APIはMarkdown記事を対象とし、CSV目次や変換済み文書の成果物は一覧・更新の対象外で、既存manifest内では保持する。IDは<code>^wiki-[a-f0-9]{32}$</code>。pathはDoclingが受理する論理相対パスのうち.md/.markdownで、trimによる変更を要する入力も拒否する。絶対パス、空の成分、ドット成分、backslash、制御文字を許可しない。既存記事のIDとnamespace/pathを更新で変更しない。
+    </p>
+    <pre><code>{
+  "namespace": "eumenes",
+  "path": "notes/打合せ.md",
+  "title": "打合せ",
+  "markdown": "# 打合せ\r\n\r\n本文  \r\n",
+  "recovery": "{ \"plate\": [{\"bold\":true}], \"original\": \"取込原文\\r\\n\" }\r\n"
+}</code></pre>
+    <p>
+      recoveryは文字列であり、JSON
+      objectの自動再serializeをしない。復元情報が不要でも空文字列を明示する。既存Docling記事に予約キーがない場合、読込み結果は空文字列。consumerはこの場合だけMarkdownから初期編集状態を作れる。本文と取込原文をサーバー側でMarkdownへ再変換しない。
+    </p>
+    <p>
+      一覧のdocumentsと読込み・保存の応答には、id、namespace、path、title、etag、markdownSha256、recoverySha256、contentDigestを含む。読込み・保存の応答はさらにmarkdownとrecoveryを含む。sha256値はUTF-8
+      bytesのSHA-256の小文字hex。contentDigestはASCIIで<code>markdownSha256 + LF + recoverySha256</code>を連結したもののSHA-256。title等の保存確認は応答の該当fieldも比較する。
+    </p>
+    <p>
+      etagは本文hashだけでなく記事record全体の管理情報を含む検出値。他の記事の更新では変化しない。clientは内部計算法に依存せず、headerまたはJSONのetagをそのまま利用する。更新条件の欠落、弱いETag、複数ETag、If-Match:*、新規条件と更新条件の併用は428。古いETagは412。競合後は最新文書を取得し、差分を利用者へ示してから新しい保存内容を決める。
+    </p>
+  </section>
+  <section id="commit">
+    <p>
+      読込み・保存成功応答の形（etagは例示）。一覧ではmarkdownとrecoveryを除いた各記事情報をdocuments配列で返す。
+    </p>
+    <pre><code>{
+  &quot;id&quot;: &quot;wiki-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&quot;,
+  &quot;namespace&quot;: &quot;eumenes&quot;,
+  &quot;path&quot;: &quot;notes/打合せ.md&quot;,
+  &quot;title&quot;: &quot;打合せ&quot;,
+  &quot;etag&quot;: &quot;\&quot;eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\&quot;&quot;,
+  &quot;markdownSha256&quot;: &quot;7d0900ab66161f54280a55c9474e296dbed8dfb89b71202d73cb80b914fea6b3&quot;,
+  &quot;recoverySha256&quot;: &quot;bed02e986def814ac048e379b315b70b365a238c6b5475460cfe393b51c5aded&quot;,
+  &quot;contentDigest&quot;: &quot;c219e6d40705ce20a8ead000c81597fb5b6f92d3c38325be2c9af5753448afff&quot;,
+  &quot;markdown&quot;: &quot;# 打合せ\r\n\r\n本文  \r\n&quot;,
+  &quot;recovery&quot;: &quot;{ \&quot;plate\&quot;: [{\&quot;bold\&quot;:true}], \&quot;original\&quot;: \&quot;取込原文\\r\\n\&quot; }\r\n&quot;
+}</code></pre>
+    <h2>確定・中断・結果不明</h2>
+    <ol>
+      <li>
+        UTF-8、容量、許可領域、要求fieldを検査し、共有書込みロック内で現行記事を読み、期待ETagと照合する。
+      </li>
+      <li>
+        既存WikiFiles.stageで新しい本文を別ファイルに書き、本文と新しい親directoryをfsyncする。現在の公開本文を上書きしない。
+      </li>
+      <li>
+        既存WikiFiles.publishでmetadataを含むmanifestをatomicに切り替える。manifestとdirectoryをfsyncする。
+      </li>
+      <li>
+        同じロック内でmanifestを再読込みし全記事recordを比較し、本文hashと本文・復元情報の完全一致を確認してから201/200を返す。
+      </li>
+    </ol>
+    <p>
+      stage後・publish前の中断は古いmanifestを保持する。残った未参照stageファイルを公開済みとは扱わない。publish後の障害や応答喪失では保存が完了している可能性がある。503のsave_outcome_unknown、その他5xx、timeout、切断は、無条件再送をせず既知IDでGETする。同じcontentDigestと期待するtitle等が返れば、その内容は現在保存されている。別内容なら競合として扱う。404でも途中要求がまだ確定し得るため少し待って再照合し、新規再試行を選ぶ場合も同じID・If-None-Match:*を使う。更新の再試行には同じ旧If-Matchを維持し、途中で最新ETagへ勝手に差し替えない。
+    </p>
+    <p>
+      照合が証明するのは現在保存されている内容であり、別writerが後から再更新した場合の操作履歴までは保持しない。clientは確認まで未保存の本文・復元情報・ID・送信時ETag・ダイジェストを保持する。transport
+      adapterに自動retryはない。consumer切断後も受付済み確定処理を継続し、成功応答を送れなくても照合できるようにする。
+    </p>
+  </section>
+  <section id="limits">
+    <h2>上限と今回の範囲</h2>
+    <table>
+      <caption>
+        容量はUTF-8 bytesで評価
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">上限</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">JSON要求全体</th>
+          <td>20 MiB。JSON escape分を含む。超過413。</td>
+        </tr>
+        <tr>
+          <th scope="row">markdown / recovery</th>
+          <td>それぞれ8 MiB。孤立surrogateや不正UTF-8は400。</td>
+        </tr>
+        <tr>
+          <th scope="row">title / namespace / path</th>
+          <td>
+            title 4096 bytes、namespace 256 bytes。path入力2048 bytes以内かつDoclingの512文字制限。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">一覧</th>
+          <td>
+            1〜100件、既定100。総保存量はDoclingの保存領域に依存し、独立のquotaや版保持設定は追加しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">待機</th>
+          <td>
+            共有ロック待機5秒、private
+            HTTP呼出し30秒。保存結果の不明時にretry-afterによる書込み再送を誘導しない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      削除、独立した版履歴、画像・添付ファイルの新API、Plateの解析、consumer側のUI変更は今回追加しない。新規の安全な名前空間としてeumenesを配備例にするが、既存領域の許可は管理者が明示する。内部パス・本文・復元情報を一覧の管理情報として露出させない。
+    </p>
+  </section>
+  <section id="retirement">
+    <h2>既存Wiki APIの集約</h2>
+    <p>
+      利用者の追加指示に従い、従来の<code>/api/wiki</code>とその配下は410
+      wiki_api_retiredとし、LARMの発見pathと文書pathを返す。Docling
+      gatewayではready・活動計数より前に拒否するため起動・lease延長はしない。Doclingのlifecycle境界でも同じ応答に統一し、直接の旧API利用を残さない。従来のWiki
+      UI、旧形式のimport・edit・media・editor
+      APIもこの境界の対象となる。転送で旧無条件保存を新APIへ変換しない。変換、OCR、検索などWiki以外の本体処理は従来のオンデマンド入口を使う。
+    </p>
+  </section>
+  <section id="evidence">
+    <h2>実装・配備・検証の区別</h2>
+    <p>
+      最終確認で<code>bun run check</code>成功。通常の全体checkでは外部配備依存の試験をskipし、別途、実配備Pythonで専用Python試験15件とHTTP統合試験を実行して成功した。独立した通常アプリ初期化の受入も成功した。Docling本番memberは最終確認でinactive/dead、MainPID=0。
+    </p>
+    <p>
+      確認日2026年11月7日、15時6〜10分ごろ（日本時間）。配備sourceと稼働LARM
+      releaseは<code>cc4876c25c8d8a88e09c4a1c52e7a44303e2abd6</code>。直前の稼働版a5635951958f98afb871604aa25f8aeab6227bddを基点に今回のAPI変更だけを追加し、別作業の未コミット差分は配備していない。Agent
+      catalog
+      revisionは<code>73bfa004e4f37de8a989a756b5464a99b3d8143f13d907fb6e9364a2de74debf</code>。Docling本体の配備releaseは<code>0def63e62fb824f1162fbee447fab8b0fbb282db7a24692b0363c0acd951804a</code>、file
+      API bundleは<code>e6446b4712e67084dce25a29c3e77082bd971c3340e603b7489d53528c5aec7b</code>。有効Docling process
+      manifestDigestは<code>8da7ab403d46819c560ba55d483913cf7710eba2a4cc9e1c7ef9a6acb5a7e1e9</code>、Local Service catalog
+      revisionは<code>0e329df542be3f56537b9623af5203a1a557385105c0e02b80a7c3c2e6e73097</code>。元の実装調査基点ad375c68dffeeedcded438debfccab90d7fbc00aと隣接Docling
+      checkout 94f4351142afad6326058c373443bf1c2c8ffccdを、実配備版と混同しない。
+    </p>
+    <table>
+      <caption>
+        受入結果と残る作業
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">確認結果</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">停止中・file-only</th>
+          <td>
+            本番のeumenes領域で一覧・新規・読込み・更新が成功。日本語・CRLF・装飾付き復元情報・ID維持・digest計算を確認。2並行更新は200と412、古いETagは412、別記事は保持した。この試験の前後でDoclingはinactive/dead、MainPID=0。SQLite本体とsidecar計3ファイルのSHA-256が一致し、LARM側で索引を更新していないことを確認。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">競合・障害</th>
+          <td>
+            4プロセスの同時更新は1件成功・3件412。Docling側の共有ロックによるmetadata変更を検出。stage直後のSIGKILL、publish前fsync失敗、publish後読戻し失敗、不完全HTTP
+            upload、確定後のHTTP応答切断とGET照合を確認。他記事と未知metadataを保持。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">既存同期・別試験</th>
+          <td>
+            検証用領域でのStore・通常アプリ初期化試験に加え、本番の通常Local Service
+            ensureでDoclingを起動し、既存の知識APIから索引同期と日本語全文検索を実行。保存記事の安定IDを検索結果で確認した。本体の直接旧Wiki
+            APIも410。検索はtext
+            modeのみでOCR・LLMを要求しない。試験後は利用leaseを解放して通常停止し、本文・復元情報・ETagが変わらないことを確認。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">旧API</th>
+          <td>
+            本番gatewayの一覧GET・import
+            POST・記事PUTはすべて410。これらの要求でDoclingは起動しなかった。本体を明示起動した別試験でも直接旧Wiki
+            APIの410を確認。controllerのunit hash・asset hash・manifest検査を含むpreflightも成功。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">本番配備・受入</th>
+          <td>
+            完了。LARMは署名付きrelease経路で配備し、常駐file
+            workerと更新済みgatewayは稼働中。Docling本体は通常起動試験後に停止済み。新入口は同じLARM
+            base URLの/v1/docling/capabilitiesと/v1/docling/documents。認証は既存LARM
+            Bearer、許可namespaceはeumenes。Eumenes Artifactの実画面からの往復は未確認。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      配備用bundleはprepare-docling-files.tsで生成する。install-docling-files.pyは既定reviewのみで、管理者が--applyと明示bundle
+      digestを指定する。更新済みLARM
+      releaseを先に通常のrelease手順で配備する。installerは有効Docling設定からbindingを作り、member・gatewayの正規unitとprocess
+      descriptorのunitHashes・assetHashes・manifestDigest、およびdaemonが読むService登録を一緒に更新する。controllerが拒否するdrop-inだけの変更を行わない。Doclingは停止中に実施し、起動するのはfile
+      workerのみ。LARM daemonとgatewayは再起動する。本体の次回通常起動は別の受入として記録する。
+    </p>
+    <p>
+      受入用の2記事をeumenes領域へ保存した。IDは<code>wiki-0098348f84c64b66879b8f253d2a8716</code>と<code>wiki-e8c7fd28caee485f9886f55a19a51813</code>。pathはそれぞれ<code>_larm-acceptance/docling-files-ID.md</code>の形で、削除操作は追加していない。利用者の既存記事は変更していない。本番での応答喪失・SIGKILL・ディスク障害の注入は行わず、検証用領域の障害試験を根拠とする。
+    </p>
+    <details>
+      <summary>管理者による配備・検証手順</summary>
+      <p>
+        今回のdaemon変更は通常のLARM
+        release手順で配備済み。再配備時も同じ手順を使う。既存の別作業の未コミット差分を一緒に配備しない。準備済みfile
+        bundleのdigestは<code>e6446b4712e67084dce25a29c3e77082bd971c3340e603b7489d53528c5aec7b</code>。reviewでは設定・unitを変更しない。--applyには停止中のDoclingと更新済みLARM
+        releaseが必要。
+      </p>
+      <pre><code>sudo python3 deploy/local-node/scripts/install-docling-files.py \
+  --stage /srv/ai/local-services-prepared/docling-files \
+  --namespace eumenes --daemon-user ugnoguchi
+
+sudo python3 deploy/local-node/scripts/install-docling-files.py \
+  --stage /srv/ai/local-services-prepared/docling-files \
+  --namespace eumenes --daemon-user ugnoguchi \
+  --expected-digest e6446b4712e67084dce25a29c3e77082bd971c3340e603b7489d53528c5aec7b --apply</code></pre>
+      <p>
+        install後、既存LARM認証でcapabilities・一覧・新規・読込み・更新を確認し、Docling
+        memberのinactive/deadが処理前後で維持されることを記録する。許可namespace内に検証記事を作るので、文書IDとpathを明示して確認する。削除APIは作らない。次に通常本体起動を伴う索引同期の受入と、Eumenes
+        Artifactからの往復を別に確認する。
+      </p>
+      <p>
+        repositoryの全体checkに加え、配備済みPython・site-packagesでdocling-filesのtest_*.pyを実行する。HTTP統合testはLARM_DOCLING_TEST_PYTHONとLARM_DOCLING_TEST_RELEASEを指定し、通常アプリ受入はDOCLING_MODELS_DIRを配備設定に合わせてverify-application.pyで実行する。これらは検証用データで行う。本番文書へ検証操作を行った意味にはしない。
+      </p>
+    </details>
+    <p>
+      概念Pageとモデル・Profile一覧Pageにも、file-only
+      APIの本番配備・停止中保存・通常起動索引受入と、Eumenes画面操作未確認の区別を同期する。他の能力の確認日と稼働revisionは、その能力の既存記録を保持する。
+    </p>
+  </section>
+</article>

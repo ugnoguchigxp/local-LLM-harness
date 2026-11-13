@@ -2,7 +2,7 @@ import type { Hono } from "hono";
 import { MediaVariantBusyError, MediaVariantResourceError } from "@larm/backends";
 import { imageGenerationRequestSchema, memoryResourceError } from "@larm/core";
 import { errorBody, readJson } from "../app-http";
-import { ImageModelUnavailableError, ImageWorkerStopError, type ImageGenerationProvider } from "../image-generation-provider";
+import { ImageModelUnavailableError, ImageWorkerStopError, InvalidImageRequestError, type ImageGenerationProvider } from "../image-generation-provider";
 import type { ControlEvent } from "../controller";
 
 export function registerImageGenerationRoutes(app: Hono, provider: ImageGenerationProvider | undefined,
@@ -12,7 +12,7 @@ export function registerImageGenerationRoutes(app: Hono, provider: ImageGenerati
     const request = imageGenerationRequestSchema.safeParse(await readJson(c, 32 * 1024));
     if (!request.success) return c.json(errorBody("invalid_image_request", "invalid image generation request"), 400);
     const id = `image_req_${crypto.randomUUID()}`;
-    const model = request.data.model ?? "qwen-image-2.1-turbo";
+    const model = provider.resolveModel(request.data);
     const started = Date.now();
     let status = 503;
     let outcome = "image_generation_failed";
@@ -23,6 +23,11 @@ export function registerImageGenerationRoutes(app: Hono, provider: ImageGenerati
       outcome = "succeeded";
       return c.json(result);
     } catch (error) {
+      if (error instanceof InvalidImageRequestError) {
+        status = 400;
+        outcome = "invalid_image_request";
+        return c.json(errorBody(outcome, error.message), 400);
+      }
       if (error instanceof ImageModelUnavailableError) {
         outcome = "image_model_unavailable";
         return c.json(errorBody(outcome, error.message), 503);

@@ -8,6 +8,8 @@ import hashlib
 import io
 import json
 import os
+import shutil
+import sqlite3
 import subprocess
 import threading
 import time
@@ -21,6 +23,42 @@ MODEL = "qwen-image-2.1-turbo"
 MODEL_SOURCE = "AtomicChat/Qwen-Image-2.1-Turbo-GGUF"
 MODEL_REVISION = "bb25d06bc74119c12207243d68917951e6d9c232"
 SIGMAS = [1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0.0]
+
+
+def open_generation_history(root: Path) -> sqlite3.Connection:
+    root.mkdir(parents=True, mode=0o700, exist_ok=True)
+    path = root / "generation.sqlite3"
+    for candidate in (path, Path(str(path) + "-wal"), Path(str(path) + "-shm"), Path(str(path) + "-journal")):
+        if candidate.is_symlink():
+            raise RuntimeError("image generation history must not use symlinks")
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
+    db = sqlite3.connect(path, timeout=5)
+    try:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version not in (0, 1):
+            raise RuntimeError("unsupported image generation history version")
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute("PRAGMA secure_delete=ON")
+        db.execute("CREATE TABLE IF NOT EXISTS image_generations (artifact_id TEXT PRIMARY KEY NOT NULL, record_json TEXT NOT NULL)")
+        db.execute("PRAGMA user_version=1")
+        db.commit()
+        return db
+    except BaseException:
+        db.close()
+        raise
+
+
+def sync_directory(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def available_bytes() -> int:
@@ -37,11 +75,13 @@ class Provider:
     steps = 8
     alignment = 32
     sigmas = SIGMAS
+    cfg_scale = 1.0
 
     def __init__(self, command: list[str], endpoint: str, artifact_root: Path) -> None:
         self.command, self.endpoint, self.artifact_root = command, endpoint, artifact_root
         self.child: subprocess.Popen | None = None
         self.generation_lock = threading.Lock()
+        self.closed = threading.Event()
 
     def request(self, path: str, payload: dict | None = None) -> dict:
         if not path.startswith(("/v1/", "/sdcpp/v1/")) or "?" in path or "#" in path:
@@ -56,6 +96,7 @@ class Provider:
             return json.loads(encoded)
 
     def start(self) -> None:
+        self.closed.clear()
         # Never take ownership of an unrelated listener on the private port.
         import errno
         import socket
@@ -112,6 +153,7 @@ class Provider:
             return False
 
     def close(self) -> None:
+        self.closed.set()
         if self.child is not None and self.child.poll() is None:
             self.child.terminate()
             try:
@@ -144,40 +186,49 @@ class Provider:
     def prepare_prompt(self, prompt: str, width: int, height: int) -> str:
         return prompt
 
+    def generate_raw(self, prompt: str, engine_width: int, engine_height: int, seed: int) -> bytes:
+        started = time.monotonic()
+        sample_params = {"sample_method": "euler", "sample_steps": self.steps, "guidance": {"txt_cfg": self.cfg_scale}}
+        if self.sigmas is not None:
+            sample_params["custom_sigmas"] = self.sigmas
+        job = self.request("/sdcpp/v1/img_gen", {
+            "prompt": prompt, "width": engine_width, "height": engine_height, "seed": seed,
+            "batch_count": 1, "output_format": "png", "preview": "none",
+            "sample_params": sample_params,
+        })
+        while True:
+            if self.closed.is_set() or self.child is None or self.child.poll() is not None:
+                raise RuntimeError(f"{self.model_name} engine exited during generation")
+            if available_bytes() < 16 * 1024**3:
+                self.close()
+                raise RuntimeError("generation stopped at the 16 GiB memory floor")
+            if time.monotonic() - started > 850:
+                self.close()
+                raise RuntimeError("image generation timed out")
+            result = self.request(job["poll_url"])
+            if result["status"] == "completed":
+                break
+            if result["status"] in ("failed", "cancelled"):
+                raise RuntimeError(f"{self.model_name} generation failed")
+            time.sleep(0.2)
+        return base64.b64decode(result["result"]["images"][0]["b64_json"], validate=True)
+
     def generate(self, request: dict) -> dict:
         prompt, width, height, seed, output_format = self.validate_request(request)
         if not self.generation_lock.acquire(blocking=False):
             raise RuntimeError("image provider is busy")
+        history = None
+        stage = None
+        artifact_id = None
+        recorded = published = False
         try:
             started = time.monotonic()
+            history = open_generation_history(self.artifact_root)
             prompt = self.prepare_prompt(prompt, width, height)
             # Preserve exact public dimensions after native model alignment.
             engine_width, engine_height = ((value + self.alignment - 1) // self.alignment * self.alignment for value in (width, height))
-            sample_params = {"sample_method": "euler", "sample_steps": self.steps, "guidance": {"txt_cfg": 1.0}}
-            if self.sigmas is not None:
-                sample_params["custom_sigmas"] = self.sigmas
-            job = self.request("/sdcpp/v1/img_gen", {
-                "prompt": prompt, "width": engine_width, "height": engine_height, "seed": seed,
-                "batch_count": 1, "output_format": "png", "preview": "none",
-                "sample_params": sample_params,
-            })
-            while True:
-                if self.child is None or self.child.poll() is not None:
-                    raise RuntimeError(f"{self.model_name} engine exited during generation")
-                if available_bytes() < 16 * 1024**3:
-                    self.close()
-                    raise RuntimeError("generation stopped at the 16 GiB memory floor")
-                if time.monotonic() - started > 850:
-                    self.close()
-                    raise RuntimeError("image generation timed out")
-                result = self.request(job["poll_url"])
-                if result["status"] == "completed":
-                    break
-                if result["status"] in ("failed", "cancelled"):
-                    raise RuntimeError(f"{self.model_name} generation failed")
-                time.sleep(0.2)
+            raw = self.generate_raw(prompt, engine_width, engine_height, seed)
             from PIL import Image
-            raw = base64.b64decode(result["result"]["images"][0]["b64_json"], validate=True)
             with Image.open(io.BytesIO(raw)) as source:
                 source.load()
                 if source.size != (engine_width, engine_height):
@@ -187,9 +238,11 @@ class Provider:
             now = datetime.now(timezone.utc)
             artifact_id = f"image_{uuid.uuid4().hex}"
             directory = self.artifact_root / now.strftime("%Y") / now.strftime("%m") / artifact_id
-            directory.mkdir(parents=True, mode=0o700, exist_ok=False)
+            directory.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+            stage = directory.with_name(f".{artifact_id}.tmp")
+            stage.mkdir(mode=0o700, exist_ok=False)
             filename = f"image.{output_format}"
-            target = directory / filename
+            target = stage / filename
             image.save(target, format=output_format.upper(), **({"quality": 80, "method": 4} if output_format == "webp" else {}))
             payload = target.read_bytes()
             metadata = {
@@ -199,21 +252,56 @@ class Provider:
                 "bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest(),
                 "model": self.model_source, "modelRevision": self.model_revision, "seed": seed, "steps": self.steps,
             }
-            metadata_path = directory / "metadata.json"
+            metadata_path = stage / "metadata.json"
             metadata_path.write_text(json.dumps(metadata, ensure_ascii=False) + "\n")
             os.chmod(target, 0o600)
             os.chmod(metadata_path, 0o600)
+            for path in (target, metadata_path):
+                with path.open("rb") as saved:
+                    os.fsync(saved.fileno())
+            sync_directory(stage)
+            inference = {"prompt": prompt, "width": engine_width, "height": engine_height,
+                "seed": seed, "steps": self.steps, "sampler": "euler", "cfgScale": self.cfg_scale}
+            if self.sigmas is not None:
+                inference["sigmas"] = self.sigmas
+            runtime = {"engine": Path(self.command[0]).name}
+            for field, flag in (("diffusionModelFile", "--diffusion-model"), ("textEncoderFile", "--llm"), ("vaeFile", "--vae")):
+                if flag in self.command and self.command.index(flag) + 1 < len(self.command):
+                    runtime[field] = Path(self.command[self.command.index(flag) + 1]).name
+            record = {"version": 1, "artifactId": artifact_id, "createdAt": metadata["createdAt"],
+                "artifactSha256": metadata["sha256"], "request": request,
+                "model": self.model_source, "modelRevision": self.model_revision, "inference": inference, "runtime": runtime}
+            history.execute("INSERT INTO image_generations(artifact_id,record_json) VALUES(?,?)",
+                (artifact_id, json.dumps(record, ensure_ascii=False)))
+            history.commit()
+            recorded = True
+            # A published image always has a committed prompt, even if HTTP is interrupted.
+            os.rename(stage, directory)
+            published = True
+            for parent in (directory.parent, directory.parent.parent, self.artifact_root):
+                sync_directory(parent)
             return {"object": "image_generation", "status": "succeeded",
                 "artifact": {**{k: v for k, v in metadata.items() if k != "file"},
                     "contentUrl": f"/v1/image-artifacts/{artifact_id}/content"},
                 "durationMs": round((time.monotonic() - started) * 1000)}
         finally:
-            self.generation_lock.release()
+            try:
+                if stage is not None and not published:
+                    shutil.rmtree(stage, ignore_errors=True)
+                if history is not None:
+                    try:
+                        if recorded and not published:
+                            history.execute("DELETE FROM image_generations WHERE artifact_id=?", (artifact_id,))
+                            history.commit()
+                    finally:
+                        history.close()
+            finally:
+                self.generation_lock.release()
 
 
 class Handler(BaseHTTPRequestHandler):
     provider: Provider
-    server_version = "larm-qwen-image21-turbo/1"
+    server_version = "larm-image/1"
 
     def respond(self, status: int, body: dict) -> None:
         encoded = json.dumps(body, ensure_ascii=False).encode()
@@ -246,50 +334,20 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             self.respond(400, {"error": "invalid_request", "message": str(error)})
         except Exception as error:
-            if getattr(error, "code", None) == "image_model_unavailable":
-                return self.respond(503, {"error": "image_model_unavailable", "message": "selected image model is unavailable"})
+            if getattr(error, "code", None) in ("image_model_unavailable", "image_resource_exhausted"):
+                return self.respond(503, {"error": error.code, "message": str(error)})
             import traceback
             traceback.print_exc()
             self.respond(503, {"error": "generation_failed", "message": "image generation failed"})
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--host", default="127.0.0.1", choices=["127.0.0.1"])
-    parser.add_argument("--port", type=int, default=8091)
-    parser.add_argument("--engine-port", type=int, default=8092)
-    parser.add_argument("--models-config", type=Path,
-        default=Path(__file__).resolve().parents[3] / "config/local-node/image-models.json")
-    for field in ("engine", "model", "encoder", "vae", "artifact-root"):
-        parser.add_argument(f"--{field}", type=Path, required=True)
-    args = parser.parse_args()
-    for path in (args.engine, args.model, args.encoder, args.vae):
-        if not path.is_absolute() or not path.is_file():
-            parser.error("engine and weight files must be existing absolute paths")
-    if not args.artifact_root.is_absolute() or not 1 <= args.port <= 65535 or not 1 <= args.engine_port <= 65535 or args.port == args.engine_port:
-        parser.error("invalid artifact root or ports")
-    args.artifact_root.mkdir(parents=True, mode=0o700, exist_ok=True)
-    command = [str(args.engine), "--diffusion-model", str(args.model), "--llm", str(args.encoder),
-        "--vae", str(args.vae), "--diffusion-fa", "--rng", "cpu", "-t", "16",
-        "--cfg-scale", "1", "--steps", "8", "--sampling-method", "euler",
-        "--sigmas", ",".join(map(str, SIGMAS)), "--listen-ip", "127.0.0.1",
-        "--listen-port", str(args.engine_port)]
-    provider = Provider(command, f"http://127.0.0.1:{args.engine_port}", args.artifact_root)
+    # Retain the historical executable name as an entry point to the shared worker.
     import importlib.util
     spec = importlib.util.spec_from_file_location("larm_image_router", Path(__file__).with_name("image-model-router.py"))
     router = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(router)
-    provider = router.ImageModelRouter(provider, args.models_config, args.engine_port)
-    Handler.provider = provider
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
-    try:
-        provider.start()
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
-        provider.close()
+    router.main()
 
 
 if __name__ == "__main__":

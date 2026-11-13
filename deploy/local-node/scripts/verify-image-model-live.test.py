@@ -14,13 +14,13 @@ class ImageStopProofTest(unittest.TestCase):
         def item(pid, model, started):
             return {"native": {"pid": pid}, "modelPath": model, "startedAtEpoch": started}
         observations = [item(1, "Qwen-Image-2.1-Turbo.gguf", 10),
-            item(2, "flux3-image-klein-Q8_0.gguf", 20), item(3, "flux3-image-klein-Q8_0.gguf", 31),
+            item(2, "MiniMax-H3-Image-Q8_0.gguf", 20), item(3, "MiniMax-H3-Image-Q8_0.gguf", 31),
             item(4, "Qwen-Image-2.1-Turbo.gguf", 32)]
-        own = module.select_request_process(observations, "flux-3-image-klein", "1970-01-01T00:00:30.000Z")
+        own = module.select_request_process(observations, "minimax-h3-image", "1970-01-01T00:00:30.000Z")
         self.assertEqual(own["native"]["pid"], 2)
 
-    def test_default_model_selects_qwen_process(self):
-        observations = [{"native": {"pid": 4}, "modelPath": "Qwen-Image-2.1-Turbo-AD-Q4_K.gguf", "startedAtEpoch": 20}]
+    def test_default_model_selects_h3_process(self):
+        observations = [{"native": {"pid": 4}, "modelPath": "MiniMax-H3-Image-Q8_0.gguf", "startedAtEpoch": 20}]
         self.assertEqual(module.select_request_process(observations, "default", "1970-01-01T00:00:30Z")["native"]["pid"], 4)
 
     def test_absent_or_reused_pid_is_stopped_but_same_process_is_not(self):
@@ -36,7 +36,7 @@ class ImageStopProofTest(unittest.TestCase):
 
     def test_missing_evidence_cannot_claim_a_stopped_model(self):
         with self.assertRaisesRegex(RuntimeError, "not observed"):
-            module.select_request_process([], "flux-3-image-klein", "1970-01-01T00:00:30Z")
+            module.select_request_process([], "minimax-h3-image", "1970-01-01T00:00:30Z")
 
 
 if __name__ == "__main__":

@@ -79,6 +79,8 @@ export * from "./music-library";
 export { paginateMusicFavorites } from "./music-pagination";
 export * from "./music-tags";
 export * from "./image-artifact";
+export * from "./image-model-config";
+export * from "./image-generation-history";
 export {
   API_OPERATIONS,
   apiOperationGovernance,
@@ -357,5 +359,6 @@ export * from "./compute";
 
 export * from "./reasoning";
 export { memoryResourceError, resourceErrorFields, nodeAdmissionSchema } from "./resource-errors";
+export * from "./docling-documents";
 
 export { speechControlsSchema, inspectSpeechControls, type SpeechControls } from "./speech-controls";
