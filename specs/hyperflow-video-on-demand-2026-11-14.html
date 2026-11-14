@@ -7,10 +7,11 @@
     Flashの超高速感は弱く、先の猫はPikaより脚が短くなるという品質上の限界を保持する。
   </p>
   <p>
-    状態：source実装と全体チェックは完了。初版7ddf90bc984835634f44e287e0b24b7f5b5a5e30は 2026-11-14
-    16:24 JSTに署名付き経路で本番反映した。公開APIの完成動画受入は後続修正で再試験する。
+    状態：2026-11-14 JST、署名付き本番反映と公開APIの実生成受入を完了した。
+    実装source・稼働releaseは49b6de4840338dac102a14bf53d7db474679e1c0。
+    初版7ddf90bc984835634f44e287e0b24b7f5b5a5e30の長時間通信を修正し、再試験で完成を確認した。
     作業元sourceは80d1bbddc44d7369259f6c818668c84ac750c352。
-    読み取りで確認した稼働releaseはf38d716d369cf62d4601df2c0eb3a1c7fc080121、 catalog
+    配備前に読み取りで確認した稼働releaseはf38d716d369cf62d4601df2c0eb3a1c7fc080121、 catalog
     revisionはbeb28d13e6c1ee4931298bfa375bad3e31ca281521ce61bd3626e55649951fe5。
     配備用branchは稼働版f38d716d369cf62d4601df2c0eb3a1c7fc080121を基点に、今回の動画変更だけを適用した。
     元worktreeの未commit実験記録と未配備変更は保持する。登録やfile配置だけで本番受入済みとは扱わない。
@@ -140,33 +141,51 @@
       daemonの動画保存先を反映し、動画workerの自動起動を無効にする。新規unitの登録には管理者権限が必要である。
     </p>
     <p>
-      正本Pageの更新では、sourceの新しい動画契約と稼働releaseの未反映を区別する。
+      正本Pageの更新では、source実装、稼働release、公開APIの実生成受入とconsumer画面での受入を区別する。
       Page保守だけを理由に起動・配備を行わない。
     </p>
   </section>
   <section id="public-api-acceptance">
     <h2>公開APIによる配備受入</h2>
     <p>
-      初版の稼働releaseは7ddf90bc984835634f44e287e0b24b7f5b5a5e30、catalog revisionは
+      現在の実装source・稼働releaseは49b6de4840338dac102a14bf53d7db474679e1c0、catalog revisionは
       8c3f9226e700746351d8f5f68cd0075afbbe95deb06f94ea4b4a36e9c6b262db。
-      activatorのhealth・契約確認は成功した。GET /v3/agent-profiles?profile=SAAA-w-videoから
-      解決先saaa-conversation-gemma4-26b-voiceと動画serviceを確認した。 配備前に記録したnative
-      Provider process 5件はPIDと開始tickを維持した。 daemonと、その管理下のhost
+      builderの全体check・依存監査・critical coverage ratchet
+      20ファイルと、activatorのhealth・契約確認は成功した。 GET
+      /v3/agent-profiles?profile=SAAA-w-videoから
+      解決先saaa-conversation-gemma4-26b-voiceと動画serviceを確認した。 今回追跡したnative Provider
+      process 5件は配備前から実生成後までPIDと開始tickを維持した。 daemonと、その管理下のhost
       ingress・gatewayは更新時に再起動した。
     </p>
     <p>
       初回jobはvideo_1634941702924ba298a140846bf3db1a。約274秒で生成失敗となり、完成動画は公開しなかった。
       推論の3/4段階までは832500/832500のfinite検査が正常で、host空きは安全床を十分上回っていた。
       完成まで返答しない内部worker呼出しに通信ライブラリの既定idle timerが適用されるため、
-      後続修正ではこの呼出しだけsocket timerを無効にして、既存の取消と20分のjob期限へ統一する。
-      job期限時にも停止確認まで排他を保持する回帰試験を追加した。
+      後続修正ではこの呼出しだけsocket timerを無効にして、既存の取消と20分のjob期限へ統一した。
+      job期限時にも停止確認まで排他を保持する回帰試験を追加した。 Bun
+      1.4.0で、310秒後に返答するloopback serverへ同時に2要求を送る再現試験も行った。
+      既定設定は300.311秒でTimeoutError、socket timer無効の要求は310.003秒で200となった。
     </p>
     <p>
       実生成中に画像・音楽・会話・音声・Allocation・Connection・追加動画・Python計算・3D・context・判断trainingの
       11種類の新規要求が409 on_demand_busyで拒否された。
       状態とSSEは取得でき、同じキーは同じjob、同じキーで異なる要求は409
-      idempotency_conflictとなった。 失敗後のworkerはinactive・MainPID
-      0を確認した。通信修正後の完成・全decode・停止後取得の受入は未完了である。
+      idempotency_conflictとなった。失敗後のworkerはinactive・MainPID 0を確認した。
+      修正版でも11種類の拒否、状態・SSE、再送、変更bodyの競合を再確認した。
+    </p>
+    <p>
+      修正版の完成jobはvideo_00cdb25084744fafa8c29556ade0f2cf。公開POSTから完成確認まで519.629秒（約8分40秒）。
+      保存結果は480×480・24fps・120 frames・5.000秒、H.264と32kHz stereo AACのMP4、1,642,554 bytes。
+      SHA-256は<code>b0ab6d9d95bb77d7e794cb2be130156d00e488197b51c04e96d26a5d5829ee5d</code>で、
+      利用者が先に確認したFlash動画とbyte単位で一致した。4/4段階のfinite検査、MP4全decode、
+      保存requestとモデル・engineの固定revisionの一致、認証、Range 206と不正suffixの416を確認した。
+      consumer画面での依頼操作は今回の受入範囲に含めない。
+    </p>
+    <p>
+      3秒間隔の観測で、worker process groupのRSS最大は39.358GiB、host
+      MemAvailable最小は64.462GiBだった。 RSSにはmmapが含まれ、先行試験のGPU GTT値と単純加算しない。
+      完成jobの公開時はworkerがinactive・MainPID 0であり、保存後のMP4とmetadata取得、一覧への掲載、
+      その他の新規要求に対する排他解除を確認した。動画workerの自動起動は無効、次の動画要求でオンデマンド起動する。
     </p>
   </section>
 </article>
