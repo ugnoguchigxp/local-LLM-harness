@@ -188,4 +188,111 @@
       その他の新規要求に対する排他解除を確認した。動画workerの自動起動は無効、次の動画要求でオンデマンド起動する。
     </p>
   </section>
+  <section id="av1-storage-comparison">
+    <h2>AV1とOpusによる保存容量・変換速度の比較</h2>
+    <p>
+      2026-11-14
+      JST。利用者の出力形式、圧縮効果と変換速度の質問に対し、保存済みFlash動画で比較した。
+      公開APIと保存済みMP4は変更せず、モデルの再生成も行っていない。 現行MP4はH.264 CRF 18とAAC
+      192kbps、480×480、24fps、120 frames、5秒、1,642,554 bytesである。
+      生成engineが保存したMJPEG・PCMのAVIから最初の120
+      framesを圧縮する方法と、既存MP4の再圧縮を区別した。
+    </p>
+    <p>
+      AI Max+ 395、FFmpeg 8.0.1、SVT-AV1 2.3.0のCPU encodingで測定した。 AV1はpreset 6、10bit
+      YUV420、full range、level-of-parallelism 6。 CPU affinityは利用可能な全logical CPUで、8
+      coreへの固定制限はしていない。 音声はOpus 96kbps・48kHz stereo。処理を直列に3回実行したwall
+      clockの中央値を用いる。 file
+      cacheがある状態でのffmpeg起動から終了までを測り、モデル生成、画質指標の計算、検証時間は含めない。
+    </p>
+    <table>
+      <caption>
+        5秒動画1本の実測。削減率の基準は現行MP4。MBは10進表記。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">入力と出力</th>
+          <th scope="col">設定</th>
+          <th scope="col">保存bytes</th>
+          <th scope="col">削減率</th>
+          <th scope="col">変換秒・中央値</th>
+          <th scope="col">元AVIに対するSSIM</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">元AVIから現行MP4</th>
+          <td>H.264 CRF 18</td>
+          <td>1,642,554</td>
+          <td>基準</td>
+          <td>今回未測定</td>
+          <td>0.987686</td>
+        </tr>
+        <tr>
+          <th scope="row">元AVIからWebM</th>
+          <td>AV1 CRF 18</td>
+          <td>1,326,777</td>
+          <td>19.22%</td>
+          <td>2.172</td>
+          <td>0.987595</td>
+        </tr>
+        <tr>
+          <th scope="row">元AVIからWebM</th>
+          <td>AV1 CRF 24</td>
+          <td>1,024,692</td>
+          <td>37.62%</td>
+          <td>2.173</td>
+          <td>0.984297</td>
+        </tr>
+        <tr>
+          <th scope="row">既存MP4からWebM</th>
+          <td>AV1 CRF 18</td>
+          <td>1,235,063</td>
+          <td>24.81%</td>
+          <td>2.174</td>
+          <td>0.982649</td>
+        </tr>
+        <tr>
+          <th scope="row">既存MP4からWebM</th>
+          <td>AV1 CRF 24</td>
+          <td>962,152</td>
+          <td>41.42%</td>
+          <td>2.218</td>
+          <td>0.980430</td>
+        </tr>
+        <tr>
+          <th scope="row">既存MP4からWebM</th>
+          <td>AV1 CRF 30</td>
+          <td>686,844</td>
+          <td>58.18%</td>
+          <td>2.171</td>
+          <td>0.976493</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      元データからのAV1 CRF
+      18は、今回のSSIMが現行H.264と近く、画質維持を優先する保存候補では約2割削減となった。 CRF
+      24では約4割を削減する一方、指標上の誤差も増える。MP4再圧縮のCRF 30では約6割を削減したが、
+      既存圧縮へ追加の非可逆損失を与える。実装する場合は生成engineのAVIから直接AV1へ圧縮する方針が適切である。
+      単一の480角・5秒のCG action動画に対する結果であり、他の内容や解像度への削減率を保証しない。
+      SSIMは知覚画質と同一ではなく、同等の指標を完全な見た目の一致と扱わない。
+    </p>
+    <p>
+      指標はdecoded frameの番号を合わせ、共通time base 1/24、setpts=N、full-range
+      YUV420に正規化した120 framesで求めた。 WebMのmillisecond
+      timestampをそのままframesyncへ渡すと比較frameがずれるため、その初期測定値は採用していない。
+      120 framesの映像と、各channel 240,000 samples（48kHzで5秒）の音声を復号して確認した。
+      FFmpegのOpus parserは警告を出すが、CRF 24のWebMを独立したlibopus decoderでも検証し、 251
+      packetsすべてで復号errorがなく、paddingを除いたsample数も一致した。consumer
+      browserでの再生は未確認である。
+    </p>
+    <p>
+      既存MP4のSHA-256は<code>b0ab6d9d95bb77d7e794cb2be130156d00e488197b51c04e96d26a5d5829ee5d</code>。
+      入力、変換引数、3回の時間、画質指標と出力hashの記録は
+      <code>/srv/ai/data/benchmarks/video-webm-comparison-20261114/comparison-final.json</code>に保存した。
+      WebMの比較動画、診断logと切り出し画像は同じ外部directoryに置き、source-only
+      repositoryへ含めない。
+    </p>
+  </section>
 </article>
