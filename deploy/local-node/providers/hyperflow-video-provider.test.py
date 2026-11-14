@@ -26,7 +26,7 @@ class VideoWorkerTest(unittest.TestCase):
             latent.write_bytes(struct.pack("<8i", 5, 0, 0, 30, 30, 37, 25, 1) + struct.pack("<f", float("nan")) * 832500)
             with self.assertRaises(ValueError): worker.validate_latent(latent)
 
-    def test_real_mp4_packaging_from_fake_engine_and_finite_latent(self):
+    def test_real_balanced_webm_packaging_from_fake_engine_and_finite_latent(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp); engine = root / "engine.py"
             engine.write_text(textwrap.dedent('''\
@@ -44,10 +44,16 @@ class VideoWorkerTest(unittest.TestCase):
             old = worker.available_bytes; worker.available_bytes = lambda: 128 * 1024**3
             try:
                 result = provider.generate(dict(jobId="video_" + "b" * 32, prompt="A fast runner; $(touch never)", seed=42))
-                output = root / "work" / ("video_" + "b" * 32) / "output.mp4"
+                output = root / "work" / ("video_" + "b" * 32) / "output.webm"
                 self.assertEqual(result["bytes"], output.stat().st_size)
+                self.assertEqual(result["mimeType"], "video/webm")
+                self.assertEqual(result["encoding"]["crf"], 24)
+                self.assertGreater(result["encoding"]["conversionSeconds"], 0)
                 probe = json.loads(subprocess.check_output(['ffprobe','-v','error','-count_frames','-show_streams','-of','json',str(output)]))
-                self.assertEqual(next(s for s in probe['streams'] if s['codec_type']=='video')['nb_read_frames'], '120')
+                video = next(s for s in probe['streams'] if s['codec_type']=='video')
+                audio = next(s for s in probe['streams'] if s['codec_type']=='audio')
+                self.assertEqual((video['codec_name'], video['nb_read_frames'], video['pix_fmt'], video['color_range']), ('av1', '120', 'yuv420p10le', 'pc'))
+                self.assertEqual((audio['codec_name'], audio['sample_rate'], audio['channels']), ('opus', '48000', 2))
                 self.assertFalse((root / "never").exists())
             finally: worker.available_bytes = old; provider.stop()
 

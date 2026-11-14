@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, rm, statfs, realpath, open } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { videoGenerationRequestSchema, videoJobSchema, videoArtifactSchema, type VideoJob,
+import { videoGenerationRequestSchema, videoJobSchema, videoArtifactSchema, videoEncodingSchema, type VideoJob,
   type VideoGenerationRequest, type OnDemandExecution } from "@larm/core";
 import { MediaVariantStopError, type MediaVariantManager } from "@larm/backends";
 import { durableJson, safeFile, syncDirectory } from "./mesh-store";
@@ -29,6 +29,10 @@ export class VideoManager {
     fetchImpl?: typeof fetch; timeoutMs?: number; maxBytes?: number;
   }) {}
   private directory(id: string) { return join(this.options.root, "jobs", id); }
+  private outputName(mimeType: "video/mp4" | "video/webm") { return mimeType === "video/webm" ? "output.webm" : "output.mp4"; }
+  private async removeOutput(id: string) {
+    for (const name of ["output.mp4", "output.webm"]) await rm(join(this.directory(id), name), { force: true });
+  }
   private save(r: Record) { return durableJson(join(this.directory(r.job.jobId), "record.json"), r); }
   private serial<T>(work: () => Promise<T>): Promise<T> {
     const result = this.tail.then(work); this.tail = result.then(() => {}, () => {}); return result;
@@ -48,9 +52,9 @@ export class VideoManager {
           r.job = { ...r.job, status: "failed", phase: "failed", error: { code: "worker_stop_failed", message: "video worker shutdown is unconfirmed" } };
         } else if (r.cancelRequested) {
           r.job = { ...r.job, status: "cancelled", phase: "cancelled", result: undefined, error: { code: "cancelled", message: "cancellation recovered after confirmed worker stop" } };
-          await rm(join(this.directory(id), "output.mp4"), { force: true });
+          await this.removeOutput(id);
         } else if (r.job.result && r.job.status !== "cancelled") {
-          const content = await safeFile(this.options.root, join(this.directory(id), "output.mp4"), 64 * 1024 ** 2);
+          const content = await safeFile(this.options.root, join(this.directory(id), this.outputName(r.job.result.mimeType)), 64 * 1024 ** 2);
           if (hash(content) !== r.job.result.sha256) throw new Error("video recovery hash mismatch");
           r.job = { ...r.job, status: "completed", phase: "completed", error: undefined };
         } else r.job = { ...r.job, status: "failed", phase: "failed", error: { code: "generation_interrupted", message: "generation interrupted by restart; no automatic regeneration" } };
@@ -66,7 +70,7 @@ export class VideoManager {
   artifact(id: string, kind: "content" | "metadata") {
     const r = this.records.get(id);
     if (r?.job.status !== "completed" || !r.job.result) return undefined;
-    return { path: join(this.directory(id), kind === "content" ? "output.mp4" : "metadata.json"), metadata: r.job.result };
+    return { path: join(this.directory(id), kind === "content" ? this.outputName(r.job.result.mimeType) : "metadata.json"), metadata: r.job.result };
   }
   subscribe(id: string, listener: (job: VideoJob) => void) {
     const set = this.listeners.get(id) ?? new Set(); set.add(listener); this.listeners.set(id, set);
@@ -137,15 +141,17 @@ export class VideoManager {
       const chunks: Uint8Array[] = []; let size = 0;
       try { for (;;) { const c = await reader.read(); if (c.done) break; size += c.value.length; if (size > 64 * 1024) throw new Error("oversized video worker response"); chunks.push(c.value); } }
       finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
-      const metadata = z.object({ modelRevision: z.string().regex(/^[a-f0-9]{40}$/), engineSha256: z.string().regex(/^[a-f0-9]{64}$/), quantization: z.literal("Q4_K_M"), bytes: z.number().int().positive(), sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(JSON.parse(Buffer.concat(chunks).toString()));
+      const metadata = z.object({ modelRevision: z.string().regex(/^[a-f0-9]{40}$/), engineSha256: z.string().regex(/^[a-f0-9]{64}$/), quantization: z.literal("Q4_K_M"),
+        mimeType: z.literal("video/webm"), encoding: videoEncodingSchema,
+        bytes: z.number().int().positive(), sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(JSON.parse(Buffer.concat(chunks).toString()));
       signal.throwIfAborted();
-      const data = await safeFile(this.options.root, join(this.options.root, "work", r.job.jobId, "output.mp4"), 64 * 1024 ** 2);
+      const data = await safeFile(this.options.root, join(this.options.root, "work", r.job.jobId, "output.webm"), 64 * 1024 ** 2);
       if (data.length !== metadata.bytes || hash(data) !== metadata.sha256) throw new Error("video artifact verification failed");
       const result = videoArtifactSchema.parse({ ...metadata, id: r.job.jobId, model: r.request.model, title: r.request.title,
         createdAt: r.job.createdAt, width: 480, height: 480, durationSeconds: 5, fps: 24, frames: 120,
-        seed: r.request.seed, steps: 4, mimeType: "video/mp4", contentUrl: `/v1/videos/generations/${r.job.jobId}/content`,
+        seed: r.request.seed, steps: 4, contentUrl: `/v1/videos/generations/${r.job.jobId}/content`,
         metadataUrl: `/v1/videos/generations/${r.job.jobId}/metadata` });
-      const output = await open(join(this.directory(r.job.jobId), "output.mp4"), "wx", 0o600);
+      const output = await open(join(this.directory(r.job.jobId), "output.webm"), "wx", 0o600);
       try { await output.writeFile(data); await output.sync(); } finally { await output.close(); }
       await syncDirectory(this.directory(r.job.jobId));
       await durableJson(join(this.directory(r.job.jobId), "metadata.json"), { ...result, request: r.request });
@@ -167,7 +173,7 @@ export class VideoManager {
         const cancelled = r.cancelRequested === true || abort.aborted;
         await this.update(r, { status: cancelled ? "cancelled" : "failed", phase: cancelled ? "cancelled" : "failed", result: undefined,
           error: { code: cancelled ? "cancelled" : signal.aborted ? "generation_timeout" : "video_generation_failed", message: cancelled ? "video generation cancelled" : "video generation failed" } });
-        await rm(join(this.directory(r.job.jobId), "output.mp4"), { force: true });
+        await this.removeOutput(r.job.jobId);
       } else await this.update(r, { status: "completed", phase: "completed" });
       if (this.options.variants.available) await rm(join(this.options.root, "work", r.job.jobId), { recursive: true, force: true });
     }
@@ -184,7 +190,7 @@ export class VideoManager {
     // Retain the key tombstone so a lost response never triggers regeneration.
     r.request = { ...r.request, prompt: "(deleted)", title: "Deleted video" };
     await this.update(r, { status: "cancelled", phase: "cancelled", result: undefined, error: { code: "deleted", message: "saved video deleted" } });
-    await rm(join(this.directory(id), "output.mp4"), { force: true });
+    await this.removeOutput(id);
     await rm(join(this.directory(id), "metadata.json"), { force: true }); return true;
   }
   async close() { this.closed = true; if (this.active) { const active = this.active; active.abort.abort(); await active.done; } }

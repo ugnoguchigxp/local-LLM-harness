@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OnDemandBusyError, OnDemandExecution, videoGenerationRequestSchema, videoJobSchema } from "@larm/core";
@@ -24,8 +24,11 @@ async function fixture(options: { stop?: () => Promise<void>; timeoutMs?: number
       if (options.fetch) await options.fetch(init!.signal!, init!);
       const request = JSON.parse(String(init!.body));
       await mkdir(join(root, "work", request.jobId), { recursive: true });
-      await writeFile(join(root, "work", request.jobId, "output.mp4"), data);
-      return Response.json({ modelRevision: "a".repeat(40), engineSha256: "b".repeat(64), quantization: "Q4_K_M", bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") });
+      await writeFile(join(root, "work", request.jobId, "output.webm"), data);
+      return Response.json({ modelRevision: "a".repeat(40), engineSha256: "b".repeat(64), quantization: "Q4_K_M",
+        mimeType: "video/webm", encoding: { container: "webm", videoCodec: "av1", audioCodec: "opus", crf: 24, preset: 6,
+          pixelFormat: "yuv420p10le", audioBitrate: 96000, audioSampleRate: 48000, conversionSeconds: 2.2 },
+        bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") });
     }) as typeof fetch,
   }); await manager.initialize();
   const app = new Hono();
@@ -38,7 +41,7 @@ async function fixture(options: { stop?: () => Promise<void>; timeoutMs?: number
     close: async () => { await manager.close().catch(() => {}); await variants.close().catch(() => {}); await rm(root, { recursive: true, force: true }); } };
 }
 
-test("video completion and node admission wait for confirmed stop; saved MP4 supports ranges", async () => {
+test("WebM completion and node admission wait for stop; encoding metadata, MIME and ranges agree", async () => {
   const stop = pause(), f = await fixture({ stop: () => stop.promise }), key = randomUUID();
   try {
     const submitted = await f.request("/v1/videos/generations", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify({ prompt: "A runner" }) });
@@ -53,8 +56,13 @@ test("video completion and node admission wait for confirmed stop; saved MP4 sup
     stop.resolve(); await until(() => f.manager.get(job.jobId)?.status === "completed");
     await until(() => !f.execution.snapshot().exclusive);
     const result = f.manager.get(job.jobId)!.result!;
+    expect(result).toMatchObject({ mimeType: "video/webm", encoding: { videoCodec: "av1", audioCodec: "opus", crf: 24, conversionSeconds: 2.2 } });
     const range = await f.request(result.contentUrl, { headers: { range: "bytes=2-5" } });
     expect(range.status).toBe(206); expect(await range.text()).toBe(f.data.subarray(2, 6).toString());
+    expect(range.headers.get("content-type")).toBe("video/webm");
+    expect(range.headers.get("content-disposition")).toBe(`inline; filename="${job.jobId}.webm"`);
+    const metadata = await (await f.request(result.metadataUrl)).json();
+    expect(metadata).toMatchObject({ mimeType: "video/webm", encoding: { crf: 24, conversionSeconds: 2.2 }, request: { prompt: "A runner" } });
     const invalid = await f.request(result.contentUrl, { headers: { range: "bytes=-0" } }); expect(invalid.status).toBe(416);
     expect((await f.request(result.contentUrl, { headers: { authorization: "Bearer wrong" } })).status).toBe(401);
     expect((await f.request("/v1/images/generations", { method: "POST" })).status).toBe(200);
@@ -105,7 +113,7 @@ test("failed worker shutdown quarantines admission and preserves private output"
     expect(f.manager.get(job.jobId)?.error?.code).toBe("worker_stop_failed");
     expect(f.manager.artifact(job.jobId, "content")).toBeUndefined();
     expect(() => f.execution.enter()).toThrow(OnDemandBusyError);
-    expect((await readFile(join(f.root, "jobs", job.jobId, "output.mp4"))).equals(f.data)).toBe(true);
+    expect((await readFile(join(f.root, "jobs", job.jobId, "output.webm"))).equals(f.data)).toBe(true);
   } finally { await f.close(); }
 });
 
@@ -152,6 +160,39 @@ test("restart preserves cancellation intent after an unconfirmed stop", async ()
     expect(f.manager.get(id)?.status).toBe("cancelled"); expect(f.manager.list().videos).toEqual([]);
     expect(f.calls).toEqual([]);
   } finally { await f.close(); }
+});
+
+test.each(["video/mp4", "video/webm"] as const)("stopping %s receipts recover their idempotency, content type and bytes", async (mimeType) => {
+  const f = await fixture(), key = randomUUID();
+  let restored: VideoManager | undefined;
+  try {
+    const job = await f.manager.create({ prompt: "legacy video" }, key);
+    await until(() => f.manager.get(job.jobId)?.status === "completed"); await f.manager.close();
+    const directory = join(f.root, "jobs", job.jobId), recordPath = join(directory, "record.json");
+    const record = JSON.parse(await readFile(recordPath, "utf8"));
+    const filename = mimeType === "video/webm" ? "output.webm" : "output.mp4";
+    record.job.result.mimeType = mimeType; record.job.status = "running"; record.job.phase = "stopping";
+    if (mimeType === "video/mp4") {
+      delete record.job.result.encoding;
+      await rename(join(directory, "output.webm"), join(directory, filename));
+    }
+    await writeFile(recordPath, JSON.stringify(record));
+    await writeFile(join(directory, "metadata.json"), JSON.stringify({ ...record.job.result, request: record.request }));
+    restored = new VideoManager({ root: f.root, endpoint: "http://unused", variants: f.variants, execution: f.execution });
+    await restored.initialize();
+    const replay = await restored.create({ prompt: "legacy video" }, key);
+    expect(replay.jobId).toBe(job.jobId); expect(replay.status).toBe("completed"); expect(replay.result?.mimeType).toBe(mimeType);
+    const app = new Hono(); registerVideoRoutes(app, restored);
+    const content = await app.request(replay.result!.contentUrl);
+    expect(content.headers.get("content-type")).toBe(mimeType);
+    expect(content.headers.get("content-disposition")).toBe(`inline; filename="${job.jobId}.${mimeType === "video/webm" ? "webm" : "mp4"}"`);
+    expect(Buffer.from(await content.arrayBuffer()).equals(f.data)).toBe(true);
+    expect(restored.list().videos[0]?.mimeType).toBe(mimeType);
+    await restored.delete(job.jobId);
+    expect(await Bun.file(join(directory, filename)).exists()).toBe(false);
+    expect((await restored.create({ prompt: "legacy video" }, key)).error?.code).toBe("deleted");
+    expect(f.calls.filter(c => c === "start:video")).toHaveLength(1);
+  } finally { await restored?.close(); await f.close(); }
 });
 
 test("streaming requests retain their execution lease until consumed", async () => {

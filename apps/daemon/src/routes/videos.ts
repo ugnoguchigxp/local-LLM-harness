@@ -51,8 +51,9 @@ export function registerVideoRoutes(app: Hono, manager?: VideoManager): void {
     const artifact = manager?.artifact(c.req.param("id"), kind);
     if (!artifact) return c.json(errorBody("not_found", "completed video not found"), 404);
     const file = Bun.file(artifact.path);
-    c.header("cache-control", "private, no-store"); c.header("content-type", kind === "content" ? "video/mp4" : "application/json");
+    c.header("cache-control", "private, no-store"); c.header("content-type", kind === "content" ? artifact.metadata.mimeType : "application/json");
     if (kind === "metadata") return c.body(file.stream());
+    c.header("content-disposition", `inline; filename="${artifact.metadata.id}.${artifact.metadata.mimeType === "video/webm" ? "webm" : "mp4"}"`);
     c.header("accept-ranges", "bytes");
     const range = c.req.header("range");
     if (!range) { c.header("content-length", String(file.size)); return c.body(file.stream()); }

@@ -7,8 +7,9 @@
     Flashの超高速感は弱く、先の猫はPikaより脚が短くなるという品質上の限界を保持する。
   </p>
   <p>
-    状態：2026-11-14 JST、署名付き本番反映と公開APIの実生成受入を完了した。
-    実装source・稼働releaseは49b6de4840338dac102a14bf53d7db474679e1c0。
+    状態：2026-11-14 JST、初版MP4 APIの署名付き本番反映と公開APIの実生成受入を完了した。
+    その実装source・稼働releaseは49b6de4840338dac102a14bf53d7db474679e1c0。
+    利用者が追加指定したWebMバランス設定の自動保存はsource実装済みで、本番反映・実生成受入はこれから行う。
     初版7ddf90bc984835634f44e287e0b24b7f5b5a5e30の長時間通信を修正し、再試験で完成を確認した。
     作業元sourceは80d1bbddc44d7369259f6c818668c84ac750c352。
     配備前に読み取りで確認した稼働releaseはf38d716d369cf62d4601df2c0eb3a1c7fc080121、 catalog
@@ -22,7 +23,9 @@
       modelは<code>hyperflow-h3-flash</code>、FL2VA 13.7BのQ4_K_M。
       現時点で実機確認した480×480、5秒、24fps、Euler 4 steps、CFG 1を公開条件とする。
       seedの既定は42。native 124 framesから先頭120
-      framesと音声5秒をMP4へ保存し、再生速度は変えない。
+      framesと音声5秒をWebM（AV1＋Opus）へ自動圧縮して保存し、再生速度は変えない。
+      AV1はバランス設定の10bit・CRF24・preset6、Opusは96kbps・48kHz stereo。
+      生成engineのMJPEG・PCMから直接圧縮し、中間のH.264圧縮は行わない。
       参照画像、任意寸法・長さ・step数は未対応として起動前に400で拒否する。
     </p>
     <table>
@@ -57,11 +60,15 @@
         </tr>
         <tr>
           <th scope="row">GET /v1/videos/generations/{id}/content</th>
-          <td>停止確認済みの完成MP4。Rangeに対応し、認証付きでモデル停止後も取得できる。</td>
+          <td>
+            停止確認済みの完成動画。新規はvideo/webm、既存MP4はvideo/mp4。Rangeと認証に対応し、停止後も取得できる。
+          </td>
         </tr>
         <tr>
           <th scope="row">GET /v1/videos/generations/{id}/metadata</th>
-          <td>生成要求、モデル、寸法、seed、SHA-256等を取得する。</td>
+          <td>
+            生成要求、モデル、寸法、seed、SHA-256と、新規動画のencoding設定・conversionSecondsを取得する。
+          </td>
         </tr>
         <tr>
           <th scope="row">GET /v1/videos</th>
@@ -75,7 +82,10 @@
     </table>
     <pre><code>{"prompt":"The Flash sprints along a city avenue, leaving golden lightning trails.","seed":42,"title":"Flash"}</code></pre>
     <p>
-      完了はMP4保存とworker停止確認の両方が済んだ状態とする。
+      完了は動画の圧縮・保存とworker停止確認の両方が済んだ状態とする。
+      Eumenes等のconsumerはresult.mimeTypeに従って再生・保存し、MP4を固定しない。
+      content応答も同じContent-Typeと、動画IDに正しい拡張子を付けたContent-Dispositionを返す。
+      requestの送り方は変えず、新しいformat項目は要求しない。既存依頼IDの再送は元のMP4またはWebMを返す。
       ジョブを永続化し、再起動で中断した要求は失敗として回収して自動再生成しない。
       全体期限は20分。保存上限10GiBと空きdisk 2GiBの床を持ち、保存済み動画を勝手に削除しない。
       容量上限時はvideo_storage_fullとし、手動削除後に新しい依頼IDで再試行する。
@@ -148,8 +158,8 @@
   <section id="public-api-acceptance">
     <h2>公開APIによる配備受入</h2>
     <p>
-      現在の実装source・稼働releaseは49b6de4840338dac102a14bf53d7db474679e1c0、catalog revisionは
-      8c3f9226e700746351d8f5f68cd0075afbbe95deb06f94ea4b4a36e9c6b262db。
+      初版MP4 API受入時の実装source・稼働releaseは49b6de4840338dac102a14bf53d7db474679e1c0、catalog
+      revisionは 8c3f9226e700746351d8f5f68cd0075afbbe95deb06f94ea4b4a36e9c6b262db。
       builderの全体check・依存監査・critical coverage ratchet
       20ファイルと、activatorのhealth・契約確認は成功した。 GET
       /v3/agent-profiles?profile=SAAA-w-videoから
@@ -193,8 +203,8 @@
     <p>
       2026-11-14
       JST。利用者の出力形式、圧縮効果と変換速度の質問に対し、保存済みFlash動画で比較した。
-      公開APIと保存済みMP4は変更せず、モデルの再生成も行っていない。 現行MP4はH.264 CRF 18とAAC
-      192kbps、480×480、24fps、120 frames、5秒、1,642,554 bytesである。
+      比較測定時には公開APIと保存済みMP4を変更せず、モデルの再生成も行っていない。 現行MP4はH.264
+      CRF 18とAAC 192kbps、480×480、24fps、120 frames、5秒、1,642,554 bytesである。
       生成engineが保存したMJPEG・PCMのAVIから最初の120
       framesを圧縮する方法と、既存MP4の再圧縮を区別した。
     </p>

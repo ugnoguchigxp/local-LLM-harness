@@ -615,7 +615,7 @@ profileSelectors:
         startupPolicy:
           minWarmInstances: 0
           idleTtlSeconds: 0
-        description: プライマリ動画生成はHyperFlow H3 Flash FL2VA 13.7B Q4_K_M。テキストから音声付き480×480・5秒・24fps MP4を4ステップで生成します。POST /v1/videos/generationsにpromptと任意seed（既定42）、titleを指定。Control BearerとIdempotency-Key UUIDが必要で、Agent Connection取得は不要です。HTTP 202のstatusUrlまたはeventsUrlを追跡し、completed後にresult.contentUrlから取得します。生成には実測約9分かかります。他のオンデマンド処理中は409 on_demand_busy、動画の受理から起動・生成・保存・停止確認までは他の新規オンデマンド処理を409で拒否します。メモリ判定は既存の実測空きと安全余裕を使います。DELETE /v1/videos/generations/{id}で取消、GET /v1/videosで保存一覧、DELETE /v1/videos/{id}で削除。完了後にモデルを停止し、動画は保持します。同じ依頼IDは元のジョブを返し、再起動で中断したジョブは自動再生成しません。参照画像、他の寸法・長さ・ステップは未対応。速さや身体・衣装の細部の再現には限界があります。
+        description: プライマリ動画生成はHyperFlow H3 Flash FL2VA 13.7B Q4_K_M。テキストから480×480・5秒・24fpsを4ステップで生成し、元データからWebM（AV1 10bit CRF24・preset6＋Opus 96kbps stereo）へ自動圧縮して保存します。POST /v1/videos/generationsにpromptと任意seed（既定42）、titleを指定。Control BearerとIdempotency-Key UUIDが必要で、Agent Connection取得は不要です。HTTP 202のstatusUrlまたはeventsUrlを追跡し、completed後にresult.contentUrlから取得します。result.mimeTypeは新規動画がvideo/webm、既存MP4はvideo/mp4です。拡張子やMIMEをMP4に固定せず、返却値に従って再生・保存してください。result.encodingとmetadataに圧縮設定・conversionSecondsを記録します。生成には実測約9分、WebM圧縮は比較試験で約2秒です。他のオンデマンド処理中は409 on_demand_busy、動画の受理から起動・生成・保存・停止確認までは他の新規オンデマンド処理を409で拒否します。メモリ判定は既存の実測空きと安全余裕を使います。DELETE /v1/videos/generations/{id}で取消、GET /v1/videosで保存一覧、DELETE /v1/videos/{id}で削除。完了後にモデルを停止し、動画は保持します。同じ依頼IDは元のジョブを返し、再起動で中断したジョブは自動再生成しません。参照画像、他の寸法・長さ・ステップは未対応。速さや身体・衣装の細部の再現には限界があります。
   SAAA-w-music:
     agentProfile: saaa-conversation-gemma4-26b-voice
     services:

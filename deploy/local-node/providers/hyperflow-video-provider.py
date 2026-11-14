@@ -47,6 +47,9 @@ def load_config(path):
         file = Path(asset["path"])
         if not file.is_absolute() or not file.is_file() or file.stat().st_size != asset["bytes"]:
             raise ValueError("video asset is unavailable")
+    encoders = subprocess.check_output(["ffmpeg", "-hide_banner", "-encoders"], stderr=subprocess.DEVNULL, text=True, timeout=10)
+    if not all(codec in encoders for codec in ("libsvtav1", "libopus")):
+        raise ValueError("AV1 and Opus encoders are required")
     return config
 
 
@@ -125,13 +128,36 @@ class Worker:
             except BaseException:
                 self.stop(); raise
 
+    def package(self, raw, directory):
+        output = directory / "output.webm"
+        started = time.monotonic()
+        # Encode directly from MJPEG/PCM, preserving its full-range BT.601 colors.
+        self.run(["ffmpeg", "-nostdin", "-v", "error", "-n", "-i", str(raw),
+                  "-map", "0:v:0", "-map", "0:a:0", "-t", "5", "-c:v", "libsvtav1",
+                  "-preset", "6", "-crf", "24", "-pix_fmt", "yuv420p10le", "-color_range", "pc",
+                  "-colorspace", "bt470bg", "-svtav1-params", "level-of-parallelism=6",
+                  "-c:a", "libopus", "-b:a", "96k", "-ar", "48000", "-ac", "2", str(output)], directory)
+        conversion_seconds = round(time.monotonic() - started, 3)
+        probe = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-count_frames",
+            "-show_streams", "-show_format", "-of", "json", str(output)], timeout=30))
+        video = next(s for s in probe["streams"] if s["codec_type"] == "video")
+        audio = next(s for s in probe["streams"] if s["codec_type"] == "audio")
+        if (video["width"], video["height"], video["r_frame_rate"], int(video["nb_read_frames"]), video["codec_name"], video["pix_fmt"], video.get("color_range")) != (480, 480, "24/1", 120, "av1", "yuv420p10le", "pc") or abs(float(probe["format"]["duration"]) - 5) > .01 or (audio["codec_name"], audio["channels"], int(audio["sample_rate"])) != ("opus", 2, 48000):
+            raise RuntimeError("video output validation failed")
+        if output.is_symlink() or not 0 < output.stat().st_size <= 64 * 1024**2:
+            raise RuntimeError("video output exceeds size limit")
+        self.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(output), "-f", "null", "-"], directory)
+        return output, {"container": "webm", "videoCodec": "av1", "audioCodec": "opus", "crf": 24,
+                        "preset": 6, "pixelFormat": "yuv420p10le", "audioBitrate": 96000,
+                        "audioSampleRate": 48000, "conversionSeconds": conversion_seconds}
+
     def generate(self, value):
         if not self.lock.acquire(blocking=False): raise RuntimeError("video worker is occupied")
         try:
             directory = self.root / "work" / value["jobId"]
             directory.mkdir(mode=0o700, parents=True, exist_ok=False)
             prompt = directory / "prompt.txt"; prompt.write_text(value["prompt"]); prompt.chmod(0o600)
-            raw, output = directory / "generated.avi", directory / "output.mp4"
+            raw = directory / "generated.avi"
             latent = directory / "latent.bin"
             env = {**os.environ, "GGML_CUDA_DISABLE_GRAPHS": "1", "OMP_NUM_THREADS": "16",
                    "LARM_H3_SAVE_LATENT": str(latent)}
@@ -141,20 +167,9 @@ class Worker:
             steps = re.findall(r"H3 Euler step (\d+)/4 finite=(\d+)/(\d+)", log)
             if steps != [(str(i), "832500", "832500") for i in range(1, 5)] or "two_time=1" not in log or "without step endpoint" in log:
                 raise RuntimeError("video schedule validation failed")
-            self.run(["ffmpeg", "-nostdin", "-v", "error", "-n", "-i", str(raw),
-                      "-map", "0:v:0", "-map", "0:a:0", "-t", "5", "-c:v", "libx264",
-                      "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac",
-                      "-b:a", "192k", "-movflags", "+faststart", str(output)], directory)
-            probe = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-count_frames",
-                "-show_streams", "-show_format", "-of", "json", str(output)], timeout=30))
-            video = next(s for s in probe["streams"] if s["codec_type"] == "video")
-            audio = next(s for s in probe["streams"] if s["codec_type"] == "audio")
-            if (video["width"], video["height"], video["r_frame_rate"], int(video["nb_read_frames"])) != (480, 480, "24/1", 120) or abs(float(probe["format"]["duration"]) - 5) > .01 or (audio["channels"], int(audio["sample_rate"])) != (2, 32000):
-                raise RuntimeError("video output validation failed")
-            if output.is_symlink() or not 0 < output.stat().st_size <= 64 * 1024**2:
-                raise RuntimeError("video output exceeds size limit")
-            self.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(output), "-f", "null", "-"], directory)
-            return {"modelRevision": self.config["modelRevision"], "engineSha256": self.config["engineSha256"], "quantization": "Q4_K_M", "bytes": output.stat().st_size, "sha256": sha256(output)}
+            output, encoding = self.package(raw, directory)
+            return {"modelRevision": self.config["modelRevision"], "engineSha256": self.config["engineSha256"], "quantization": "Q4_K_M",
+                    "mimeType": "video/webm", "encoding": encoding, "bytes": output.stat().st_size, "sha256": sha256(output)}
         finally: self.lock.release()
 
 
