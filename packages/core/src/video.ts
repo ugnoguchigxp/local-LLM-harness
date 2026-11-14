@@ -14,6 +14,7 @@ export const videoGenerationRequestSchema = z.object({
 export type VideoGenerationRequest = z.infer<typeof videoGenerationRequestSchema>;
 export type VideoGenerationRequestInput = z.input<typeof videoGenerationRequestSchema>;
 export const videoArtifactSchema = z.object({
+  modelRevision: z.string().regex(/^[a-f0-9]{40}$/), engineSha256: z.string().regex(/^[a-f0-9]{64}$/), quantization: z.literal("Q4_K_M"),
   id: videoIdSchema, model: z.literal(VIDEO_MODEL), title: z.string().max(256),
   createdAt: z.string().datetime(), width: z.literal(480), height: z.literal(480),
   durationSeconds: z.literal(5), fps: z.literal(24), frames: z.literal(120),

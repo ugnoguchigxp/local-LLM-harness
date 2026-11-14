@@ -1,3 +1,4 @@
+import { isOnDemandRequest } from "./on-demand-execution";
 import { apiOperationGovernance, apiOperationLifecycle, apiOperationPolicy } from "./api-lifecycle";
 import { API_OPERATIONS, SUCCESS_SCHEMA_BY_OPERATION, SUCCESS_STATUSES_BY_OPERATION } from "./api-operations";
 import { agentProfileSelectorIdSchema } from "./agent-connection";
@@ -471,6 +472,16 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
         },
       },
     };
+    if (isOnDemandRequest(method.toUpperCase(), path) || operationId === "createVideoGeneration") {
+      const operation = paths[path]![method] as { responses: Record<string, { description: string; content?: unknown; headers?: unknown }> };
+      const previous = operation.responses["409"];
+      operation.responses["409"] = {
+        ...previous,
+        description: `${previous?.description ? previous.description + "; " : ""}on_demand_busy: exclusive video execution or another active workload owns the node`,
+        headers: { "Retry-After": { schema: { type: "string" }, description: "Retry delay in seconds; do not resubmit an accepted video job" } },
+        content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } },
+      };
+    }
   }
   return paths;
 }

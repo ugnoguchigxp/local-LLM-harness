@@ -7,7 +7,8 @@ const config = join(import.meta.dir, "../../../config/local-node");
 test("Control catalog preserves model variants, deduplicates advertisements and derives a clean caller origin", () => {
   const catalog = loadAgentConnectionCatalogForRegistry(config, loadRegistry(config));
   const services = controlCatalogServices(catalog, "https://larm.example:9443/v3/agent-profiles?profile=contextStill");
-  expect(services).toHaveLength(3);
+  expect(services).toHaveLength(4);
+  expect(services.find(s => s.capability === "media.video.generate")).toMatchObject({ protocol: "larm.video-generation.v1", model: "hyperflow-h3-flash", url: "https://larm.example:9443/v1/videos/generations" });
   expect(services.every((s) => new URL(s.url).origin === "https://larm.example:9443" && !new URL(s.url).search)).toBe(true);
   const image = catalog.profileSelectors.find((s) => s.id === "SAAA-w-Image")!;
   const variant = structuredClone(image.services.find((s) => s.capability === "media.mesh.generate")!);

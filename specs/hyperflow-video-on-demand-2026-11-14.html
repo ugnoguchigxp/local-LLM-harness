@@ -7,11 +7,12 @@
     Flashの超高速感は弱く、先の猫はPikaより脚が短くなるという品質上の限界を保持する。
   </p>
   <p>
-    状態：source実装と配備前検証を進行中。本番反映・公開APIからの実生成は未確認。
+    状態：source実装と全体チェックは完了。本番反映・公開APIからの実生成は未確認。
     作業元sourceは80d1bbddc44d7369259f6c818668c84ac750c352。
     読み取りで確認した稼働releaseはf38d716d369cf62d4601df2c0eb3a1c7fc080121、 catalog
     revisionはbeb28d13e6c1ee4931298bfa375bad3e31ca281521ce61bd3626e55649951fe5。
-    作業元と稼働版の文書API等の差分を統合してから配備候補を作る。登録やfile配置だけで本番受入済みとは扱わない。
+    配備用branchは稼働版f38d716d369cf62d4601df2c0eb3a1c7fc080121を基点に、今回の動画変更だけを適用した。
+    元worktreeの未commit実験記録と未配備変更は保持する。登録やfile配置だけで本番受入済みとは扱わない。
   </p>
   <section id="api">
     <h2>依頼と成果物の契約</h2>
@@ -75,7 +76,8 @@
       完了はMP4保存とworker停止確認の両方が済んだ状態とする。
       ジョブを永続化し、再起動で中断した要求は失敗として回収して自動再生成しない。
       全体期限は20分。保存上限10GiBと空きdisk 2GiBの床を持ち、保存済み動画を勝手に削除しない。
-      上限時はvideo_storage_fullとし、手動削除後に新しい依頼IDで再試行する。
+      容量上限時はvideo_storage_fullとし、手動削除後に新しい依頼IDで再試行する。
+      job記録は1,000件までで、削除後も依頼IDのtombstoneを保持する。削除時にはpromptとtitleの原文をjournalから除く。
       discoveryはSAAA-w-videoのservicesからmedia.video.generate、larm.video-generation.v1を広告する。
     </p>
   </section>
@@ -105,6 +107,15 @@
   <section id="runtime">
     <h2>実行部品と配備</h2>
     <p>
+      bun run checkが成功し、型検査、全Bunテスト、配備用shell/Python、文書・境界検査を通過した。
+      ノード排他、停止待ち、取消、停止失敗時の隔離、再送、Range取得、stream終了までの保持と再起動回収を検証した。
+      Python workerは模擬engineと実FFmpegでMP4全decodeまで検証し、所有するprocess
+      groupだけを停止することも確認した。
+      取得済み実資産を使うworkerのhealth起動と正常終了も確認したが、この確認では推論を要求していない。
+      重みとengineの全hash照合・配置は済んでいる。新規systemd
+      unit登録と保存先drop-in反映には管理者操作が残る。
+    </p>
+    <p>
       model revisionはc8f74e481b9f7743cd91d2d3c4bf108eeb723748。
       本体9.053GB、既存encoder・映像VAE・音声VAE込み33.085GBを再利用し、追加weight取得はない。
       先行の単独CLI試験では、猫5秒が約8分49秒、Flashが約8分58秒だった。 FlashのGPU GTT
@@ -124,6 +135,8 @@
       保存rootは<code>/srv/ai/data/generated/videos</code>。
       prepare-video-runtime.pyは取得済み資産のhash照合とfile準備だけを行い、モデルを起動しない。
       install-media-services.shは全mediaが停止中のときだけunitと限定polkitを反映し、workerの自動起動は無効にする。
+      今回の追加だけを登録するinstall-video-service.shも用意した。既存Providerを止めずに新規unit、限定polkit、
+      daemonの動画保存先を反映し、動画workerの自動起動を無効にする。新規unitの登録には管理者権限が必要である。
     </p>
     <p>
       正本Pageの更新では、sourceの新しい動画契約と稼働releaseの未反映を区別する。

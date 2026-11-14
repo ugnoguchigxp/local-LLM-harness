@@ -39,7 +39,7 @@ class VideoWorkerTest(unittest.TestCase):
                 print('two_time=1')
                 for i in range(1,5): print(f'H3 Euler step {i}/4 finite=832500/832500')
             ''')); engine.chmod(0o755)
-            config = dict(engine=str(engine), assets={k: {"path": "/unused"} for k in ("model", "encoder", "videoVae", "audioVae")})
+            config = dict(modelRevision="a" * 40, engineSha256="b" * 64, engine=str(engine), assets={k: {"path": "/unused"} for k in ("model", "encoder", "videoVae", "audioVae")})
             provider = worker.Worker(config, root)
             old = worker.available_bytes; worker.available_bytes = lambda: 128 * 1024**3
             try:

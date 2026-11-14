@@ -414,6 +414,7 @@ await Promise.all(["image", "music", "stable-audio", ...(mediaPolicy.variants.vi
   const detail = await new Response(child.stderr).text();
   if (await child.exited !== 0) {
     mediaVariants.quarantine();
+    if (variant === "video") onDemandExecution.quarantine();
     console.error(`media recovery failed for ${variant}: ${detail.trim()}`);
   }
 }));
@@ -505,7 +506,7 @@ onDemandExecution.addBusyCheck(() => requestTracker.count() > 0 || startupGate.b
   || (meshManager?.busy ?? false) || (computeManager?.busy ?? false)
   || control.getAllocations().some(a => ["pending", "starting", "waiting"].includes(a.status))
   || (localServiceManager?.hasActiveLeases() ?? false)
-  || (localServiceManager?.list().some(s => s.state === "starting" || s.state === "ready" && s.busy !== false) ?? false));
+  || (localServiceManager?.list().some(s => s.state === "starting" || s.state === "ready" && (!s.activityFresh || s.busy !== false)) ?? false));
 const videoManager = mediaPolicy.variants.video ? new VideoManager({
   root: config.videoArtifactRoot, endpoint: new URL(mediaPolicy.variants.video.healthUrl).origin,
   variants: mediaVariants, execution: onDemandExecution,

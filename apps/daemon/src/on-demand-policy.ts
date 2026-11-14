@@ -1,13 +1,8 @@
 import { type OnDemandExecution } from "@larm/core";
 import type { MiddlewareHandler } from "hono";
 
-export function isOnDemandRequest(method: string, path: string): boolean {
-  if (method === "GET") return path === "/v1/audio/voices" || /\/health$/.test(path) && path !== "/health" && path !== "/ready";
-  if (method !== "POST") return false;
-  if (["/prepare", "/resolve", "/v1/allocations", "/v1/agent-connections"].includes(path)) return true;
-  if (/^\/v1\/(?:allocations\/[^/]+\/resolve|agent-connections\/[^/]+\/claim|local-services\/[^/]+\/leases)$/.test(path)) return true;
-  return /^\/v[12]\/(?:chat\/completions(?:\/input-tokens)?|audio\/(?:speech|transcriptions)|embed|systemone|vision\/perceive|images\/generations|music\/generations|3d\/generations(?:\/[^/]+\/retry)?|compute\/jobs|decision\/training-jobs|contexts|context-views|context-sources|context-measurements|context-forget-operations)$/.test(path);
-}
+export { isOnDemandRequest } from "@larm/core";
+import { isOnDemandRequest } from "@larm/core";
 
 export function onDemandPolicy(execution: OnDemandExecution): MiddlewareHandler {
   return async (c, next) => {

@@ -33,6 +33,8 @@ worker_alive() {
 
 stop_worker() {
   local unit="$1" state
+  state="$(systemctl show "${unit}" --property=LoadState,MainPID --no-pager)" || return 1
+  if [[ "${state}" == *"LoadState=not-found"* && "${state}" == *"MainPID=0"* ]]; then return 0; fi
   timeout 75 systemctl stop "${unit}"
   state="$(systemctl show "${unit}" --property=ActiveState,MainPID --no-pager)"
   if ! [[ "${state}" == *"ActiveState=inactive"* || "${state}" == *"ActiveState=failed"* ]] || ! [[ "${state}" == *"MainPID=0"* ]]; then

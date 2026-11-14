@@ -647,7 +647,8 @@ test("v3 public profile selectors return exact provider and service endpoints wi
     // Connection, including while selecting an unrelated conversation Profile.
     for (const path of ["/v3/agent-profiles", "/v3/agent-profiles?profile=ornith1.5Strix-vision"]) {
       const catalog = publicAgentProfileListV3Schema.parse(await (await fetch(baseUrl + path)).json());
-      expect(catalog.services).toHaveLength(3);
+      expect(catalog.services).toHaveLength(4);
+      expect(catalog.services.find(s => s.capability === "media.video.generate")).toMatchObject({ model: "hyperflow-h3-flash", endpoint: "/v1/videos/generations" });
       expect(catalog.services.filter((s) => s.capability === "media.mesh.generate")).toHaveLength(1);
       const mesh = catalog.services.find((s) => s.capability === "media.mesh.generate" && s.protocol === "larm.mesh-generation.v1")!;
       const image = catalog.services.find((s) => s.capability === "media.image.generate" && s.protocol === "larm.image-generation.v1")!;

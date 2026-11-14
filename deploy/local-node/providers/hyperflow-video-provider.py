@@ -154,7 +154,7 @@ class Worker:
             if output.is_symlink() or not 0 < output.stat().st_size <= 64 * 1024**2:
                 raise RuntimeError("video output exceeds size limit")
             self.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(output), "-f", "null", "-"], directory)
-            return {"bytes": output.stat().st_size, "sha256": sha256(output)}
+            return {"modelRevision": self.config["modelRevision"], "engineSha256": self.config["engineSha256"], "quantization": "Q4_K_M", "bytes": output.stat().st_size, "sha256": sha256(output)}
         finally: self.lock.release()
 
 

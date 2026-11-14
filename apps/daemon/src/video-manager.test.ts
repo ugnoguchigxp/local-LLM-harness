@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OnDemandBusyError, OnDemandExecution, videoGenerationRequestSchema } from "@larm/core";
+import { OnDemandBusyError, OnDemandExecution, videoGenerationRequestSchema, videoJobSchema } from "@larm/core";
 import { MediaVariantManager } from "@larm/backends";
 import { VideoManager } from "./video-manager";
 import { Hono } from "hono";
@@ -24,7 +24,7 @@ async function fixture(options: { stop?: () => Promise<void>; fetch?: (signal: A
       const request = JSON.parse(String(init!.body));
       await mkdir(join(root, "work", request.jobId), { recursive: true });
       await writeFile(join(root, "work", request.jobId, "output.mp4"), data);
-      return Response.json({ bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") });
+      return Response.json({ modelRevision: "a".repeat(40), engineSha256: "b".repeat(64), quantization: "Q4_K_M", bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") });
     }) as typeof fetch,
   }); await manager.initialize();
   const app = new Hono();
@@ -41,7 +41,7 @@ test("video completion and node admission wait for confirmed stop; saved MP4 sup
   const stop = pause(), f = await fixture({ stop: () => stop.promise }), key = randomUUID();
   try {
     const submitted = await f.request("/v1/videos/generations", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify({ prompt: "A runner" }) });
-    expect(submitted.status).toBe(202); const job = await submitted.json();
+    expect(submitted.status).toBe(202); const job = videoJobSchema.parse(await submitted.json());
     await until(() => f.calls.includes("stop:video"));
     expect(f.manager.get(job.jobId)?.phase).toBe("stopping");
     expect(f.manager.artifact(job.jobId, "content")).toBeUndefined();
@@ -118,4 +118,31 @@ test("restart fails interrupted jobs without replaying inference", async () => {
     expect(f.manager.get(id)?.error?.code).toBe("generation_interrupted");
     expect((await f.manager.create(request, key)).jobId).toBe(id); expect(f.calls).toEqual([]);
   } finally { await f.close(); }
+});
+
+test("restart preserves cancellation intent after an unconfirmed stop", async () => {
+  const f = await fixture();
+  try {
+    const id = `video_${"c".repeat(32)}`, key = randomUUID(), now = new Date().toISOString();
+    const request = videoGenerationRequestSchema.parse({ prompt: "cancelled before shutdown" });
+    await mkdir(join(f.root, "jobs", id));
+    await writeFile(join(f.root, "jobs", id, "record.json"), JSON.stringify({ key, request, cancelRequested: true,
+      hash: createHash("sha256").update(JSON.stringify(request)).digest("hex"),
+      job: { jobId: id, status: "failed", phase: "failed", createdAt: now, updatedAt: now,
+        statusUrl: `/v1/videos/generations/${id}`, eventsUrl: `/v1/videos/generations/${id}/events`, error: { code: "worker_stop_failed", message: "unconfirmed" } } }));
+    await f.manager.initialize();
+    expect(f.manager.get(id)?.status).toBe("cancelled"); expect(f.manager.list().videos).toEqual([]);
+    expect(f.calls).toEqual([]);
+  } finally { await f.close(); }
+});
+
+test("streaming requests retain their execution lease until consumed", async () => {
+  const execution = new OnDemandExecution(), app = new Hono(), end = pause();
+  app.use("*", onDemandPolicy(execution));
+  app.post("/v1/chat/completions", () => new Response(new ReadableStream({ async start(controller) {
+    controller.enqueue(new TextEncoder().encode("data: token\n\n")); await end.promise; controller.close();
+  } }), { headers: { "content-type": "text/event-stream" } }));
+  const response = await app.request("/v1/chat/completions", { method: "POST" });
+  expect(() => execution.exclusive()).toThrow(OnDemandBusyError);
+  end.resolve(); await response.text(); expect(() => execution.exclusive()()).not.toThrow();
 });

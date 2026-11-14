@@ -10,7 +10,7 @@ import { durableJson, safeFile, syncDirectory } from "./mesh-store";
 export class VideoError extends Error {
   constructor(readonly code: string, readonly status: 400 | 409 | 503 | 507, message: string) { super(message); }
 }
-const recordSchema = z.object({ key: z.string().uuid(), hash: z.string(), request: videoGenerationRequestSchema, job: videoJobSchema });
+const recordSchema = z.object({ key: z.string().uuid(), hash: z.string(), request: videoGenerationRequestSchema, job: videoJobSchema, cancelRequested: z.boolean().optional() });
 type Record = z.infer<typeof recordSchema>;
 const terminal = (job: VideoJob) => ["completed", "failed", "cancelled"].includes(job.status);
 const hash = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
@@ -46,6 +46,9 @@ export class VideoManager {
         if (!this.options.variants.available) {
           this.options.execution.quarantine();
           r.job = { ...r.job, status: "failed", phase: "failed", error: { code: "worker_stop_failed", message: "video worker shutdown is unconfirmed" } };
+        } else if (r.cancelRequested) {
+          r.job = { ...r.job, status: "cancelled", phase: "cancelled", result: undefined, error: { code: "cancelled", message: "cancellation recovered after confirmed worker stop" } };
+          await rm(join(this.directory(id), "output.mp4"), { force: true });
         } else if (r.job.result && r.job.status !== "cancelled") {
           const content = await safeFile(this.options.root, join(this.directory(id), "output.mp4"), 64 * 1024 ** 2);
           if (hash(content) !== r.job.result.sha256) throw new Error("video recovery hash mismatch");
@@ -132,7 +135,7 @@ export class VideoManager {
       const chunks: Uint8Array[] = []; let size = 0;
       try { for (;;) { const c = await reader.read(); if (c.done) break; size += c.value.length; if (size > 64 * 1024) throw new Error("oversized video worker response"); chunks.push(c.value); } }
       finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
-      const metadata = z.object({ bytes: z.number().int().positive(), sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(JSON.parse(Buffer.concat(chunks).toString()));
+      const metadata = z.object({ modelRevision: z.string().regex(/^[a-f0-9]{40}$/), engineSha256: z.string().regex(/^[a-f0-9]{64}$/), quantization: z.literal("Q4_K_M"), bytes: z.number().int().positive(), sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(JSON.parse(Buffer.concat(chunks).toString()));
       signal.throwIfAborted();
       const data = await safeFile(this.options.root, join(this.options.root, "work", r.job.jobId, "output.mp4"), 64 * 1024 ** 2);
       if (data.length !== metadata.bytes || hash(data) !== metadata.sha256) throw new Error("video artifact verification failed");
@@ -153,8 +156,8 @@ export class VideoManager {
       if (failure instanceof MediaVariantStopError || !this.options.variants.available) {
         this.options.execution.quarantine();
         await this.update(r, { status: "failed", phase: "failed", error: { code: "worker_stop_failed", message: "video worker shutdown is unconfirmed; on-demand execution quarantined" } });
-      } else if (failure || signal.aborted) {
-        const cancelled = abort.aborted;
+      } else if (failure || signal.aborted || r.cancelRequested) {
+        const cancelled = r.cancelRequested === true || abort.aborted;
         await this.update(r, { status: cancelled ? "cancelled" : "failed", phase: cancelled ? "cancelled" : "failed", result: undefined,
           error: { code: cancelled ? "cancelled" : signal.aborted ? "generation_timeout" : "video_generation_failed", message: cancelled ? "video generation cancelled" : "video generation failed" } });
         await rm(join(this.directory(r.job.jobId), "output.mp4"), { force: true });
@@ -164,13 +167,15 @@ export class VideoManager {
   }
   async cancel(id: string) {
     const r = this.records.get(id); if (!r) return undefined;
-    if (this.active?.id === id) { const active = this.active; active.abort.abort(); await active.done; }
+    if (terminal(r.job)) return this.get(id);
+    if (this.active?.id === id) { const active = this.active; r.cancelRequested = true; await this.save(r); active.abort.abort(); await active.done; }
     return this.get(id);
   }
   async delete(id: string): Promise<boolean> {
     const r = this.records.get(id); if (!r) return false;
     if (!terminal(r.job) || r.job.error?.code === "worker_stop_failed") throw new VideoError("video_busy", 409, "cancel video and confirm worker shutdown before deletion");
     // Retain the key tombstone so a lost response never triggers regeneration.
+    r.request = { ...r.request, prompt: "(deleted)", title: "Deleted video" };
     await this.update(r, { status: "cancelled", phase: "cancelled", result: undefined, error: { code: "deleted", message: "saved video deleted" } });
     await rm(join(this.directory(id), "output.mp4"), { force: true });
     await rm(join(this.directory(id), "metadata.json"), { force: true }); return true;

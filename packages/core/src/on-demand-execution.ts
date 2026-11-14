@@ -25,3 +25,11 @@ export class OnDemandExecution {
   quarantine(): void { this.faulted = true; }
   snapshot() { return { exclusive: this.owner !== undefined, activeRequests: this.readers, quarantined: this.faulted }; }
 }
+
+export function isOnDemandRequest(method: string, path: string): boolean {
+  if (method === "GET") return path === "/v1/audio/voices" || /\/health$/.test(path) && path !== "/health" && path !== "/ready";
+  if (method !== "POST") return false;
+  if (["/prepare", "/resolve", "/v1/allocations", "/v1/agent-connections"].includes(path)) return true;
+  if (/^\/v1\/(?:allocations\/[^/]+\/resolve|agent-connections\/[^/]+\/claim|local-services\/[^/]+\/leases)$/.test(path)) return true;
+  return /^\/v[12]\/(?:chat\/completions(?:\/input-tokens)?|audio\/(?:speech|transcriptions)|embed|systemone|vision\/perceive|images\/generations|music\/generations|3d\/generations(?:\/[^/]+\/retry)?|compute\/jobs|decision\/training-jobs|contexts|context-views|context-sources|context-measurements|context-forget-operations)$/.test(path);
+}
