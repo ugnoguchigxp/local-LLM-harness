@@ -6,6 +6,7 @@ import {
 import { ComputeStore, type ComputeRecord } from "./store";
 
 export class ComputeManager {
+  get busy() { return Boolean(this.active) || this.store.summaries().some(r => !r.deleted && ["queued", "running"].includes(r.status)); }
   private readonly store: ComputeStore;
   private cachedEnvironment?: ComputeEnvironment;
   private active?: { id: string; abort: AbortController; done: Promise<void> };

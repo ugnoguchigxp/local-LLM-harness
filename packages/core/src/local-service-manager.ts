@@ -135,6 +135,7 @@ export class LocalServiceManager {
     } // Preserve corrupt/unsupported evidence; require administrator recovery.
   }
   list() { return [...this.entries.keys()].map(id => this.status(id)); }
+  hasActiveLeases() { return [...this.leases.values()].some(l => ["starting", "ready"].includes(l.status) && Date.parse(l.expiresAt) > this.now()); }
   status(id: string) {
     const e = this.entry(id);
     return { id, revision: e.revision, generation: e.generation, state: e.state,

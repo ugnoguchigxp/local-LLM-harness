@@ -45,6 +45,7 @@ export type ApiOperationOwner =
   | "mesh"
   | "decision-training"
   | "compute"
+  | "video"
   | "music"
   | "image-artifact"
   | "release-management";
@@ -128,6 +129,7 @@ export function apiOperationPolicy(
   } else if (path.startsWith("/v1/3d/")) owner = "mesh";
   else if (path.startsWith("/v1/compute/")) owner = "compute";
   else if (path.startsWith("/v1/decision/")) owner = "decision-training";
+  else if (path.startsWith("/v1/videos")) owner = "video";
   else if (path.startsWith("/v1/music/")) owner = "music";
   else if (path.startsWith("/v1/image-artifacts") || path.startsWith("/v1/image-imports") || path === "/v1/images/generations") owner = "image-artifact";
   else if (path.startsWith("/v1/artifacts/") || path.startsWith("/v1/artifact-operations/")
@@ -189,6 +191,7 @@ export function apiOperationPolicy(
     mesh: ["mesh-consumer", "operator"],
     "decision-training": ["decision-consumer", "operator"],
     compute: ["eumenes-compute", "agent-consumer", "operator"],
+    video: ["video-consumer", "operator"],
     music: ["music-consumer", "operator"],
     "image-artifact": ["agent-consumer", "operator"],
     "release-management": ["operator"],

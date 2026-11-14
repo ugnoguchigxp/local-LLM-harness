@@ -90,6 +90,7 @@ export type DaemonConfig = {
   musicPruneIntervalMs: number;
   musicUpstreamOutputRoot?: string;
   imageImportPython: string;
+  videoArtifactRoot: string;
   imageArtifactRoot: string;
   imageArtifactMaxBytes: number;
   imageArtifactTargetBytes: number;
@@ -571,6 +572,7 @@ export function parseDaemonConfig(
       ? { musicUpstreamOutputRoot: resolve(musicUpstreamOutputRoot) }
       : {}),
     imageImportPython: absolutePathSetting(env, "LARM_IMAGE_IMPORT_PYTHON", "/srv/ai/apps/qwen-image-2.1-runtime/.venv/bin/python"),
+    videoArtifactRoot: absolutePathSetting(env, "LARM_VIDEO_ARTIFACT_ROOT", "/srv/ai/data/generated/videos"),
     imageArtifactRoot: absolutePathSetting(
       env,
       "LARM_IMAGE_ARTIFACT_ROOT",

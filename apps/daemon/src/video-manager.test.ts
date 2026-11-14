@@ -1,0 +1,121 @@
+import { expect, test } from "bun:test";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { OnDemandBusyError, OnDemandExecution, videoGenerationRequestSchema } from "@larm/core";
+import { MediaVariantManager } from "@larm/backends";
+import { VideoManager } from "./video-manager";
+import { Hono } from "hono";
+import { registerVideoRoutes } from "./routes/videos";
+import { onDemandPolicy, isOnDemandRequest } from "./on-demand-policy";
+
+const pause = () => { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { promise, resolve }; };
+async function until(check: () => boolean | Promise<boolean>) { for (let i = 0; i < 300; i++) { if (await check()) return; await Bun.sleep(5); } throw new Error("condition timed out"); }
+async function fixture(options: { stop?: () => Promise<void>; fetch?: (signal: AbortSignal) => Promise<void> } = {}) {
+  const root = await mkdtemp(join(tmpdir(), "larm-video-")), execution = new OnDemandExecution(), calls: string[] = [];
+  const variants = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0, video: 0 }, run: async (action, variant) => {
+    calls.push(`${action}:${variant}`); if (action === "stop") await options.stop?.();
+  } });
+  const data = Buffer.from("video fixture payload");
+  const manager = new VideoManager({ root, endpoint: "http://127.0.0.1:8120", variants, execution,
+    fetchImpl: (async (_input: unknown, init?: RequestInit) => {
+      if (options.fetch) await options.fetch(init!.signal!);
+      const request = JSON.parse(String(init!.body));
+      await mkdir(join(root, "work", request.jobId), { recursive: true });
+      await writeFile(join(root, "work", request.jobId, "output.mp4"), data);
+      return Response.json({ bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") });
+    }) as typeof fetch,
+  }); await manager.initialize();
+  const app = new Hono();
+  app.use("*", async (c, next) => { if (c.req.header("authorization") !== "Bearer test") return c.json({ error: "unauthorized" }, 401); await next(); });
+  app.onError((e, c) => e instanceof OnDemandBusyError ? c.json({ error: { code: e.code } }, 409) : c.json({ error: String(e) }, 500));
+  app.use("*", onDemandPolicy(execution)); registerVideoRoutes(app, manager);
+  for (const path of ["/v1/images/generations", "/v1/music/generations", "/v1/chat/completions", "/v1/audio/speech", "/v1/embed", "/v1/compute/jobs", "/v1/local-services/docling-desk/leases"]) app.post(path, c => c.json({ accepted: true }));
+  const request = (path: string, init: RequestInit = {}) => app.request(path, { ...init, headers: { authorization: "Bearer test", ...init.headers } });
+  return { manager, root, calls, execution, data, variants, request,
+    close: async () => { await manager.close().catch(() => {}); await variants.close().catch(() => {}); await rm(root, { recursive: true, force: true }); } };
+}
+
+test("video completion and node admission wait for confirmed stop; saved MP4 supports ranges", async () => {
+  const stop = pause(), f = await fixture({ stop: () => stop.promise }), key = randomUUID();
+  try {
+    const submitted = await f.request("/v1/videos/generations", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify({ prompt: "A runner" }) });
+    expect(submitted.status).toBe(202); const job = await submitted.json();
+    await until(() => f.calls.includes("stop:video"));
+    expect(f.manager.get(job.jobId)?.phase).toBe("stopping");
+    expect(f.manager.artifact(job.jobId, "content")).toBeUndefined();
+    for (const path of ["/v1/images/generations", "/v1/music/generations", "/v1/chat/completions", "/v1/audio/speech", "/v1/embed", "/v1/compute/jobs", "/v1/local-services/docling-desk/leases"]) {
+      expect((await f.request(path, { method: "POST" })).status).toBe(409);
+    }
+    expect((await f.request(job.statusUrl)).status).toBe(200);
+    stop.resolve(); await until(() => f.manager.get(job.jobId)?.status === "completed");
+    await until(() => !f.execution.snapshot().exclusive);
+    const result = f.manager.get(job.jobId)!.result!;
+    const range = await f.request(result.contentUrl, { headers: { range: "bytes=2-5" } });
+    expect(range.status).toBe(206); expect(await range.text()).toBe(f.data.subarray(2, 6).toString());
+    const invalid = await f.request(result.contentUrl, { headers: { range: "bytes=-0" } }); expect(invalid.status).toBe(416);
+    expect((await f.request(result.contentUrl, { headers: { authorization: "Bearer wrong" } })).status).toBe(401);
+    expect((await f.request("/v1/images/generations", { method: "POST" })).status).toBe(200);
+    expect((await f.manager.create({ prompt: "A runner" }, key)).jobId).toBe(job.jobId);
+    await expect(f.manager.create({ prompt: "different" }, key)).rejects.toMatchObject({ code: "idempotency_conflict" });
+    await f.manager.delete(job.jobId);
+    expect((await f.manager.create({ prompt: "A runner" }, key)).error?.code).toBe("deleted");
+    expect(f.calls.filter(c => c === "start:video")).toHaveLength(1);
+  } finally { stop.resolve(); await f.close(); }
+});
+
+test("cancellation keeps exclusion until worker shutdown, then allows the next request", async () => {
+  const stop = pause(), started = pause();
+  const f = await fixture({ stop: () => stop.promise, fetch: signal => new Promise((_resolve, reject) => {
+    started.resolve(); signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  }) });
+  try {
+    const job = await f.manager.create({ prompt: "cancel" }, randomUUID()); await started.promise;
+    const cancelled = f.manager.cancel(job.jobId); await until(() => f.calls.includes("stop:video"));
+    expect(() => f.execution.enter()).toThrow(OnDemandBusyError);
+    stop.resolve(); expect((await cancelled)?.status).toBe("cancelled");
+    expect(() => f.execution.enter()()).not.toThrow();
+  } finally { stop.resolve(); await f.close(); }
+});
+
+test("failed worker shutdown quarantines admission and preserves private output", async () => {
+  const f = await fixture({ stop: async () => { throw new Error("stop refused"); } });
+  try {
+    const job = await f.manager.create({ prompt: "keep private" }, randomUUID());
+    await until(() => f.manager.get(job.jobId)?.status === "failed");
+    expect(f.manager.get(job.jobId)?.error?.code).toBe("worker_stop_failed");
+    expect(f.manager.artifact(job.jobId, "content")).toBeUndefined();
+    expect(() => f.execution.enter()).toThrow(OnDemandBusyError);
+    expect((await readFile(join(f.root, "jobs", job.jobId, "output.mp4"))).equals(f.data)).toBe(true);
+  } finally { await f.close(); }
+});
+
+test("busy existing work rejects video before starting, and unsupported dimensions fail validation", async () => {
+  const f = await fixture(), finish = f.execution.enter();
+  try {
+    await expect(f.manager.create({ prompt: "wait" }, randomUUID())).rejects.toBeInstanceOf(OnDemandBusyError);
+    expect(f.calls).toEqual([]);
+    expect(videoGenerationRequestSchema.safeParse({ prompt: "x", width: 1280 }).success).toBe(false);
+    expect(videoGenerationRequestSchema.safeParse({ prompt: "x", durationSeconds: 15 }).success).toBe(false);
+    expect(videoGenerationRequestSchema.safeParse({ prompt: "x", model: "pika" }).success).toBe(false);
+    for (const path of ["/v1/agent-connections", "/v1/context-views", "/v1/decision/training-jobs", "/v1/allocations/a/resolve"]) expect(isOnDemandRequest("POST", path)).toBe(true);
+    expect(isOnDemandRequest("DELETE", "/v1/videos/generations/x")).toBe(false);
+  } finally { finish(); await f.close(); }
+});
+
+test("restart fails interrupted jobs without replaying inference", async () => {
+  const f = await fixture();
+  try {
+    const id = `video_${"a".repeat(32)}`, key = randomUUID(), now = new Date().toISOString();
+    const request = videoGenerationRequestSchema.parse({ prompt: "interrupted" });
+    await mkdir(join(f.root, "jobs", id));
+    await writeFile(join(f.root, "jobs", id, "record.json"), JSON.stringify({ key, request,
+      hash: createHash("sha256").update(JSON.stringify(request)).digest("hex"),
+      job: { jobId: id, status: "running", phase: "generating", createdAt: now, updatedAt: now,
+        statusUrl: `/v1/videos/generations/${id}`, eventsUrl: `/v1/videos/generations/${id}/events` } }));
+    await f.manager.initialize();
+    expect(f.manager.get(id)?.error?.code).toBe("generation_interrupted");
+    expect((await f.manager.create(request, key)).jobId).toBe(id); expect(f.calls).toEqual([]);
+  } finally { await f.close(); }
+});

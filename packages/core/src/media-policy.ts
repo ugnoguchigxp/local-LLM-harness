@@ -16,7 +16,7 @@ const variantSchema = z.object({
 /** Demand-only media workers must stop after each request. */
 export const mediaPolicySchema = z.object({
   groups: z.object({ "accelerator-media-heavy": z.object({ minimumAvailableMemoryGB: z.number().nonnegative() }) }),
-  variants: z.object({ image: variantSchema, music: variantSchema, mesh: variantSchema.optional(), "stable-audio": variantSchema }),
+  variants: z.object({ image: variantSchema, music: variantSchema, mesh: variantSchema.optional(), video: variantSchema.optional(), "stable-audio": variantSchema }),
 });
 
 

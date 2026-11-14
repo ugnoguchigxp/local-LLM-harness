@@ -1,3 +1,5 @@
+import { VideoManager } from "./video-manager";
+import { OnDemandExecution } from "@larm/core";
 import { StartupGate } from "./startup-gate";
 import { DoclingFileSocket } from "@larm/backends";
 import { admitLiveMemory } from "@larm/core";
@@ -102,6 +104,7 @@ const observer = new Observer(registry, backend, {
   },
 });
 const startupGate = new StartupGate();
+const onDemandExecution = new OnDemandExecution();
 async function waitForStartupMemory(node: string, accelerator: boolean, signal: AbortSignal): Promise<void> {
   let lastReason: string | undefined;
   for (;;) {
@@ -222,6 +225,8 @@ const artifactStore = new LocalArtifactStore({
 let artifactManager: ArtifactManager;
 let runtimeReleaseManager: RuntimeReleaseManager;
 control = new ControlPlane(registry, backend, observer, {
+  beginProviderWorkload: () => onDemandExecution.enter(),
+  admitOnDemand: () => onDemandExecution.check(),
   observability,
   bootEpoch: identity.bootEpoch,
   idleTtlMs: config.idleTtlMs,
@@ -230,12 +235,15 @@ control = new ControlPlane(registry, backend, observer, {
   historyLimit: config.historyLimit,
   maxActiveAllocations: config.activeAllocationLimit,
   stateMaxAgeMs: config.stateMaxAgeMs,
-  withStartup: (runtime, signal, work) => startupGate.run(async () => {
+  withStartup: (runtime, signal, work) => {
+    const finish = onDemandExecution.enter();
+    return startupGate.run(async () => {
     const bounded = signal ?? AbortSignal.timeout(config.startupTimeoutMs);
     await waitForStartupMemory(runtime.node, runtime.backend === "llama-swap", bounded);
     try { return await work(); }
     finally { await observer.refresh(); }
-  }, signal),
+  }, signal).finally(finish);
+  },
   requireFreshTelemetry: true,
   telemetryMaxAgeMs: config.telemetryMaxAgeMs,
   getCatalogRevision: () => catalogGeneration.revision,
@@ -261,10 +269,11 @@ if (config.localServicesEnabled) {
     reserve: () => {},
     runStartup: (d, work) => {
       const signal = AbortSignal.timeout(d.readiness.timeoutSeconds * 1000);
+      const finish = onDemandExecution.enter();
       return startupGate.run(async () => {
         await waitForStartupMemory(d.node, d.resources.gpuAccess, signal);
         try { await work(); } finally { await observer.refresh(); }
-      }, signal);
+      }, signal).finally(finish);
     },
     onEvent: (name, service, reason) => observeEvent({ name, labels: { service, ...(reason ? { reason } : {}) } }),
   });
@@ -387,16 +396,17 @@ const musicEndpoint = config.musicProviderEndpoint ?? new URL(mediaPolicy.varian
 const mediaVariants = new MediaVariantManager({
   acquireStartup: signal => startupGate.acquire(signal),
   beforeStart: async (_variant, signal) => {
+    if (_variant !== "video") onDemandExecution.check();
     await waitForStartupMemory(observer.getState().node.id, true, signal!);
   },
   afterStart: async () => { await observer.refresh(); },
   afterStop: () => {},
   script: new URL("../../../deploy/local-node/scripts/runtime-variant.sh", import.meta.url).pathname,
-  idleTtlMs: { "stable-audio": 0, mesh: 0, image: mediaPolicy.variants.image.idleTtlSeconds * 1_000, music: mediaPolicy.variants.music.idleTtlSeconds * 1_000 },
+  idleTtlMs: { video: 0, "stable-audio": 0, mesh: 0, image: mediaPolicy.variants.image.idleTtlSeconds * 1_000, music: mediaPolicy.variants.music.idleTtlSeconds * 1_000 },
 });
 // Recover orphan workers without making the public API depend on media permissions.
-await Promise.all(["image", "music", "stable-audio", ...(mediaPolicy.variants.mesh ? ["mesh"] : [])].map(async (variant) => {
-  const unit = variant === "image" ? "larm-image-qwen21.service" : variant === "mesh" ? "larm-mesh-trellis2.service" : variant === "stable-audio" ? "larm-audio-stable.service" : "larm-music-ace-step.service";
+await Promise.all(["image", "music", "stable-audio", ...(mediaPolicy.variants.video ? ["video"] : []), ...(mediaPolicy.variants.mesh ? ["mesh"] : [])].map(async (variant) => {
+  const unit = variant === "video" ? "larm-video-hyperflow.service" : variant === "image" ? "larm-image-qwen21.service" : variant === "mesh" ? "larm-mesh-trellis2.service" : variant === "stable-audio" ? "larm-audio-stable.service" : "larm-music-ace-step.service";
   const observed = Bun.spawn(["systemctl", "show", unit, "--property=ActiveState", "--value"], { stdout: "pipe", stderr: "ignore" });
   const state = (await new Response(observed.stdout).text()).trim();
   if (await observed.exited === 0 && state === "inactive") return;
@@ -491,7 +501,22 @@ if (config.computeEnabled) {
   }
 }
 
+onDemandExecution.addBusyCheck(() => requestTracker.count() > 0 || startupGate.busy || mediaVariants.isOccupied()
+  || (meshManager?.busy ?? false) || (computeManager?.busy ?? false)
+  || control.getAllocations().some(a => ["pending", "starting", "waiting"].includes(a.status))
+  || (localServiceManager?.hasActiveLeases() ?? false)
+  || (localServiceManager?.list().some(s => s.state === "starting" || s.state === "ready" && s.busy !== false) ?? false));
+const videoManager = mediaPolicy.variants.video ? new VideoManager({
+  root: config.videoArtifactRoot, endpoint: new URL(mediaPolicy.variants.video.healthUrl).origin,
+  variants: mediaVariants, execution: onDemandExecution,
+  admission: () => control.usage?.check(), beginWorkload: () => requestTracker.begin(),
+}) : undefined;
+try { await videoManager?.initialize(); }
+catch { if (!mediaVariants.available) onDemandExecution.quarantine(); console.error("video journal unavailable; video generation disabled"); }
+
 const appComponents = createAppComponents({
+  videoManager,
+  onDemandExecution,
   computeManager,
   computePublicOrigin: config.computePublicOrigin,
   observability,
@@ -741,6 +766,7 @@ async function shutdown(signal: string): Promise<void> {
   executionGate.beginDrain();
   clearInterval(interval);
   imageImportManager.beginDrain();
+  await videoManager?.close();
   await meshManager?.close();
   const musicClosed = (musicManager?.close() ?? Promise.resolve()).then(() => true, (error) => {
     console.error(`music shutdown failed: ${String(error)}`);

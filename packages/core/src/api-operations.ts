@@ -1,4 +1,12 @@
 export const API_OPERATIONS = [
+  ["post", "/v1/videos/generations", "createVideoGeneration"],
+  ["get", "/v1/videos/generations/{id}", "getVideoGeneration"],
+  ["delete", "/v1/videos/generations/{id}", "cancelVideoGeneration"],
+  ["get", "/v1/videos/generations/{id}/events", "getVideoGenerationEvents"],
+  ["get", "/v1/videos/generations/{id}/content", "getVideoContent"],
+  ["get", "/v1/videos/generations/{id}/metadata", "getVideoMetadata"],
+  ["get", "/v1/videos", "listVideos"],
+  ["delete", "/v1/videos/{id}", "deleteVideo"],
   ["get", "/v1/docling/capabilities", "getDoclingFileCapabilities"],
   ["get", "/v1/docling/documents", "listDoclingDocuments"],
   ["get", "/v1/docling/documents/{id}", "getDoclingDocument"],
@@ -152,6 +160,8 @@ export const API_OPERATIONS = [
 type ApiOperationId = typeof API_OPERATIONS[number][2];
 
 export const SUCCESS_STATUSES_BY_OPERATION: Record<ApiOperationId, readonly string[]> = {
+  createVideoGeneration: ["202"], getVideoGeneration: ["200"], cancelVideoGeneration: ["200"],
+  getVideoGenerationEvents: ["200"], getVideoContent: ["200", "206"], getVideoMetadata: ["200"], listVideos: ["200"], deleteVideo: ["204"],
   createMeshGeneration: ["202"],
   retryMeshGeneration: ["202"],
   getMeshGeneration: ["200"],
@@ -284,6 +294,8 @@ export const SUCCESS_STATUSES_BY_OPERATION: Record<ApiOperationId, readonly stri
 };
 
 export const SUCCESS_SCHEMA_BY_OPERATION: Record<ApiOperationId, string> = {
+  createVideoGeneration: "VideoJob", getVideoGeneration: "VideoJob", cancelVideoGeneration: "VideoJob",
+  getVideoGenerationEvents: "ServerSentEvents", getVideoContent: "Binary", getVideoMetadata: "UpstreamJson", listVideos: "VideoList", deleteVideo: "Empty",
   createMeshGeneration: "MeshJob",
   retryMeshGeneration: "MeshJob",
   getMeshGeneration: "MeshJob",

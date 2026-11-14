@@ -1,3 +1,4 @@
+import { videoGenerationRequestSchema, videoJobSchema, videoArtifactSchema, videoListSchema } from "./video";
 import { imageImportReceiptSchema } from "./image-import";
 import { doclingDocumentSchema, doclingDocumentListSchema, doclingDocumentWriteSchema, doclingFileCapabilitySchema,
   doclingDocumentPatchSchema, doclingDocumentCopySchema, doclingFolderCreateSchema, doclingFolderPatchSchema,
@@ -235,6 +236,7 @@ function jsonSchema(schema: z.ZodType): Record<string, unknown> {
 export function createOpenApiDocument(version: string): Record<string, unknown> {
   const meshJson = (schema: z.ZodType) => z.toJSONSchema(schema, { io: "input" });
   const schemas = {
+    VideoGenerationRequest: jsonSchema(videoGenerationRequestSchema), VideoJob: jsonSchema(videoJobSchema), VideoArtifact: jsonSchema(videoArtifactSchema), VideoList: jsonSchema(videoListSchema),
     MeshAsset: meshJson(meshAssetSchema), MeshAssetList: meshJson(meshAssetListSchema),
     AdmissionDrainRequest: { type: "object", additionalProperties: false },
     AdmissionDrainResponse: { type: "object", additionalProperties: false, required: ["state", "activeRequests"], properties: {

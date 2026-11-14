@@ -1,5 +1,6 @@
 /** Serializes physical loading, without reserving bytes or serializing warm inference. */
 export class StartupGate {
+  get busy() { return this.active || this.queue.length > 0; }
   private active = false;
   private closed = false;
   private readonly queue: { signal?: AbortSignal; grant: () => void; reject: (reason: unknown) => void; abort: () => void }[] = [];

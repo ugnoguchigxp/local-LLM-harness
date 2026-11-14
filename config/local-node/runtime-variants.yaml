@@ -31,3 +31,9 @@ variants:
     healthUrl: http://127.0.0.1:8092/health
     group: accelerator-media-heavy
     idleTtlSeconds: 0
+  video:
+    capability: media.video.generate
+    service: larm-video-hyperflow.service
+    healthUrl: http://127.0.0.1:8120/health
+    group: accelerator-media-heavy
+    idleTtlSeconds: 0

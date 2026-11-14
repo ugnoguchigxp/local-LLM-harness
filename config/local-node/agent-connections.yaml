@@ -604,6 +604,18 @@ profileSelectors:
         startupPolicy:
           minWarmInstances: 0
           idleTtlSeconds: 0
+  SAAA-w-video:
+    agentProfile: saaa-conversation-gemma4-26b-voice
+    services:
+      - name: video
+        capability: media.video.generate
+        protocol: larm.video-generation.v1
+        endpoint: /v1/videos/generations
+        model: hyperflow-h3-flash
+        startupPolicy:
+          minWarmInstances: 0
+          idleTtlSeconds: 0
+        description: プライマリ動画生成はHyperFlow H3 Flash FL2VA 13.7B Q4_K_M。テキストから音声付き480×480・5秒・24fps MP4を4ステップで生成します。POST /v1/videos/generationsにpromptと任意seed（既定42）、titleを指定。Control BearerとIdempotency-Key UUIDが必要で、Agent Connection取得は不要です。HTTP 202のstatusUrlまたはeventsUrlを追跡し、completed後にresult.contentUrlから取得します。生成には実測約9分かかります。他のオンデマンド処理中は409 on_demand_busy、動画の受理から起動・生成・保存・停止確認までは他の新規オンデマンド処理を409で拒否します。メモリ判定は既存の実測空きと安全余裕を使います。DELETE /v1/videos/generations/{id}で取消、GET /v1/videosで保存一覧、DELETE /v1/videos/{id}で削除。完了後にモデルを停止し、動画は保持します。同じ依頼IDは元のジョブを返し、再起動で中断したジョブは自動再生成しません。参照画像、他の寸法・長さ・ステップは未対応。速さや身体・衣装の細部の再現には限界があります。
   SAAA-w-music:
     agentProfile: saaa-conversation-gemma4-26b-voice
     services:

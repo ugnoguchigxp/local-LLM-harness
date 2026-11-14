@@ -362,3 +362,5 @@ export { memoryResourceError, resourceErrorFields, nodeAdmissionSchema } from ".
 export * from "./docling-documents";
 
 export { speechControlsSchema, inspectSpeechControls, type SpeechControls } from "./speech-controls";
+export * from "./video";
+export * from "./on-demand-execution";

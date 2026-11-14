@@ -7,6 +7,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
   for (const [method, path, operationId] of API_OPERATIONS) {
     const successSchema = SUCCESS_SCHEMA_BY_OPERATION[operationId];
     const requestSchema = (() => {
+      if (operationId === "createVideoGeneration") return "VideoGenerationRequest";
       if (operationId === "writeDoclingDocument") return "DoclingDocumentWrite";
       if (operationId === "patchDoclingDocument") return "DoclingDocumentPatch";
       if (operationId === "copyDoclingDocument") return "DoclingDocumentCopy";
@@ -85,6 +86,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       || operationId === "createContextForgetOperation"
       || operationId === "getContextForgetOperation";
     const successContent = (() => {
+      if (operationId === "getVideoContent") return { "video/mp4": { schema: { $ref: "#/components/schemas/Binary" } } };
       if (operationId === "getComputeArtifact") return Object.fromEntries(["image/png", "image/svg+xml", "text/csv", "application/json"].map(mime => [mime, { schema: { $ref: "#/components/schemas/Binary" } }]));
       if (operationId === "getMetrics") {
         return { "text/plain": { schema: { $ref: "#/components/schemas/Metrics" } } };
@@ -154,7 +156,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
         ETag: { description: "Strong validator of this article, folder subtree or namespace library snapshot; send unchanged as If-Match to the corresponding operation",
           schema: { type: "string", pattern: '^"[a-f0-9]{64}"$' } },
       } } : {}),
-      ...(successContent && !["releaseLocalServiceLease", "stopLocalService"].includes(operationId) ? { content: successContent } : {}),
+      ...(successContent && !["releaseLocalServiceLease", "stopLocalService", "deleteVideo"].includes(operationId) ? { content: successContent } : {}),
       ...(activityHeaders ? { headers: activityHeaders } : {}),
     };
     const lifecycle = apiOperationLifecycle(path, operationId);
@@ -360,6 +362,8 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
         }
         : {}),
       ...(operationId === "createMeshGeneration" ? { parameters: [{ name: "Idempotency-Key", in: "header", required: true, schema: { type: "string", format: "uuid" } }], description: "Durable asynchronous TRELLIS.2 512 job. Same key and body returns the same job; different body is 409. No automatic regeneration after interruption or asset deletion." } : {}),
+      ...(operationId === "createVideoGeneration" ? { parameters: [{ name: "Idempotency-Key", in: "header", required: true, schema: { type: "string", format: "uuid" } }], description: "Primary video generation: HyperFlow H3 Flash FL2VA Q4_K_M. Text to 480x480, five seconds, 24fps, four steps with stereo audio. Approximately nine minutes on the verified AI Max+ 395. Returns a durable 202 job; poll statusUrl or follow eventsUrl. Completed means MP4 saved and worker shutdown confirmed. Same UUID and request replay the original job; changed request is 409. No automatic regeneration after restart or deletion. Admission is node-exclusive from acceptance through cleanup: other on-demand work or active local-service leases cause 409 on_demand_busy, and new on-demand execution is rejected while video runs. Memory still uses fresh telemetry and the existing safety floor, not a model-size reservation. Failure to confirm shutdown quarantines execution. GET status, cancellation and saved artifacts remain accessible. No reference images or other dimensions/durations yet." } : {}),
+      ...(path.startsWith("/v1/videos/") && path.includes("{id}") ? { parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", pattern: "^video_[a-f0-9]{32}$" } }, ...(operationId === "getVideoContent" ? [{ name: "Range", in: "header", schema: { type: "string" } }] : [])] } : {}),
       ...(operationId === "listMeshAssets" ? { parameters: [
         ...["q", "tags", "cursor"].map((name) => ({ name, in: "query", schema: { type: "string" } })),
         { name: "sort", in: "query", schema: { type: "string", enum: ["createdAt", "relevance"], default: "createdAt" } },

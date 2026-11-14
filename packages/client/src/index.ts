@@ -1,4 +1,6 @@
 import { ClientImages } from "./client-images";
+import { ClientVideos } from "./client-videos";
+export { ClientVideos } from "./client-videos";
 export { ClientImages } from "./client-images";
 import { ClientMesh } from "./client-mesh";
 export { ClientMesh } from "./client-mesh";
@@ -92,6 +94,7 @@ export type AgentConnectionRefreshOptions = RequestOptions & {
 };
 
 export class LarmClient {
+  readonly videos: ClientVideos;
   readonly compute: ClientCompute;
   private readonly baseUrl: string;
   private readonly fetchImpl: FetchLike;
@@ -121,6 +124,7 @@ export class LarmClient {
     }
     this.images = new ClientImages((path, init) => this.request(path, init ?? {}));
     this.mesh = new ClientMesh((path, init) => this.request(path, init ?? {}));
+    this.videos = new ClientVideos((path, init) => this.request(path, init ?? {}));
     this.media = new ClientMedia((path, init) => this.request(path, init));
     this.compute = new ClientCompute((path, init) => this.request(path, init));
     this.allocationApi = new ClientAllocationApi({

@@ -1,0 +1,133 @@
+<article lang="ja">
+  <h1>HyperFlowをプライマリとする動画生成APIとノード排他実行</h1>
+  <p>
+    2026-11-14 JST。利用者はHyperFlow H3 Flashの5秒動画を「まあまあクオリティが出ている」と評価し、
+    プライマリ動画生成ドメインへの採用、画像・楽曲に準じたAPIとオンデマンド起動、
+    動画実行中は他のオンデマンド処理を受け付けないことを指示した。
+    Flashの超高速感は弱く、先の猫はPikaより脚が短くなるという品質上の限界を保持する。
+  </p>
+  <p>
+    状態：source実装と配備前検証を進行中。本番反映・公開APIからの実生成は未確認。
+    作業元sourceは80d1bbddc44d7369259f6c818668c84ac750c352。
+    読み取りで確認した稼働releaseはf38d716d369cf62d4601df2c0eb3a1c7fc080121、 catalog
+    revisionはbeb28d13e6c1ee4931298bfa375bad3e31ca281521ce61bd3626e55649951fe5。
+    作業元と稼働版の文書API等の差分を統合してから配備候補を作る。登録やfile配置だけで本番受入済みとは扱わない。
+  </p>
+  <section id="api">
+    <h2>依頼と成果物の契約</h2>
+    <p>
+      modelは<code>hyperflow-h3-flash</code>、FL2VA 13.7BのQ4_K_M。
+      現時点で実機確認した480×480、5秒、24fps、Euler 4 steps、CFG 1を公開条件とする。
+      seedの既定は42。native 124 framesから先頭120
+      framesと音声5秒をMP4へ保存し、再生速度は変えない。
+      参照画像、任意寸法・長さ・step数は未対応として起動前に400で拒否する。
+    </p>
+    <table>
+      <caption>
+        Control Bearerを使う公開API。会話Connectionの取得は不要。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">API</th>
+          <th scope="col">動作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">POST /v1/videos/generations</th>
+          <td>
+            prompt、任意title・seedを指定し、Idempotency-Key UUIDを付ける。202
+            jobとLocationを返す。同一キー・同一要求は元job、異なる要求は409。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">GET /v1/videos/generations/{id}</th>
+          <td>queued、running、completed、failed、cancelledとphaseを確認する。</td>
+        </tr>
+        <tr>
+          <th scope="row">GET /v1/videos/generations/{id}/events</th>
+          <td>SSEで同じjobの状態を追跡する。GETはモデルを起動しない。</td>
+        </tr>
+        <tr>
+          <th scope="row">DELETE /v1/videos/generations/{id}</th>
+          <td>取消。workerの停止確認を待って取消を確定する。</td>
+        </tr>
+        <tr>
+          <th scope="row">GET /v1/videos/generations/{id}/content</th>
+          <td>停止確認済みの完成MP4。Rangeに対応し、認証付きでモデル停止後も取得できる。</td>
+        </tr>
+        <tr>
+          <th scope="row">GET /v1/videos/generations/{id}/metadata</th>
+          <td>生成要求、モデル、寸法、seed、SHA-256等を取得する。</td>
+        </tr>
+        <tr>
+          <th scope="row">GET /v1/videos</th>
+          <td>保存済み完成動画の一覧。</td>
+        </tr>
+        <tr>
+          <th scope="row">DELETE /v1/videos/{id}</th>
+          <td>終了済み動画を削除。依頼IDのtombstoneを残し、再送による再生成を防ぐ。</td>
+        </tr>
+      </tbody>
+    </table>
+    <pre><code>{"prompt":"The Flash sprints along a city avenue, leaving golden lightning trails.","seed":42,"title":"Flash"}</code></pre>
+    <p>
+      完了はMP4保存とworker停止確認の両方が済んだ状態とする。
+      ジョブを永続化し、再起動で中断した要求は失敗として回収して自動再生成しない。
+      全体期限は20分。保存上限10GiBと空きdisk 2GiBの床を持ち、保存済み動画を勝手に削除しない。
+      上限時はvideo_storage_fullとし、手動削除後に新しい依頼IDで再試行する。
+      discoveryはSAAA-w-videoのservicesからmedia.video.generate、larm.video-generation.v1を広告する。
+    </p>
+  </section>
+  <section id="exclusion">
+    <h2>メモリ判定と排他実行を分離する</h2>
+    <p>
+      既存のStartupGate、admitLiveMemory、16GiBのhost安全床を再利用する。
+      起動時にsystemとGPUの実測空きの小さい側から安全余裕を引き、将来peakの固定予約は追加しない。
+      workerも生成中の実測空きを監視し、安全床を割ったら自分のchild process groupだけを停止する。
+      model、encoder、VAEのfile量や過去peakを、既存runtimeと重複する固定占有量として合算しない。
+    </p>
+    <p>
+      メモリに空きがあっても、動画には独立したノード実行排他を適用する。
+      依頼の永続化前に排他権を取得し、起動、生成、復元、保存、worker停止確認と状態永続化が終わるまで保持する。
+      実行中のProvider要求、起動待ち・起動中runtime、画像・音楽・3D、CPU job、判断training、
+      有効なLocal Service lease等があれば、動画POSTを409
+      on_demand_busyで拒否する。実行中の他処理を強制終了しない。
+    </p>
+    <p>
+      動画の受付後は、Control経由の新規推論、生成、Allocation・Connection取得、context実行、Local
+      Service取得等を409で拒否する。 既に起動済みのProviderに対する新しい実行要求も対象であり、cold
+      loadだけの直列化にはしない。 状態確認、完成動画の取得、取消・release等の後始末は継続できる。
+      Controlを経由しない内部portへの直接アクセスをこのAPI層で制御できるという主張ではない。
+      停止未確認時はnode排他を解放せず、受付を隔離する。再起動時も孤児worker停止の確認より先に実行を再開しない。
+    </p>
+  </section>
+  <section id="runtime">
+    <h2>実行部品と配備</h2>
+    <p>
+      model revisionはc8f74e481b9f7743cd91d2d3c4bf108eeb723748。
+      本体9.053GB、既存encoder・映像VAE・音声VAE込み33.085GBを再利用し、追加weight取得はない。
+      先行の単独CLI試験では、猫5秒が約8分49秒、Flashが約8分58秒だった。 FlashのGPU GTT
+      peakは16.120GiB、RSS peakは39.214GiB。UMAなので両者を単純加算しない。
+      Flashは高速感が弱いという利用者の評価を保持し、これらは新APIの本番実測ではない。
+    </p>
+    <p>
+      先行試験と同じ数値検査付きHIP engineをSHA-256照合し、
+      <code>/srv/ai/apps/hyperflow-h3-runtime/sd-cli</code>へ配置する。 映像VAEはF16保存値をF32で演算し、GPU
+      graph再利用を無効化する。
+      Euler各stepと保存latentのfinite検査、最終MP4の寸法・frame数・長さ・音声layout・全decodeを検証する。
+      promptはcommand lineへ埋め込まずprivateなfileへ渡す。
+    </p>
+    <p>
+      systemd unitはlarm-video-hyperflow.service、loopback portは8120、Restart=no、要求後TTL 0秒。
+      重み・engine・cache・ログ・生成メディアをsource-only repositoryへ含めない。
+      保存rootは<code>/srv/ai/data/generated/videos</code>。
+      prepare-video-runtime.pyは取得済み資産のhash照合とfile準備だけを行い、モデルを起動しない。
+      install-media-services.shは全mediaが停止中のときだけunitと限定polkitを反映し、workerの自動起動は無効にする。
+    </p>
+    <p>
+      正本Pageの更新では、sourceの新しい動画契約と稼働releaseの未反映を区別する。
+      Page保守だけを理由に起動・配備を行わない。
+    </p>
+  </section>
+</article>

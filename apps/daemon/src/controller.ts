@@ -89,6 +89,8 @@ export type ControlEvent = {
 };
 
 export type ControlPlaneOptions = {
+  beginProviderWorkload?: () => () => void;
+  admitOnDemand?: () => void;
   observability?: Observability;
   bootEpoch?: string;
   idleTtlMs?: number;
@@ -122,6 +124,7 @@ export class ControlPlane {
   private readonly memoryRecoveryRequests = new Map<symbol, { runtimeIds: string[]; priority: number }>();
   private readonly memoryDrainingAllocations = new Set<string>();
   private readonly memoryDrainingRuntimes = new Set<string>();
+  private readonly providerWorkloads = new Map<string, () => void>();
   private readonly providerRequests = new Map<string, { allocationId: string; runtimeId: string }>();
   usage?: UsageCoordinator;
   private readonly notifications = new AllocationNotifications();
@@ -408,7 +411,10 @@ export class ControlPlane {
     if (this.memoryDrainingAllocations.has(allocationId) || this.memoryDrainingRuntimes.has(binding.runtime) || higherRequestWaiting) {
       throw new ProviderRequestAdmissionError("provider_draining");
     }
-    if (binding.instanceId) this.providerInstances.retainRequest(binding.instanceId, requestId);
+    const finish = this.options.beginProviderWorkload?.();
+    try { if (binding.instanceId) this.providerInstances.retainRequest(binding.instanceId, requestId); }
+    catch (error) { finish?.(); throw error; }
+    if (finish) this.providerWorkloads.set(requestId, finish);
     this.providerRequests.set(requestId, { allocationId, runtimeId: binding.runtime });
     return binding.instanceId;
   }
@@ -416,6 +422,7 @@ export class ControlPlane {
   releaseProviderRequest(instanceId: string | undefined, requestId: string): void {
     try { if (instanceId) this.providerInstances.releaseRequest(instanceId, requestId); }
     finally {
+      this.providerWorkloads.get(requestId)?.(); this.providerWorkloads.delete(requestId);
       this.providerRequests.delete(requestId);
       this.memoryRetirements.notify();
     }
@@ -527,6 +534,7 @@ export class ControlPlane {
   }
 
   async allocate(request: AllocationRequest, options: { waitForSemanticReadiness?: boolean; independentAudio?: boolean } = {}) {
+    this.options.admitOnDemand?.();
     if (options.independentAudio) {
       const resolved = resolveAllocationBindings({ registry: this.registry, state: this.observer.getState(), request,
         getRuntimeRelease: this.options.getRuntimeRelease, getRuntimeReleaseDefinition: this.options.getRuntimeReleaseDefinition, onRejected: () => {} });
