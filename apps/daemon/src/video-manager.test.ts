@@ -12,15 +12,16 @@ import { onDemandPolicy, isOnDemandRequest } from "./on-demand-policy";
 
 const pause = () => { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { promise, resolve }; };
 async function until(check: () => boolean | Promise<boolean>) { for (let i = 0; i < 300; i++) { if (await check()) return; await Bun.sleep(5); } throw new Error("condition timed out"); }
-async function fixture(options: { stop?: () => Promise<void>; fetch?: (signal: AbortSignal) => Promise<void> } = {}) {
+async function fixture(options: { stop?: () => Promise<void>; timeoutMs?: number;
+  fetch?: (signal: AbortSignal, init: RequestInit & { timeout?: number | boolean }) => Promise<void> } = {}) {
   const root = await mkdtemp(join(tmpdir(), "larm-video-")), execution = new OnDemandExecution(), calls: string[] = [];
   const variants = new MediaVariantManager({ script: "unused", idleTtlMs: { image: 0, music: 0, video: 0 }, run: async (action, variant) => {
     calls.push(`${action}:${variant}`); if (action === "stop") await options.stop?.();
   } });
   const data = Buffer.from("video fixture payload");
-  const manager = new VideoManager({ root, endpoint: "http://127.0.0.1:8120", variants, execution,
+  const manager = new VideoManager({ root, endpoint: "http://127.0.0.1:8120", variants, execution, timeoutMs: options.timeoutMs,
     fetchImpl: (async (_input: unknown, init?: RequestInit) => {
-      if (options.fetch) await options.fetch(init!.signal!);
+      if (options.fetch) await options.fetch(init!.signal!, init!);
       const request = JSON.parse(String(init!.body));
       await mkdir(join(root, "work", request.jobId), { recursive: true });
       await writeFile(join(root, "work", request.jobId, "output.mp4"), data);
@@ -77,6 +78,23 @@ test("cancellation keeps exclusion until worker shutdown, then allows the next r
     stop.resolve(); expect((await cancelled)?.status).toBe("cancelled");
     expect(() => f.execution.enter()()).not.toThrow();
   } finally { stop.resolve(); await f.close(); }
+});
+
+test("silent video worker uses the job deadline and still stops on timeout", async () => {
+  let observed = false;
+  const f = await fixture({ timeoutMs: 40, fetch: (signal, init) => {
+    expect(init.timeout).toBe(false); expect(signal.aborted).toBe(false); observed = true;
+    return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  } });
+  try {
+    const job = await f.manager.create({ prompt: "silent worker" }, randomUUID());
+    await until(() => f.manager.get(job.jobId)?.status === "failed");
+    await until(() => !f.execution.snapshot().exclusive);
+    expect(observed).toBe(true);
+    expect(f.manager.get(job.jobId)?.error?.code).toBe("generation_timeout");
+    expect(f.calls).toEqual(["start:video", "stop:video"]);
+    expect(() => f.execution.enter()()).not.toThrow();
+  } finally { await f.close(); }
 });
 
 test("failed worker shutdown quarantines admission and preserves private output", async () => {

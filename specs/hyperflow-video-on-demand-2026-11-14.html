@@ -7,7 +7,8 @@
     Flashの超高速感は弱く、先の猫はPikaより脚が短くなるという品質上の限界を保持する。
   </p>
   <p>
-    状態：source実装と全体チェックは完了。本番反映・公開APIからの実生成は未確認。
+    状態：source実装と全体チェックは完了。初版7ddf90bc984835634f44e287e0b24b7f5b5a5e30は 2026-11-14
+    16:24 JSTに署名付き経路で本番反映した。公開APIの完成動画受入は後続修正で再試験する。
     作業元sourceは80d1bbddc44d7369259f6c818668c84ac750c352。
     読み取りで確認した稼働releaseはf38d716d369cf62d4601df2c0eb3a1c7fc080121、 catalog
     revisionはbeb28d13e6c1ee4931298bfa375bad3e31ca281521ce61bd3626e55649951fe5。
@@ -113,7 +114,7 @@
       groupだけを停止することも確認した。
       取得済み実資産を使うworkerのhealth起動と正常終了も確認したが、この確認では推論を要求していない。
       重みとengineの全hash照合・配置は済んでいる。新規systemd
-      unit登録と保存先drop-in反映には管理者操作が残る。
+      unit登録、限定polkitと保存先drop-inの反映も完了し、自動起動は無効である。
     </p>
     <p>
       model revisionはc8f74e481b9f7743cd91d2d3c4bf108eeb723748。
@@ -141,6 +142,31 @@
     <p>
       正本Pageの更新では、sourceの新しい動画契約と稼働releaseの未反映を区別する。
       Page保守だけを理由に起動・配備を行わない。
+    </p>
+  </section>
+  <section id="public-api-acceptance">
+    <h2>公開APIによる配備受入</h2>
+    <p>
+      初版の稼働releaseは7ddf90bc984835634f44e287e0b24b7f5b5a5e30、catalog revisionは
+      8c3f9226e700746351d8f5f68cd0075afbbe95deb06f94ea4b4a36e9c6b262db。
+      activatorのhealth・契約確認は成功した。GET /v3/agent-profiles?profile=SAAA-w-videoから
+      解決先saaa-conversation-gemma4-26b-voiceと動画serviceを確認した。 配備前に記録したnative
+      Provider process 5件はPIDと開始tickを維持した。 daemonと、その管理下のhost
+      ingress・gatewayは更新時に再起動した。
+    </p>
+    <p>
+      初回jobはvideo_1634941702924ba298a140846bf3db1a。約274秒で生成失敗となり、完成動画は公開しなかった。
+      推論の3/4段階までは832500/832500のfinite検査が正常で、host空きは安全床を十分上回っていた。
+      完成まで返答しない内部worker呼出しに通信ライブラリの既定idle timerが適用されるため、
+      後続修正ではこの呼出しだけsocket timerを無効にして、既存の取消と20分のjob期限へ統一する。
+      job期限時にも停止確認まで排他を保持する回帰試験を追加した。
+    </p>
+    <p>
+      実生成中に画像・音楽・会話・音声・Allocation・Connection・追加動画・Python計算・3D・context・判断trainingの
+      11種類の新規要求が409 on_demand_busyで拒否された。
+      状態とSSEは取得でき、同じキーは同じjob、同じキーで異なる要求は409
+      idempotency_conflictとなった。 失敗後のworkerはinactive・MainPID
+      0を確認した。通信修正後の完成・全decode・停止後取得の受入は未完了である。
     </p>
   </section>
 </article>

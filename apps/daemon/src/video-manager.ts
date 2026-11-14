@@ -127,7 +127,9 @@ export class VideoManager {
       release = await this.options.variants.acquire("video", signal);
       await this.update(r, { phase: "generating" });
       const response = await (this.options.fetchImpl ?? fetch)(new URL("/v1/generations", this.options.endpoint), {
-        method: "POST", headers: { "content-type": "application/json" }, redirect: "error", signal,
+        // The worker is silent throughout inference. Use the job's abort/deadline,
+        // rather than Bun's shorter default socket idle timeout.
+        method: "POST", headers: { "content-type": "application/json" }, redirect: "error", signal, timeout: false,
         body: JSON.stringify({ ...r.request, jobId: r.job.jobId }),
       });
       if (!response.ok) { await response.body?.cancel(); throw new Error(`video worker returned HTTP ${response.status}`); }
@@ -149,7 +151,12 @@ export class VideoManager {
       await durableJson(join(this.directory(r.job.jobId), "metadata.json"), { ...result, request: r.request });
       await this.update(r, { phase: "stopping", result });
       signal.throwIfAborted();
-    } catch (error) { failure = error; }
+    } catch (error) {
+      failure = error;
+      if (!signal.aborted) console.error(JSON.stringify({ event: "video_execution_failed", jobId: r.job.jobId,
+        name: error instanceof Error ? error.name : "unknown",
+        code: error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined }));
+    }
     finally {
       try { await release?.(); }
       catch (error) { failure = error; this.options.execution.quarantine(); }
