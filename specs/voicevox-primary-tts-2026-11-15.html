@@ -1,0 +1,79 @@
+<article lang="ja">
+  <h1>日本語TTSのプライマリをVOICEVOXへ切り替える</h1>
+  <p>
+    2026-11-15 JST、利用者の指定により、日本語の標準TTSをAudio8からVOICEVOXへ変更する。
+    tts-defaultと日本語ttsを持つ複合Agent Profileを同時に変更し、VOICEVOXを常駐させる。
+    Audio8は明示選択用として保持し、常駐を解除する。英語KittenTTSと表現用Qwen TTSは変更しない。
+  </p>
+  <section id="selection">
+    <h2>Profileから実行先への解決</h2>
+    <p>
+      tts-default、saaa-conversation-gemma4-26b-voice、ornith1.5Strix-game、contextstill-background、
+      lfm2.5、lfm3.1.7b、ornith1.5Strix-visionのtts Providerは、tts-voicevox routeから voicevox-tts
+      runtimeへ解決し、公開modelはvoicevox-coreとする。 低層のspeech.tts要求に使うtts-default
+      routeもVOICEVOXをprimary候補にする。 既存のtts-voicevox Profileは同じruntimeを共有する。
+    </p>
+    <table>
+      <caption>
+        日本語TTSの選択と保持方針
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">選択</th>
+          <th scope="col">実行先</th>
+          <th scope="col">保持</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">標準および明示VOICEVOX</th>
+          <td>voicevox-tts.service、CPU、voicevox-core</td>
+          <td>minInstances 1、idleTtlSeconds 0</td>
+        </tr>
+        <tr>
+          <th scope="row">明示tts-audio8</th>
+          <td>user scope audio8-tts.service、audio8-tts-realistic-0.6b</td>
+          <td>minInstances 0、idleTtlSeconds 0。利用中の参照を保持し、解放後に停止</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      Audio8への自動fallbackは追加しない。Audio8の声・設定を希望する場合はtts-audio8を明示選択する。
+      モデル重み、参照声、実行環境は削除しない。
+    </p>
+  </section>
+  <section id="consumer">
+    <h2>声と再接続</h2>
+    <p>
+      APIは引き続きopenai.audio-speech.v1とPOST /v1/audio/speechを使用する。
+      VOICEVOXの既定声は既存設定のKasukabe_Tsumugi（春日部つむぎ）。
+      話者、style、speed、pitch_scale、intonation_scaleは取得したVOICEVOXのdescriptorと声一覧に従う。
+      Audio8専用voice IDはVOICEVOXへ引き継がない。WAVとPCMの契約を維持する。
+    </p>
+    <p>
+      consumerはcatalogを再取得し、Connectionを再接続してmodelとcredentialを含むProvider
+      descriptorを交換する。 旧Audio8のtokenにvoicevox-coreを組み合わせてはならない。
+      Profile名や内部portだけから稼働モデルを推測せず、claimと実合成で確認する。
+    </p>
+  </section>
+  <section id="verification">
+    <h2>検証と配備の区別</h2>
+    <p>
+      作業sourceの基点は80d1bbddc44d7369259f6c818668c84ac750c352。
+      切替前に確認した本番releaseはc7ac13eb5e156ece6cee8ee7e339ad9b90ec047b、 catalog
+      revisionは304c04cc8251cfa33763535bbe651cf6c69f64144b84515b8e0a0a54d12a9de1。
+      配備候補はこの稼働releaseを基点にTTSの変更だけを含め、作業中の他変更を混ぜない。
+    </p>
+    <p>
+      registry・Profile catalog・接続テストで標準経路と明示Audio8を検証する。
+      署名付きreleaseの全体検査と依存監査を通した後に配備し、healthのreleaseとcatalogを照合する。
+      実際のlfm2.5のtts限定ConnectionでVOICEVOXのWAV／PCM合成と解放を確認する。
+      登録やhealth成功だけでは実推論の受入としない。生成音声・ログはrepository外へ保存する。
+    </p>
+  </section>
+  <p>
+    関連資料：<a href="./audio8-voicevox-compatible-provider-plan-2026-11-01.html"
+      >Audio8とVOICEVOXの共通API設計</a
+    >。
+  </p>
+</article>

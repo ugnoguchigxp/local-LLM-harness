@@ -171,7 +171,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
         readiness: "system-one",
       }, {
         name: "tts",
-        route: "tts-audio8",
+        route: "tts-voicevox",
         protocol: "openai.audio-speech.v1",
         readiness: "tts-speech",
       }, {
@@ -280,8 +280,8 @@ test("production agent profiles compile to strict protocol-aware provider contra
         {
           name: "tts",
           capability: "speech.tts",
-          route: "tts-audio8",
-          publicModel: "audio8-tts-realistic-0.6b",
+          route: "tts-voicevox",
+          publicModel: "voicevox-core",
         },
         {
           name: "tts-english",
@@ -318,7 +318,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
     capability: "speech.tts",
     route: "tts-voicevox",
     schedulingPriority: 0,
-    profileIds: ["tts-voicevox"],
+    profileIds: ["tts-default", "tts-voicevox"],
   });
   expect(catalog.profiles.find((profile) => profile.id === "contextstill-embedding"))
     .toMatchObject({
@@ -362,9 +362,9 @@ test("production agent profiles compile to strict protocol-aware provider contra
       selectionPolicy: "explicit-only",
       providers: [{
         capability: "speech.tts",
-        route: "tts-audio8",
+        route: "tts-voicevox",
         protocol: "openai.audio-speech.v1",
-        publicModel: "audio8-tts-realistic-0.6b",
+        publicModel: "voicevox-core",
         readiness: "tts-speech",
       }],
     });
