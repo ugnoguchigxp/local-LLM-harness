@@ -5522,9 +5522,8 @@ test("LLM foreground fences ContextStill while independent audio leaves its back
   };
   try {
     const foreground = await ready("lfm2.5");
-    expect(foreground.claim.providers.find(provider => provider.name === "context-judgment")).toMatchObject({
-      model: RURI_CONTEXT_MODEL, capability: "decision.context", api: { network: RURI_CONTEXT_NETWORK },
-    });
+    expect(foreground.claim.providers.some(provider => provider.name === "context-judgment")).toBe(false);
+    expect(log.ensure).not.toContain("ruri-context");
     const background = await ready("contextStill");
     const bg = chat(background.claim, "background-work"); await backgroundStart;
     const fg1 = chat(foreground.claim, "foreground-work");

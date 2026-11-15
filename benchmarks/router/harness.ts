@@ -16,7 +16,7 @@ export async function routerHarness(endpoint: string, variant: "legacy" | "ruri"
   const candidate = parse(readFileSync(resolve(import.meta.dir, `../../deploy/local-node/router/${variant === "ruri" ? "ruri-context" : "candidate"}.yaml`), "utf8"));
   const runtimeId = variant === "ruri" ? "ruri-context" : "router-system-one";
   const routeId = variant === "ruri" ? "system-one-ruri-context" : "system-one-router";
-  const profileId = variant === "ruri" ? "lfm2.5" : "eumenes-router";
+  const profileId = variant === "ruri" ? "ruri-context" : "eumenes-router";
   const providerName = variant === "ruri" ? "context-judgment" : "system-one";
   runtimes.runtimes[runtimeId] = { ...candidate.runtime, deployment: { ...candidate.runtime.deployment, endpoint } };
   routes.routes[routeId] = candidate.route;

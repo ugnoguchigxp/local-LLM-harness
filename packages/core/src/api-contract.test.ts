@@ -153,7 +153,7 @@ test("OpenAPI is generated from the public contract schemas", () => {
       minLength: 1,
       maxLength: 128,
       pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]*$",
-      enum: ["eumenes-router", "ruri-user-intent", "lfm2.5", "lfm3.1.7b", "lfm3-vl-2b", "contextStill", "SAAA-gemma4-26b", "SAAA-gemma4-26b-64k", "ornith1.5Strix", "ornith1.5Strix-vision", "ornith1.5Strix-game", "SAAA-w-Image", "SAAA-w-music",
+      enum: ["eumenes-router", "ruri-user-intent", "ruri-context", "lfm2.5", "lfm3.1.7b", "lfm3-vl-2b", "contextStill", "SAAA-gemma4-26b", "SAAA-gemma4-26b-64k", "ornith1.5Strix", "ornith1.5Strix-vision", "ornith1.5Strix-game", "SAAA-w-Image", "SAAA-w-music",
         "SAAA-w-video", "embeddingCanary", "backchannelQwen35", "decisionGeneral", "decisionTraining", "visualPerception"],
     },
   }]);
