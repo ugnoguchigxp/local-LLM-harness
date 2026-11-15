@@ -434,6 +434,9 @@ agentProfiles:
         publicModel: ruri-v3-30m-speaking-attitude
         publishModel: false
         readiness: system-one
+  ruri-context:
+    description: Ruri FP32文脈判定の明示選択用Provider。通常会話では起動せず、要求時だけ起動して解放後60秒で停止する。
+    providers:
       - name: context-judgment
         capability: decision.context
         route: system-one-ruri-context
@@ -565,6 +568,8 @@ agentProfiles:
 profileSelectors:
   ruri-user-intent:
     agentProfile: ruri-user-intent
+  ruri-context:
+    agentProfile: ruri-context
   lfm3-vl-2b:
     agentProfile: lfm3-vl-2b
   visualPerception:

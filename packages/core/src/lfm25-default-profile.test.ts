@@ -14,4 +14,11 @@ test("legacy default selector migrates to Ornith STRIX through compatible select
   expect(catalog.profileSelectors.find(s => s.id === "ornith1.5Strix-vision")?.agentProfile).toBe("ornith1.5Strix-vision");
   expect(catalog.profiles.find(p => p.id === "ornith1.5Strix-vision")!.providers.find(p => p.name === "llm")!.supportedCapabilities).toContain("llm.vision");
   expect(createOpenAiModelCatalog(catalog).models.find(m => m.id === "ornith1.5-strix")?.route).toBe("llm-lfm25");
+  // Opening an ordinary conversation must not retain the optional GPU reranker.
+  expect(catalog.profiles.find(p => p.id === "lfm2.5")!.providers.some(p => p.capability === "decision.context")).toBe(false);
+  expect(catalog.profileSelectors.find(s => s.id === "ruri-context")?.agentProfile).toBe("ruri-context");
+  expect(catalog.profiles.find(p => p.id === "ruri-context")!.providers).toMatchObject([
+    { name: "context-judgment", capability: "decision.context", route: "system-one-ruri-context" },
+  ]);
+  expect(registry.runtimes.find(r => r.id === "ruri-context")!.policy.warm).toEqual({ minInstances: 0, idleTtlSeconds: 60 });
 });
