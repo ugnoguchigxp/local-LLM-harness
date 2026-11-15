@@ -1,5 +1,5 @@
 [Unit]
-Description=LARM resident Ruri FP32 context scoring provider
+Description=LARM on-demand Ruri FP32 context scoring provider
 After=local-fs.target
 
 [Service]
@@ -24,6 +24,3 @@ LimitNOFILE=65535
 UMask=0077
 NoNewPrivileges=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-
-[Install]
-WantedBy=default.target

@@ -1045,7 +1045,7 @@ runtimes:
       class: preferred
       lifecycle: managed
       warm:
-        minInstances: 1
+        minInstances: 0
         idleTtlSeconds: 60
     resources:
       estimatedMemoryGB: 4
