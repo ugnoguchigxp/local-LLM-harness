@@ -10,6 +10,8 @@ Environment=XDG_CACHE_HOME=/srv/ai/cache
 Environment=HF_HUB_OFFLINE=1
 Environment=TOKENIZERS_PARALLELISM=false
 Environment=MIOPEN_FIND_MODE=FAST
+# Bound HIP hardware queues to avoid idle command-processor contention on gfx1151.
+Environment=GPU_MAX_HW_QUEUES=1
 Environment=TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1
 Environment=TORCHINDUCTOR_CACHE_DIR=/srv/ai/cache/audio8-tts/inductor-aotriton-gfx1151
 Environment=AUDIO8_MODEL_ROOT=/srv/ai/models/Edge0/Audio8-TTS-Realistic-0.6b

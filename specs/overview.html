@@ -22,6 +22,120 @@
         </tr>
       </thead>
       <tbody>
+        <tr data-kind="research" data-state="current" data-domain="llama-cpp-upgrade-assessment">
+          <th scope="row">
+            <a href="./llama-cpp-upgrade-assessment-2026-11-14.html"
+              >Ryzen AI MAX+ 395でのllama.cpp更新候補</a
+            >
+          </th>
+          <td>
+            実機の配備版、公式最新版、Vulkan高速化、量子化とLARM拡張の互換性。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>llama-cpp-upgrade-assessment</code></small
+            >
+          </td>
+          <td>
+            2026-11-14調査。全20起動定義のうち7件がv1.0.0の引数解析で失敗。
+            ROCmFPX重み3種は非対応。通常Ornith
+            Q5版は別プロセスで短いテキスト・画像入力に成功。本番切替は未実施。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="hyperflow-h3-flash-action-trial">
+          <th scope="row">
+            <a href="./hyperflow-h3-flash-action-trial-2026-11-14.html"
+              >HyperFlow Q4のFlash高速走行・5秒試験</a
+            >
+          </th>
+          <td>
+            高速移動の表現、走行姿勢、身体比率の実機確認。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>hyperflow-h3-flash-action-trial</code></small
+            >
+          </td>
+          <td>
+            2026-11-14、480×480・Q4_K_M・4-step・音声付き5秒を約8分58秒で生成。走行、背景の流れ、稲妻、終盤の加速を確認。GPU
+            peak 16.12GiB、RSS 39.21GiB。細部の揺れは残り、利用者判断待ち。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="prism-hyperflow-local-trial">
+          <th scope="row">
+            <a href="./prism-hyperflow-local-trial-2026-11-14.html"
+              >Prism Q6のAMD実機確認とHyperFlowの動画比較</a
+            >
+          </th>
+          <td>
+            GPU互換性、実重みでの計算時間、容量・使用メモリ、速度重視の比較。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>prism-hyperflow-local-trial</code></small
+            >
+          </td>
+          <td>
+            2026-11-14、HyperFlow Flash Q4_K_Mの480×480・音声付き5秒が約8分49秒で完了。 GPU peak
+            16.08GiB、RSS peak 39.43GiB。Prismは約2時間2分で完成したが利用者が品質不足と判断。
+            Pikaを画質基準とし、HyperFlowは利用者が「まあまあ良い」と評価したが、猫の脚が短く体型が違う点を指摘。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="pika-h3-q6-corrected-trial">
+          <th scope="row">
+            <a href="./pika-h3-q6-corrected-trial-2026-11-14.html"
+              >Pika Q6_Kの復元診断と5秒再生成</a
+            >
+          </th>
+          <td>
+            VAE単独診断、GPU graph再利用の問題、公式最小480角、latent保存。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>pika-h3-q6-corrected-trial</code></small
+            >
+          </td>
+          <td>
+            2026-11-14、Q6_KをBF16で計算し、別processで復元して480×480・音声付き5秒を確認。 全6
+            stepsのfinite検査合格。本体計算約24分、復元約3分。GPU peakは計算46.93GiB・復元9.49GiB。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="pika-h3-q6-local-trial">
+          <th scope="row">
+            <a href="./pika-h3-q6-local-trial-2026-11-13.html"
+              >Pika H3 Flex＋Q6_Kの5秒動画実機試験</a
+            >
+          </th>
+          <td>
+            395向け隔離CLI、Pika専用6ステップ、部品取得・共存保護・時間とメモリ計測。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>pika-h3-q6-local-trial</code></small
+            >
+          </td>
+          <td>
+            2026-11-13、対応bucket外の224×128・5秒はファイル保存まで約3分12秒だが映像として失敗。
+            解像度・数値精度・基準出力の見落としを追記。量子化の品質評価には使わず、Provider登録なし。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="h3-pika-prism-video-395">
+          <th scope="row">
+            <a href="./h3-pika-prism-video-on-ai-max395-2026-11-13.html"
+              >H3・Pika・Prismの動画生成とAI Max+ 395向け量子化比較</a
+            >
+          </th>
+          <td>
+            H3／Pika／PrismとHyperFlowの実行条件、GGUF内部形式、部品容量、実生成比較案。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>h3-pika-prism-video-395</code></small
+            >
+          </td>
+          <td>
+            2026-11-13調査。6ファイルのヘッダーを照合。HyperFlow
+            Q8とQ5を第一比較候補とし、動画生成は未実施。
+          </td>
+        </tr>
         <tr data-kind="contract" data-state="current" data-domain="h3-primary-image-service">
           <th scope="row">
             <a href="./h3-primary-qwen-secondary-image-service-2026-11-13.html"
@@ -1412,6 +1526,23 @@
             MiB。音声は外部保存。聴覚品質とProvider採用は未判定。
           </td>
         </tr>
+        <tr data-kind="decision" data-state="current" data-domain="japanese-primary-tts">
+          <th scope="row">
+            <a href="./voicevox-primary-tts-2026-11-15.html"
+              >日本語TTSのプライマリをVOICEVOXへ切替</a
+            >
+          </th>
+          <td>
+            標準と複合Profileの日本語tts、常駐方針、再接続と実合成の検証。<small
+              >分類: <code>decision</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>japanese-primary-tts</code></small
+            >
+          </td>
+          <td>
+            2026-11-15。VOICEVOXを標準・常駐、Audio8を明示選択・オンデマンドへ変更。英語と表現TTSは維持。
+          </td>
+        </tr>
         <tr
           data-kind="plan"
           data-state="proposed"
@@ -1452,6 +1583,29 @@
           <td>
             2026-11-07
             JST。Cの1.35倍速を配備。実Connectionの女性WAV／PCM、旧声の一致とeumenesの一覧契約を検証。利用環境の画面操作は未確認。
+          </td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="tts-conversation-latency-recheck"
+        >
+          <th scope="row">
+            <a href="./tts-conversation-latency-recheck-2026-11-15.html"
+              >会話用TTSの遅延再調査と同文比較</a
+            >
+          </th>
+          <td>
+            実要求の経路、11月12日との同文比較、VOICEVOXの単体比較。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>tts-conversation-latency-recheck</code></small
+            >
+          </td>
+          <td>
+            2026-11-15。Audio8の大幅劣化は同文で再現せず、28文字4.512秒・63文字9.308秒。
+            LLM併走で28文字が4.505秒から6.050秒へ増加。Ruri常駐廃止と明示選択化を759be202へ反映し、通常会話で停止維持を確認。
           </td>
         </tr>
         <tr data-kind="research" data-state="current" data-domain="audio8-tts-speed-options">

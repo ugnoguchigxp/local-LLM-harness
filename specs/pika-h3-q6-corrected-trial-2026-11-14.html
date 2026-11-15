@@ -1,0 +1,259 @@
+<article lang="ja">
+  <h1>Pika H3 Q6_K：復元処理の切り分けと公式最小寸法での再生成</h1>
+  <p>
+    2026-11-14 JST。利用者の再生成依頼により、
+    <a href="./pika-h3-q6-local-trial-2026-11-13.html">前回の色帯が出た失敗試験</a>を修正する。
+    状態：同じQ6_Kの値をBF16へ展開して計算し、全6 stepsと保存latentのfinite検査に合格した。
+    計算と復元を別processへ分け、480×480・音声付き5秒MP4を保存・検査し、猫の歩行と顔向けを確認した。
+    最初の480角試行はvideo latentが全NaNで不合格だった。
+    128pがモデル本来の画質やQ6_K量子化の劣化を示す基準にはならない、という前回の訂正を維持する。
+  </p>
+  <section id="final-result">
+    <h2>最終結果と使用メモリ</h2>
+    <p>
+      最終MP4は480×480・120 frames・24fps・5.000秒、AAC stereo 32kHz。 元の124-frame出力から先頭120
+      framesと音声5秒を保存し、全decode検査に合格した。 1,659,478
+      bytes、SHA-256は0db5b15d97204e02f9e31c0b24a89933582fda13065869a17f76be86581a0954。 contact
+      sheetで前回の色帯や黒画像がなく、猫が左から右へ歩き、終盤にcameraへ顔を向けることを確認した。
+      先頭では猫が画面端から入るため、promptの「常に全身がframe内」という条件は完全には満たしていない。
+      精密な歩行・音の一致の採点やQ8との画質比較は行っていない。
+    </p>
+    <table>
+      <caption>
+        生成部分の実測。先の失敗試行、診断、修正・再開作業の待ち時間は別。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">指標</th>
+          <th scope="col">値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">6-step sampling</th>
+          <td>1,421.12秒（約23分41秒）。DiT weight準備もこのengineの時間区分に含まれる。</td>
+        </tr>
+        <tr>
+          <th scope="row">最初の5 stepsの時間</th>
+          <td>
+            251.53 / 240.47 / 234.48 / 229.81 / 232.12秒、最後のstepを含め6/6のfinite検査に合格。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">保存latent</th>
+          <td>30×30×37×25×1、832,500値、非有限値0、最大絶対値5.89481。</td>
+        </tr>
+        <tr>
+          <th scope="row">producer起動から保護停止</th>
+          <td>1,442.71秒。sampling完了後の復元準備でswap増加を検出して停止。</td>
+        </tr>
+        <tr>
+          <th scope="row">別processの映像・音声復元</th>
+          <td>162.95秒（約2分43秒）。DiTを再実行していない。</td>
+        </tr>
+        <tr>
+          <th scope="row">MP4包装・検査</th>
+          <td>1.40秒。</td>
+        </tr>
+        <tr>
+          <th scope="row">producer GPU GTT最大 / RSS最大</th>
+          <td>46.93GiB / 39.82GiB。GPU値は復元切替時のpeakを含む。</td>
+        </tr>
+        <tr>
+          <th scope="row">decoder GPU GTT最大 / RSS最大</th>
+          <td>9.49GiB / 14.66GiB。</td>
+        </tr>
+        <tr>
+          <th scope="row">decoderのhost空き最小 / swap-out増加</th>
+          <td>65.85GiB / 0 bytes。</td>
+        </tr>
+        <tr>
+          <th scope="row">保存容量</th>
+          <td>
+            Q6_K本体16.59GB、encoder・adapter・両VAEを含む論理ファイル量42.57GB。追加weight取得なし。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      395は共有メモリのため、GPU GTTとRSSは加算しない。file
+      cacheや他の常駐処理を含むhost値とも区別する。
+      Q6_K保存形式の値をBF16で演算した結果であり、Q6_KのままのGPU保持量や元のBF16
+      checkpointの実測と混同しない。
+      producerは復元準備まで同居させるとhost空き31.69GiB・swap-out約3,157.90MiB増加となり保護停止した。
+      その時点で保存済みだった正常latentから別processで復元し、モデル本体とVAEを同時に保持する問題を回避した。
+      monolithicなCLIの正常完了を確認したわけではなく、分離した計算・復元経路での出力確認である。
+    </p>
+    <p>
+      既存resident
+      processのPID・開始時刻は両phaseの完了後も保持された。サービス停止・再起動やKV解放を行っていないことと、
+      OSによるpage退避がなかったことは区別する。試験終了時には試験用GPU割当を解放した。
+      出力とquality-review.jsonは証跡rootのreplay-av-final/にある。LARMのProvider登録や公開能力の変更は行わない。
+    </p>
+  </section>
+  <section id="isolation">
+    <h2>実行範囲と再現性</h2>
+    <p>
+      LARM source revisionは80d1bbddc44d7369259f6c818668c84ac750c352と作業中のbenchmark
+      helper・Spec変更。 元のsd.cpp revision
+      32d516c0197ed5ca31305b8575e14eb1451fad33はcleanで、元のsource・binaryを変更しない。 既存HIP
+      buildのobjectを再利用し、video pipelineと必要なsamplerだけを独立してcompile・linkした診断CLIを
+      /srv/ai/apps/pika-h3-q6-repair-20261114/へ置いた。モデル重みの追加downloadや改変は行っていない。
+    </p>
+    <p>
+      診断CLIに追加したのは、既知画像のVAE
+      encode/decode、保存latentのdecode、denoise後latentの保存を
+      明示的な環境変数で選択する経路と、後述の非有限値検査。
+      通常のDiT計算式、Q6_Kファイル、adapterのtensorは変更しない。
+      既存サービスの停止・再起動、KV解放、global
+      cache解放、Profile・route・runtime・公開APIの変更は行わない。
+      この試験はCLIの独立実行で、LARM経由のProvider受入や公開能力の追加ではない。
+    </p>
+  </section>
+  <section id="vae-diagnosis">
+    <h2>VAE単独診断</h2>
+    <p>
+      既存のH3画像試験で得た室内画像を480×480に縮小して、同じvideo VAEでencode/decodeした。
+      この経路ではPika/DiTを評価しない。各試行のcommand・環境変数・memory・時間を別々に記録した。
+      最初はtext encoderのmetadataが必要なため起動時に失敗し、以後はencoderファイルの参照を付けた。
+      診断中にtext encoderの推論は行っていない。
+    </p>
+    <table>
+      <caption>
+        診断の観測。単一画像の一致を動画全体の数値互換の証明とはしない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">観測</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">元のFP16 VAE、GPU graph有効</th>
+          <td>
+            encodeが4 tiles中1
+            tileの表示から100秒以上進まず、131.19秒で試験用processだけを停止した。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">同じFP16 VAE、GPU graph無効</th>
+          <td>
+            GGML_CUDA_DISABLE_GRAPHS=1だけを追加し、約3.80秒でencode/decodeを完了した。 GPU
+            graphの再利用に依存する不具合を疑う根拠になるが、色帯の直接原因とは断定しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">VAE weightをFP32へ展開、graph無効</th>
+          <td>
+            元のFP16 source weightをFP32へ展開して演算し、画像の見た目はFP16と大きく変わらなかった。
+            元のFP32 checkpointを再取得した試験ではなく、失われたweight精度を復元する操作でもない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">FP32、VAE Flash Attention無効</th>
+          <td>
+            Flash Attention有効時のFP32出力との平均絶対差は8bit値換算約0.023で、見た目も近かった。
+            この1例ではFlash Attentionの切替を色帯の解決とする証拠は得られなかった。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">FP32、480角の一括復元</th>
+          <td>
+            既定256角の内部spatial tileを外して480角1
+            tileにすると、格子状・幾何的な乱れが増えたため採用しない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <aside>
+      <p>
+        診断の途中で、video
+        VAEの静止画latentは単独でdecodeすると時刻座標と時間文脈が変わる点を確認した。
+        ComfyUIのtest_still_decodes_as_first_latent_of_a_full_clipと実装では、5
+        latentへ複製し最初の実frameを取る。 元のsd.cppの1
+        latentだけのdecodeではinput比PSNRは約15.5dBで、構図を保っても正常な復元の証明にはならない。
+        診断CLIの別buildにこの時間文脈を補う処理を追加し、再確認用に保持する。
+        本番の124-frame再生成は37 latentの動画経路で、静止画用のこの分岐を通らない。
+      </p>
+    </aside>
+  </section>
+  <section id="regeneration">
+    <h2>今回の再生成条件</h2>
+    <dl>
+      <dt>画面と尺</dt>
+      <dd>
+        公式p480の最小画素数の480×480。124 native frames・24fpsから120 frames・5.000秒を保存。
+      </dd>
+      <dt>モデル</dt>
+      <dd>取得済みFL2VA pruned Q6_K、Pika FL2VA adapter強度1、既存H3専用encoder Q4_K_M。</dd>
+      <dt>sampling</dt>
+      <dd>同じ猫のprompt、seed42、Pikaの6-step LCM・CFG1と公式knots由来のsigma。</dd>
+      <dt>復元</dt>
+      <dd>
+        同じvideo VAEをFP32へ展開。内部256角tileとFlash Attentionを維持し、GPU graph再利用を無効化。
+      </dd>
+      <dt>中間保存</dt>
+      <dd>
+        DiT完了時のpacked
+        latentをFP32の独立ファイルへ保存する。VAE前の正規化されたvideo/audioを含む。
+      </dd>
+      <dt>共存保護</dt>
+      <dd>
+        host/GPUの空きとswap-out、他のmedia起動を監視し、問題があれば試験用processだけを止める。既存PIDの交代は記録する。
+      </dd>
+    </dl>
+    <p>
+      別の復元経路の候補として、既存のqwen-image-2.1-runtimeにあるDiffusersのH3
+      VAE実装をread-onlyで確認した。 Comfy形式のqkvとSwiGLUを戻すmappingはmeta device上の703
+      tensor名・形状すべてと一致した。 これはweight配置の事前検査であり、GPU
+      decodeや映像の正常性は別途検証する。
+      既存venvを更新・再インストールせず、新しいhelperだけをsource repositoryに保存する。
+    </p>
+  </section>
+  <section id="numerical-failure">
+    <h2>保存latentにより判明した数値異常</h2>
+    <p>
+      cat-480-squareはprocess終了まで1,250.54秒、保存・形式検査まで1,250.96秒だったが、出力は全面が黒で不合格。
+      保存したpacked latentのshapeは30×30×37×25×1、全832,500値中812,448値がNaNで、video24
+      channelsは全NaN。 残る有限値にはpacked
+      audioの未使用paddingを含む。VAE前に破綻しているため、この黒出力の原因は復元処理だけではない。
+      128pの色帯が同じ原因だったかは、当時のlatentがなく確定できない。
+    </p>
+    <p>
+      独立CLIのLCMに、各model評価直後のfinite数と最大絶対値の記録・異常時の即時停止を追加した。
+      これによりNaNを含むまま残りのstepsとVAEを処理し、形式だけ正常な黒動画を保存することを防ぐ。
+      元のengineと本番環境は変更しない。
+    </p>
+    <p>
+      cat-480-square-bf16-computeではQ6_Kファイルの値をruntimeでBF16へ展開した。
+      量子化済みの値は維持するが、GPU上の保持形式・必要メモリ・演算経路はQ6_Kのままの実行とは異なる。
+      元のBF16 checkpointを取得した比較ではない。GPU parameterを直接配置し、管理予算48GiBとする。
+      FP16の演算範囲やbackend経路を疑う切り分けで、全6 stepsと保存latentのfinite検査に合格した。
+      保持方法と精度を一緒に変えており、特定kernelでのoverflowを単独で証明する試験ではない。
+    </p>
+    <p>
+      Python
+      runnerにも保存latentの形式・全数値を検査し、非有限値があれば包装を拒否する処理を追加した。
+      実際の失敗latent（812,448個の非有限値）を拒否し、正常な既知画像のlatentを受け付ける回帰確認を行った。
+      正方形のcontact sheetが横へ引き伸ばされないよう、縦横比を保つ表示へ修正した。
+    </p>
+    <p>
+      585個のdecoder tensorを対応づけて既存Diffusers実装で同じ静止画latentを復元する試験は完了した。
+      最終診断CLIで正確に5
+      latentの時間文脈を与えたnative側はinput比PSNR約29.52dB、Diffusers側は約29.64dBで、構図と色を保った。
+      両出力の8bit値の平均絶対差は約1.36で、bit一致はしていない。 先の単独1
+      latent試験の約15.5dBとは条件が異なる。復元処理の確認として使い、動画DiTの正常性の証明にはしない。
+    </p>
+  </section>
+  <section id="evidence">
+    <h2>証跡</h2>
+    <p>
+      /srv/ai/data/benchmarks/pika-h3-q6-repair-20261114/に各試行を分けて保存する。
+      plan-corrected-square.json、roundtrip比較、official VAE config、ComfyUIのsourceとtests、
+      engine.log・samples.jsonl・result.json、生成前latentと動画を含む。
+      build-pika-h3-diagnostics.pyがbuild manifestを保存し、元と変更後のsource/binary
+      SHA-256とlink条件を残す。 形式検査、目視品質、公式との数値比較を別々に判定する。
+    </p>
+  </section>
+</article>

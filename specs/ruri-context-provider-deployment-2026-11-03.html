@@ -11,6 +11,13 @@
   </p>
   <aside>
     <p>
+      2026-11-15、利用者の指示でGPU rerankerの常駐を廃止する。
+      通常会話のcontext-judgmentを明示選択Profile ruri-contextへ移し、warm.minInstancesを0にする。
+      詳細と配備確認は<a href="./tts-conversation-latency-recheck-2026-11-15.html#follow-up"
+        >TTS阻害要因の追加調査</a
+      >を参照する。 以下の常駐構成は11月3日時点の配備記録である。
+    </p>
+    <p>
       2026-11-03 21:57 JST、ユーザーの追加依頼により、再学習版
       <code>ruri-conv20-structure-v1-s0-fp32-v1</code>へ差替え済み。
       文脈判定ProviderとLARM管理プロセスを再起動し、通常ProfileのAPI情報と実推論を確認した。

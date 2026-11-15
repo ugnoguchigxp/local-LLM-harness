@@ -1,0 +1,142 @@
+<article lang="ja">
+  <h1>HyperFlow Q4：Flashの高速走行を使った5秒アクション試験</h1>
+  <p>
+    検証日：2026-11-14 JST。Ryzen AI Max+ 395／Radeon 8060S gfx1151／128GB共有メモリ。
+    結果：480×480・音声付き5秒を生成し、包装込み538.423秒、約8分58秒で完了した。
+    赤いFlashの走行、背景の流れ、稲妻の軌跡、終盤に加速して遠ざかる動きが確認できる。
+    検査したframeでは目立つ短足化や余分な手足はないが、発光するsuit模様と足先の細部には揺れがある。
+    利用者の映像確認・採否は未取得。
+  </p>
+  <section id="purpose">
+    <h2>歩行例から高速移動へ負荷を変える</h2>
+    <p>
+      <a href="./prism-hyperflow-local-trial-2026-11-14.html#hyperflow-generation">猫の5秒試験</a
+      >は約8分49秒で完成し、利用者は「まあまあ良い」と評価した。
+      一方で、Pikaのアメリカンショートヘアらしい体型から、脚の短いマンチカンのような体型になった点を指摘した。
+      この試験ではFlashの高速移動が伝わる動画という依頼に応じ、速度表現と腕脚の比率・走行姿勢を確認する。
+      猫の追加生成は行わず、Flashの新しい場面を生成する。
+    </p>
+    <ul>
+      <li>赤いsuitとcowl、金色の稲妻emblemでFlashと認識できる。</li>
+      <li>走る動作に加え、街路の背景や道路標示が流れ、前進と加速が伝わる。</li>
+      <li>稲妻と残像は移動の軌跡として現れ、腕脚の破綻を装飾だけで覆っていない。</li>
+      <li>一人のrunnerとして頭身と身体を保ち、連続したshotになる。</li>
+    </ul>
+    <p>
+      カメラは低い位置から並走し、街灯・建物・道路標示のparallaxで速さを表す。
+      終盤にFlashがcameraより先へ加速し、稲妻の軌跡を残して遠ざかる場面を指定した。
+      finiteや動画fileの存在だけで、アクションの成立や身体の品質を合格とはしない。
+    </p>
+  </section>
+  <section id="settings">
+    <h2>猫と共通の実行条件</h2>
+    <p>
+      HyperFlow H3 Flash FL2VA 13.7B、Q4_K_M、native量子化GPU演算、Euler 4 steps、CFG 1、seed 42。
+      480×480、124 native frames、24fpsから120 frames・正確な5秒を保存する。 video shift 12、audio
+      shift 3、sigmaは1、0.962575783、0.755781887、0.312497859、0。
+      映像VAEは既存F16重みからFP32演算へ展開し、GPU graph再利用は無効化する。LoRAは使わない。
+      猫の成功試験からpromptと出力名を変え、追加weight取得は行わない。
+    </p>
+    <p>
+      source revisionは80d1bbddc44d7369259f6c818668c84ac750c352と作業中のbenchmark・Spec変更。
+      deployed releaseとcatalog
+      revisionは未確認。モデル登録、Profile、route、runtime、API、lifecycleを変更しない独立CLI実験のため、正本Pageの能力一覧は変更しない。
+      元のengine source・binaryや他のProviderを操作せず、既存のmemory
+      guardで試験processだけを管理する。
+    </p>
+    <p>
+      planは<code>/srv/ai/data/benchmarks/hyperflow-trial-20261114/plan-flash-speed-q4-4step.json</code>。
+      測定と出力は<code>/srv/ai/data/benchmarks/hyperflow-trial-20261114/flash-speed-480-square-q4-4step/</code>。
+      実行binary、重みのSHA-256、正確なprompt・command・環境変数は同directoryのenvironment.jsonに保存する。
+      モデル容量・配布revisionとengine hashは<a
+        href="./prism-hyperflow-local-trial-2026-11-14.html#hyperflow-generation"
+        >先行試験</a
+      >と共通。 研究資料、ログ、重み、cache、生成メディアはsource-only repository外に置く。
+    </p>
+  </section>
+  <section id="result">
+    <h2>生成結果と動きの評価</h2>
+    <table>
+      <caption>
+        生成、復元、包装の実測。取得・研究とhash照合の時間は除く。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">生成process</th>
+          <td>537.184秒、正常終了。MP4包装と検査1.239秒、合計538.423秒。</td>
+        </tr>
+        <tr>
+          <th scope="row">本体・復元</th>
+          <td>sampling 364.84秒、映像VAE 159.54秒、音声VAE 3.53秒。text condition 6.00秒。</td>
+        </tr>
+        <tr>
+          <th scope="row">数値検査</th>
+          <td>
+            全4 stepsが各832,500/832,500値でfinite。保存latentの非有限値0、最大絶対値5.00332。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">GPU側memory</th>
+          <td>DRM resident GTT peak 16.120GiB。全工程peakにはtext encoderを含む。</td>
+        </tr>
+        <tr>
+          <th scope="row">processとhost memory</th>
+          <td>
+            RSS peak 39.214GiB、MemAvailableの最小64.019GiB。共有メモリなのでGPU値と単純加算しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">容量</th>
+          <td>
+            本体9.053GB、補助を含む4部品33.085GB。猫の試験と同じfileを参照し、新規weight取得なし。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">出力</th>
+          <td>480×480、120 frames、24fps、5.000秒、H.264＋AAC stereo 32kHz。1,642,554 bytes。</td>
+        </tr>
+        <tr>
+          <th scope="row">音声level</th>
+          <td>RMS -21.28dBFS、peak -6.23dBFS、clip率0。聴感・動作との同期は未採点。</td>
+        </tr>
+        <tr>
+          <th scope="row">host swap out差分</th>
+          <td>418.563MiB。試験processへの帰属は未分離。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      120 framesの全decodeに合格し、blackdetectの黒画像区間はなかった。
+      再生速度を変える加工は行わず、native 124 framesから先頭120 framesと音声5秒を保存した。
+      2fps・10枚と5fps・25枚のcontact sheetを検査した。
+      腕脚の姿勢が交互に変わり、足の接地と離地、前傾姿勢を確認できる。
+      建物、街灯、道路標示の相対移動と、最後に小さく遠ざかるrunnerから前進が読み取れる。
+      稲妻はrunnerの後方へ軌跡として残る。装飾だけに頼った静止画のような出力ではない。
+    </p>
+    <p>
+      検査したframeでは猫の例のような目立つ短足化や、持続する余分な手足は見られなかった。
+      一方で発光する胸のemblem・suitの模様と足先には細部の不一致があり、実写指定に対してCG寄りの見た目である。
+      低解像度の単一prompt・seedの結果で、全frameの関節運動、接地物理、同一人物性を精密採点したものではない。
+      Q8、6/8-step、参照画像を使う条件とのA/Bは未実施。量子化単独の品質評価には使わない。
+    </p>
+    <p>
+      計測前にcommandが参照するbinary・重みをhash照合しており、disk cacheは制御していない。
+      約9分はdisk cold startの保証値ではない。終了後は試験processのGPU割当を解放した。 既存resident
+      11件のうち10件はPID・開始時刻が維持され、llama-server 1件は別PIDになった。
+      runnerは他のProviderを停止・再起動していない。そのrequestのProfile・route・runtimeを確認していないため、
+      この変化を設定driftや障害とは判定しない。競合処理の推論latencyやswapの帰属は未計測。
+    </p>
+    <p>
+      完成MP4は<code>/srv/ai/data/benchmarks/hyperflow-trial-20261114/flash-speed-480-square-q4-4step/flash-speed-q4-5s.mp4</code>。
+      SHA-256は<code>b0ab6d9d95bb77d7e794cb2be130156d00e488197b51c04e96d26a5d5829ee5d</code>。
+      同じdirectoryにenvironment.json、result.json、samples.jsonl、engine.log、保存latent、latent-validation.json、
+      packaging-result.json、final-probe.json、media-result.json、quality-review.json、contact-sheet.jpg、action-contact-sheet.jpgを保存した。
+    </p>
+  </section>
+</article>

@@ -1,0 +1,465 @@
+<article lang="ja">
+  <h1>会話用TTSの遅延再調査と同文比較</h1>
+  <p>
+    2026-11-15 JST。TTSの生成速度が大きく劣化したという報告に対し、実要求の経路と時間を確認し、
+    11月12日の受入れと同じ文章・声で再測定した。調査開始時に稼働していたAudio8の28文字は4.512秒、63文字は9.308秒で、
+    比較対象の4.503秒・9.281秒から大幅な劣化は再現しなかった。
+    一方、生成完了まで音声を返さず、生成時間も再生時間を上回るため、現在の方式自体が会話の待ち時間を生んでいる。
+    別プロセスで試したVOICEVOXは同じ28文字を0.431〜0.478秒、63文字を0.833〜0.897秒で生成した。
+    利用者は声の切替を見送り、2〜3日前より遅くなった阻害要因の調査を指示した。
+    追加調査ではLLM併走による約34%の遅延を確認し、利用者の指示でRuri rerankerの常駐を廃止した。
+    12時台の再調査でWhisperのuser・system両scopeの重複起動がGPU待機中100%の引き金であると再現確認し、
+    古いuser側の起動と自動起動を解除した。Audio8でも同様の待機中100%が再発することを確認し、
+    HIPのhardware queue数を1に制限する設定で、起動したまま使用率0%に戻ることを検証した。
+  </p>
+  <section id="gpu-idle-100">
+    <h2>GPU待機中100%の原因と解消</h2>
+    <p>
+      2026-11-15 12:02〜12:08 JSTに再調査した。Radeon 8060S Graphics（gfx1151）、 Linux
+      7.0.0-38-generic、AMD SMI 27.0.0、ROCm 10.0.0。
+      停止済みのRuriとAudio8を除いてもGPU使用率100%、約2.9 GHzが継続していた。
+      既存LLM・GraniteのDRM実行時間は待機中に増えず、Whisper・Qwen
+      TTSにも継続的なCPU負荷はなかった。 使用メモリ量だけから実行中と判断しない。
+    </p>
+    <p>
+      管理権限を必要としないレジスタ読み出しを行うamdgpu_top 0.11.5をrepository外へ展開し、
+      10秒観測した。GRBM2のCommand Processor Compute・Fetcherは100%、 GRBMのTexture Pipe・Shader
+      Processor Interpolatorは0%、SDMAも0%だった。 メモリ帯域は読み出し約1.8 GB/s、書き込み約0.3
+      GB/s。
+      計算用の命令処理部分がbusyのまま残る状態と整合し、モデルの継続推論による計算飽和とは区別できる。
+      ただしレジスタ観測だけで特定のfirmware実装の不具合までは断定しない。
+    </p>
+    <p>
+      Whisperは同じモデル・引数・127.0.0.1:8085を持つ2プロセスが同時にlistenしていた。 古いuser
+      serviceのPID 2443は11月2日から起動し、LARMが解決するsystem serviceのPID 2156506は
+      11月14日06:28から起動していた。LARMのwhisper-asr runtimeはsystem scopeであり、
+      user側は現在のruntime管理経路に含まれない。実際のlfm2.5会話のasrはGraniteであり、
+      現在の要求と、別の登録済みWhisper runtimeを混同しない。
+    </p>
+    <table>
+      <caption>
+        古いuser側Whisperだけを変更した再現試験
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">操作・状態</th>
+          <th scope="col">GPU使用率</th>
+          <th scope="col">クロック・消費電力</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">重複起動中</th>
+          <td>100%</td>
+          <td>約2.9 GHz、SoC約34〜39 W</td>
+        </tr>
+        <tr>
+          <th scope="row">user側のみ停止</th>
+          <td>約6秒で0%</td>
+          <td>約600 MHz、SoC約7〜14 W</td>
+        </tr>
+        <tr>
+          <th scope="row">user側を短時間だけ再起動</th>
+          <td>約6秒で100%を再現、待機中も継続</td>
+          <td>約2.9 GHz、SoC約32〜36 W</td>
+        </tr>
+        <tr>
+          <th scope="row">user側を再停止し自動起動解除</th>
+          <td>約6秒で0%へ回復</td>
+          <td>約600 MHz、最後の4標本はSoC約5.1 W</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      消費電力はAPUのCPUを含むSoC値であり、GPU単独の電力ではない。 12:05:36ごろにuser
+      scopeのwhisper-asr.serviceをdisable --nowし、disabled・inactive・MainPID 0を確認した。 system
+      scopeのWhisper PID 2156506とそのhealth HTTP 200、Granite PID 2156501、 VOICEVOX PID
+      3505349、LLM PID 2474692は保持した。Ruriも引き続きinactiveである。
+      停止後の5秒のレジスタ再観測でもGraphics Pipe・Command Processor Compute・Fetcherはすべて0%。
+      GPU reset・OS再起動・LARM再配備を行わず解消した。
+    </p>
+    <p>
+      このA/BはWhisper重複起動が現在の100%状態を引き起こすことを示す。 ROCm/TheRock issue
+      9141にも複数HIPプロセスで待機中100%になる報告があり、観測は類似しているが、
+      こちらのホストにおけるfirmware内部の原因を特定したとは扱わない。 今回は既存のsystem
+      scopeによる管理へ統一しただけで、公開Profile・route・モデルの対応やwarm方針は変更していない。
+      source
+      HEADは80d1bbddc44d7369259f6c818668c84ac750c352、稼働releaseは759be202322a7332a1c41a4d9b24df6b6dbaec93、
+      catalog
+      revisionは6f721e4832059f45ef62fbad768d42df9f810c0d1996d4bb0b4e255c24b97738のままである。
+    </p>
+    <h3>Audio8の再起動を含む追加切り分け</h3>
+    <p>
+      Whisperの重複解除後、明示route
+      tts-audio8を診断Allocationで確保し、同じ執事声・同じ本文を合成した。
+      登録済みruntimeとbindingがaudio8-tts-realisticであることを確認してbackendへ直接送信し、
+      Allocationは各試験のfinallyで解放した。最初の起動後7文字は7.445秒で、初回処理の影響を含むため
+      常駐済みの0.929秒と同条件の値として比較しない。
+      28文字は4.559秒・反復4.388秒、63文字は9.718秒で、既存WAVと全てbyte一致した。
+      通常設定ではAudio8合成終了後も使用率100%が残り、Whisper重複だけに限らないことが分かった。
+      診断Allocation解放の約60秒後にLARMがAudio8を自動停止し、再び使用率0%になった。
+    </p>
+    <p>
+      次にAudio8だけへ一時的にGPU_MAX_HW_QUEUES=1を設定し、同じ4本文を再試験した。
+      実プロセスの環境とKFD sysfsで、1 MiB compute queueが1本、補助4 KiB compute queueが1本、 SDMA
+      queueが1本となることを確認した。この変数は全種類のqueueを合計1本にする意味ではない。
+      合成後もAudio8プロセスを保持して12秒計測し、約6秒で0%となり、残る7標本も0%だった。
+      その間のGRBMとGRBM2の5標本でもGraphics Pipe・Compute・Fetcherは0%、SoC約6〜7 W、約600
+      MHzだった。 他のWhisper・Qwen TTS・Granite・LLMを停止せずに解消できた。
+    </p>
+    <table>
+      <caption>
+        Audio8の同文比較とqueue制限の影響
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">28文字</th>
+          <th scope="col">28文字反復</th>
+          <th scope="col">63文字</th>
+          <th scope="col">合成終了後の待機</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">調査開始時、Whisper重複あり</th>
+          <td>4.512秒</td>
+          <td>4.659秒</td>
+          <td>9.308秒</td>
+          <td>100%</td>
+        </tr>
+        <tr>
+          <th scope="row">Whisper重複解除、Audio8通常設定</th>
+          <td>4.559秒</td>
+          <td>4.388秒</td>
+          <td>9.718秒</td>
+          <td>100%を再現</td>
+        </tr>
+        <tr>
+          <th scope="row">Whisper重複解除、Audio8 queue制限1</th>
+          <td>4.451秒</td>
+          <td>4.380秒</td>
+          <td>9.498秒</td>
+          <td>起動を保持したまま0%</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      queue制限時の全4音声も既存WAVとbyte一致した。
+      待機時の無駄なbusyと消費電力は除去できたが、この短い測定ではAudio8の生成時間の大幅短縮を確認できない。
+      複数HIP contextとhardware
+      queueの組合せによる命令処理のbusy残存が、今回の観測に基づく原因範囲である。
+      特定のfirmware命令、全負荷条件での再発防止、過去のring
+      timeoutとの同一原因までは証明していない。
+    </p>
+    <p>
+      12:11台に検証済みのGPU_MAX_HW_QUEUES=1をrepositoryのAudio8 user unitと実際のuser
+      unitへ反映し、 systemdの構文検証と有効Environmentを確認した。 既存のAOTriton・compile
+      cacheのdrop-inは保持し、一時的なqueue診断drop-inは削除した。
+      Audio8の声、モデル、生成設定、公開API、warm方針は変更していない。 daemon releaseとcatalog
+      revisionも上記のままで、これはProviderの有効service設定の変更である。
+    </p>
+  </section>
+  <section id="follow-up">
+    <h2>追加調査とRuri常駐廃止</h2>
+    <p>
+      比較期間は利用者の記憶に合わせ11月12〜13日へ広げた。
+      12日のAudio8開始・完了が対応する要求は507件で、成功498件の中央値は2.468秒、90パーセンタイル5.079秒、
+      最大29.823秒だった。13日には対応するAudio8合成ログがなく、15日の調査開始後99件では成功93件の中央値1.927秒。
+      本文・音声長の違いと診断要求の混在があるため、これらの分布だけで速度の改善・劣化を断定しない。
+    </p>
+    <table>
+      <caption>
+        同じ28文字・執事声を使った阻害要因の切り分け
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">生成時間</th>
+          <th scope="col">判定</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">gateway単独</th>
+          <td>4.505秒</td>
+          <td>基準</td>
+        </tr>
+        <tr>
+          <th scope="row">backend直接</th>
+          <td>4.501秒</td>
+          <td>今回のgateway追加時間は約4ms</td>
+        </tr>
+        <tr>
+          <th scope="row">会話LLMを同時に生成</th>
+          <td>6.050秒</td>
+          <td>約34%増。GPU併走による阻害を再現</td>
+        </tr>
+        <tr>
+          <th scope="row">Ruri停止後</th>
+          <td>4.357秒、反復4.472秒</td>
+          <td>停止前4.512秒・反復4.659秒からの短縮は小さい</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      併走試験は同じlfm2.5 Profileのllmとttsだけをexisting-onlyで要求し、 claimで解決した稼働Ornith
+      STRIXへ35入力tokens・256出力tokensの短い生成を送った。
+      LLMのHTTP時間は8.423秒で、その生成中にTTSを開始した。完成WAVは単独時とbyte一致した。
+      後続の回復測定は実consumerと重なって429となり、追加要求は中止して診断Connectionを解放した。
+      実consumerの15日の対象ログには、LLMとAudio8の成功要求区間の重なりを確認できず、
+      この併走実験を報告された遅延の唯一の原因とはしない。
+    </p>
+    <p>
+      約20秒の計測中にホストのswap-inは544 pages、swap-outは0で、Audio8のmajor faultは57件だった。
+      少量の退避復帰はあるが継続的な大量swapの証拠はなく、KFDのpage-in・page-out・fault・evicted
+      timeは 対象プロセスで増加しなかった。GPU温度は65〜73℃。使用率は待機中を含め100%表示だった。
+      11月13日夜と14日15:01までllama-serverのcompute ring timeoutと局所復旧が複数ある。
+      これはGPU状態を疑う根拠だが、現在のTTSがdriver障害で遅いことや、GPUを占有するprocessの証明ではない。
+      LLMの全3枠と音声認識の実行counterは確認時待機で、動画・画像生成processは動いていなかった。
+      GPUの詳細なfenceとnative threadのprofileは管理権限不足で取得できなかった。
+    </p>
+    <p>
+      Ruri context PID 1596857には待機中もCPU 1コアを使い続けるthreadがあった。
+      利用者の明示指示を受け、11月15日11:34ごろにuser serviceをdisable --nowし、inactive・MainPID
+      0を確認した。 約2.2 GiBのGPU側メモリを解放し、CPUの常時使用は解消した。
+      停止後もGPU使用率100%表示は残り、63文字のTTSは9.262秒で、停止前9.308秒と大差なかった。
+      Ruriだけで全遅延を説明できない。
+    </p>
+    <p>
+      恒久設定はruri-context runtimeのwarm.minInstancesを0、idleTtlSecondsを既存の60秒とし、
+      unitの自動起動Install節を除去する。通常のlfm2.5 Profileからcontext-judgmentを外し、
+      明示selector ruri-contextの単独Profileへ移す。通常会話のProvider全体を要求してもGPU
+      rerankerを確保しない。
+      Ruriの重み・API・既存routeを保持し、明示的に必要とされた場合だけ起動する。
+      CPUの表情用ruri-system-oneは別Providerであり停止しない。
+    </p>
+    <p>
+      11:42ごろ別の配備9c2789bb68d840abbe1ceb4443e23a2d91778d29で日本語TTSがVOICEVOXへ切り替わった。
+      その配備によるLARM再起動でRuriも再起動されたため再停止した。 こちらの配備を旧release
+      c7ac13eb5e156ece6cee8ee7e339ad9b90ec047bから実行すると別作業の変更を戻すため、
+      未反映の旧基準buildを中止し、新しい稼働版9c2789へRuriの変更だけをrebaseした。
+      署名要求は別inboxへ準備し、適用直前にも稼働版と他の配備要求が変わっていないことを確認して公開した。
+    </p>
+    <p>
+      11:46:57 JST、最終sourceと稼働releaseは759be202322a7332a1c41a4d9b24df6b6dbaec93、 catalog
+      revisionは6f721e4832059f45ef62fbad768d42df9f810c0d1996d4bb0b4e255c24b97738となり、
+      activatorはcontract_verified・succeededに到達した。install・依存監査・全体check・coverageを通過し、
+      アプリ試験は1186 pass・11 skip・0 fail、critical coverage ratchetは20ファイルで合格した。
+      11:47:37に通常lfm2.5の全6 Providerを実Connectionでclaimし、接続前後のRuriがCOLDであること、
+      unitがstatic・inactive・MainPID 0であることを確認して試験Connectionを解放した。
+      明示Profileのcatalogも確認したが、停止指示を尊重してRuriの実推論は再起動していない。
+      VOICEVOX、llama-swap、GraniteのPIDはこの反映前後で保持した。
+      consumerの旧context-judgment要求は最初400になったが、11:47:12以降は再取得した5補助Providerへ移り、
+      11:49台までのrenewも成功した。CPU表情判定は引き続き利用できる。
+      canonical親Pageとモデル・Profile一覧を同期した。
+    </p>
+  </section>
+  <p>
+    関連資料：<a href="./audio8-tts-speed-options-2026-11-12.html">11月12日の高速化と受入れ</a>、
+    <a href="./audio8-tts-latency-investigation-2026-11-07.html">11月7日の段階別調査</a>、
+    <a href="./agent-provider-connection-api.html">Provider接続契約</a>。
+  </p>
+  <section id="verified-state">
+    <h2>調査開始時の要求と稼働状態</h2>
+    <dl>
+      <dt>確認日時とsource revision</dt>
+      <dd>
+        2026-11-15 JST 11:17〜11:23ごろ、gnosis。
+        sourceは<code>80d1bbddc44d7369259f6c818668c84ac750c352</code>。
+        checkoutの動画調査などの既存未コミット変更を保持した。
+      </dd>
+      <dt>配備済みdaemon releaseとcatalog revision</dt>
+      <dd>
+        releaseは<code>c7ac13eb5e156ece6cee8ee7e339ad9b90ec047b</code>、
+        catalogは<code>304c04cc8251cfa33763535bbe651cf6c69f64144b84515b8e0a0a54d12a9de1</code>。
+        測定前後のhealthと実Connectionのcatalogから確認した。
+      </dd>
+      <dt>実際の要求経路</dt>
+      <dd>
+        直近のconsumer要求は<code>lfm2.5</code>のtts Provider。
+        sourceと配備catalogのttsは<code>tts-audio8</code> routeから
+        <code>audio8-tts-realistic</code> runtimeを解決する。
+        gatewayの実行ログと、診断用に取得した同Profileのtts限定Connectionのclaimで
+        <code>audio8-tts-realistic-0.6b</code>への到達を確認した。
+        Profile名だけから現在のLLMを推定していない。
+      </dd>
+      <dt>Audio8 backend</dt>
+      <dd>
+        systemd user scopeの<code>audio8-tts.service</code>、PID
+        462765、11月12日10:23から常駐。 物理cwdは<code>/srv/ai/apps/larm-releases/f860294ba28d/apps/audio8-tts</code>。
+        adapter、optimizer、model manifest、voice manifestの4ファイルは作業sourceとbyte一致した。
+        daemonとProviderのreleaseディレクトリが異なる事実を、単独でdriftとは判断しない。
+      </dd>
+      <dt>モデル・声・最適化設定</dt>
+      <dd>
+        モデルrevisionは<code>1e857568bfd4f02931aca3988ee773a44d2d26d3</code>。
+        診断は<code>audio8-ja-butler-v1</code>、既定の1.43倍tempo・EQを使用した。
+        inference modeの有効設定はコード既定のcompiledで、ログにcompile fallbackの記録はなかった。
+        AMD Attentionの実験設定は1、compile cacheは既存の
+        <code>/srv/ai/cache/audio8-tts/inductor-aotriton-gfx1151</code>である。
+        実会話で指定されたvoiceや入力本文は今回取得していない。
+      </dd>
+    </dl>
+  </section>
+  <section id="live-requests">
+    <h2>実会話で観測された待ち時間</h2>
+    <p>
+      11月15日10:30〜11:18:10 JSTのAudio8 gateway開始・完了ログをrequest
+      IDで対応付けると53要求あり、 HTTP 200が51件、client
+      cancelが2件だった。cancelを含む全53件の時間は中央値1.887秒、最大5.870秒。
+      11:16台には3.053秒、4.507秒、4.210秒など、TTS区間だけで数秒かかる成功要求がある。
+      要求ごとの文字数・音声長がないため、これを過去と比較した処理速度の劣化率には使わない。
+      端末での文分割、再生待ち、ネットワーク、スピーカーまでの総遅延は測定していない。
+    </p>
+    <p>
+      Audio8は常駐済みで、通常要求ごとにモデルや参照音声を読み直す経路ではない。 ホストのavailable
+      memoryは約84 GiB、確認時点のmemory pressure平均は0だった。 Audio8プロセスには約2.2
+      GiBのswap残存があったが、これだけでは継続的なswap入出力や遅延原因を証明できない。
+      同文の生成時間は前回相当であり、再起動やswap全消去を対策にはしなかった。
+    </p>
+  </section>
+  <section id="same-input">
+    <h2>Audio8の同文再測定</h2>
+    <p>
+      公開selector
+      <code>lfm2.5</code>に<code>providers=["tts"]</code>、
+      <code>deploymentPolicy="existing-only"</code
+      >で接続し、claimで返されたgatewayと短期Bearerを使った。
+      既存プロセスの空きを確認して逐次要求し、試験Connectionはfinallyで解放した。
+      表の時間はHTTP要求開始からWAV受信完了まで。本文、声、sampling、出力presetは前回と同じである。
+    </p>
+    <table>
+      <caption>
+        11月12日と11月15日の生成時間と出力の比較
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">入力</th>
+          <th scope="col">11月12日</th>
+          <th scope="col">11月15日</th>
+          <th scope="col">今回の音声長</th>
+          <th scope="col">WAVの一致</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">7文字</th>
+          <td>0.918秒</td>
+          <td>0.929秒</td>
+          <td>0.722秒</td>
+          <td>byte一致</td>
+        </tr>
+        <tr>
+          <th scope="row">28文字</th>
+          <td>4.503秒</td>
+          <td>4.512秒</td>
+          <td>4.117秒</td>
+          <td>byte一致</td>
+        </tr>
+        <tr>
+          <th scope="row">63文字</th>
+          <td>9.281秒</td>
+          <td>9.308秒</td>
+          <td>8.674秒</td>
+          <td>byte一致</td>
+        </tr>
+        <tr>
+          <th scope="row">28文字の反復</th>
+          <td>4.505秒</td>
+          <td>4.659秒</td>
+          <td>4.117秒</td>
+          <td>byte一致</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      28文字は「お帰りなさいませ。本日も一日、お疲れさまでございました。」。
+      28文字・63文字の初回比較は約0.2〜0.3%の差、28文字反復は約3.4%の差だった。
+      各条件の少数測定であり、統計的な性能保証ではない。
+      全4要求が200で、前回と音声が一致し、大幅な処理速度低下はこの条件では認められなかった。
+    </p>
+    <p>
+      現adapterは<code>native_streaming=false</code>で、合成と後処理を終えるまで応答しない。
+      今回もresponse header到着は7文字0.928秒、28文字4.507秒、63文字9.300秒で、
+      WAV全体の受信完了との差は数ms程度だった。待ちの中心は音声生成の完了である。
+      生成時間を出力音声長で割ったRTFは約1.07〜1.29で、生成が再生に追いつかない。
+      この状態ではstreaming対応だけで連続再生を保証できない。
+    </p>
+  </section>
+  <section id="voicevox">
+    <h2>声を変える場合の速度改善候補</h2>
+    <p>
+      既存のVOICEVOX system serviceはinactiveで、runtimeと0.vvm・4.vvmは配備済みだった。
+      配備releaseの外部asset検証に合格した後、同releaseのadapterと既存runtimeを別portの一時プロセスで試した。
+      CPU 16 threads、話速1.0、pitch 0、intonation 1、WAV形式で、同じ7・28・63文字を合成した。
+      一時プロセスは測定終了時に停止し、本番serviceやrouteは切り替えていない。
+    </p>
+    <table>
+      <caption>
+        VOICEVOXの単体HTTP合成。Profile接続・gateway・端末再生は含まない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">声</th>
+          <th scope="col">7文字</th>
+          <th scope="col">28文字</th>
+          <th scope="col">63文字</th>
+          <th scope="col">28文字の音声長</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">VOICEVOX:春日部つむぎ</th>
+          <td>0.154秒</td>
+          <td>0.478秒</td>
+          <td>0.897秒</td>
+          <td>5.056秒</td>
+        </tr>
+        <tr>
+          <th scope="row">VOICEVOX:玄野武宏</th>
+          <td>0.162秒</td>
+          <td>0.431秒</td>
+          <td>0.833秒</td>
+          <td>4.469秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      起動後最初の7文字は春日部つむぎ0.230秒、玄野武宏への切替後最初の7文字は0.174秒で、表はその次の要求。
+      話者と音声長が異なるため、同品質・同一音声を約10倍速で生成できるという主張ではない。
+      同じ本文を早く再生可能にする候補としては有効だが、今のAudio8カスタム声を維持できない。
+      人による試聴とconsumerを含む切替受入れは未実施である。
+    </p>
+    <p>
+      登録済みの明示選択Profileは<code>tts-voicevox</code>である。
+      現行<code>lfm2.5</code>のtts claimへVOICEVOXのvoice
+      IDだけを送ってもbackendは切り替わらない。
+      切替時には要求Profile・Providerの選択を変更し、実claimと合成で受入れを確認する。
+      現行声を維持する場合、11月12日に不採用とした出力射影変更を無断で再導入しない。
+    </p>
+  </section>
+  <section id="evidence">
+    <h2>証跡と変更範囲</h2>
+    <p>
+      生の結果、runner、生成音声、ログはrepository外の
+      <code>/srv/ai/results/larm/tts/2026-11-15-latency</code>に保存した。
+      <code>verification.json</code>にrelease・catalog・Connection解放とAudio8の比較、
+      <code>live-request-timings.json</code>に実要求の集計、
+      <code>voicevox-comparison.json</code>に単体比較を記録した。 診断コードや生成音声はsource
+      repositoryへ追加しない。 GPUの切り分けは<code>gpu-registers-idle.jsonl</code>、
+      <code>gpu-stop-duplicate-whisper.json</code>、<code>gpu-duplicate-whisper-ab.json</code>、
+      <code>gpu-registers-after-whisper.jsonl</code>に保存した。
+      Audio8再試験は<code>after-gpu-fix</code>、queue制限試験は<code>after-gpu-one-queue</code>、
+      合成後のレジスタは<code>gpu-registers-audio8-one-queue.jsonl</code>に保存した。
+    </p>
+    <p>
+      初期調査は文書のみ。追加指示による変更はRuriのwarm方針、unitの自動起動、通常Profileからの分離と
+      明示selector、関連する既存契約試験である。canonical Pagesも該当Profile・保持方針を同期する。
+      TTSの切替操作は別作業で実施された。今回のRuri反映はその配備結果を保持し、
+      他consumerのConnectionを診断のために解放していない。
+      その後のGPU調査では古いuser側Whisperの重複自動起動だけを解除し、正規のsystem側は保持した。
+      Audio8 user unitには実測で確認したHIP hardware queue制限を追加した。
+    </p>
+  </section>
+</article>

@@ -43,6 +43,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
     { id: "ornith1.5Strix", agentProfile: "lfm2.5", services: [] },
     { id: "ornith1.5Strix-game", agentProfile: "ornith1.5Strix-game", services: [] },
     { id: "ornith1.5Strix-vision", agentProfile: "ornith1.5Strix-vision", services: [] },
+    { id: "ruri-context", agentProfile: "ruri-context", services: [] },
     { id: "ruri-user-intent", agentProfile: "ruri-user-intent", services: [] },
     { id: "SAAA-gemma4-26b", agentProfile: "saaa-conversation-gemma4-26b-voice", services: [] },
     { id: "SAAA-gemma4-26b-64k", agentProfile: "saaa-conversation-gemma4-26b-64k", services: [] },
@@ -97,6 +98,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
     "nightworker-background",
     "ornith1.5Strix-game",
     "ornith1.5Strix-vision",
+    "ruri-context",
     "ruri-user-intent",
     "saaa-backchannel-default",
     "saaa-conversation-gemma4-26b-64k",
@@ -167,7 +169,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
         readiness: "system-one",
       }, {
         name: "tts",
-        route: "tts-audio8",
+        route: "tts-voicevox",
         protocol: "openai.audio-speech.v1",
         readiness: "tts-speech",
       }, {
@@ -276,8 +278,8 @@ test("production agent profiles compile to strict protocol-aware provider contra
         {
           name: "tts",
           capability: "speech.tts",
-          route: "tts-audio8",
-          publicModel: "audio8-tts-realistic-0.6b",
+          route: "tts-voicevox",
+          publicModel: "voicevox-core",
         },
         {
           name: "tts-english",
@@ -314,7 +316,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
     capability: "speech.tts",
     route: "tts-voicevox",
     schedulingPriority: 0,
-    profileIds: ["tts-voicevox"],
+    profileIds: ["tts-default", "tts-voicevox"],
   });
   expect(catalog.profiles.find((profile) => profile.id === "contextstill-embedding"))
     .toMatchObject({
@@ -358,9 +360,9 @@ test("production agent profiles compile to strict protocol-aware provider contra
       selectionPolicy: "explicit-only",
       providers: [{
         capability: "speech.tts",
-        route: "tts-audio8",
+        route: "tts-voicevox",
         protocol: "openai.audio-speech.v1",
-        publicModel: "audio8-tts-realistic-0.6b",
+        publicModel: "voicevox-core",
         readiness: "tts-speech",
       }],
     });

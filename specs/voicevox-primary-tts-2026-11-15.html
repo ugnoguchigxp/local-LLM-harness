@@ -1,0 +1,139 @@
+<article lang="ja">
+  <h1>日本語TTSのプライマリをVOICEVOXへ切り替える</h1>
+  <p>
+    2026-11-15 JST、利用者の指定により、日本語の標準TTSをAudio8からVOICEVOXへ変更する。
+    tts-defaultと日本語ttsを持つ複合Agent Profileを同時に変更し、VOICEVOXを常駐させる。
+    Audio8は明示選択用として保持し、常駐を解除する。英語KittenTTSと表現用Qwen TTSは変更しない。
+  </p>
+  <section id="selection">
+    <h2>Profileから実行先への解決</h2>
+    <p>
+      tts-default、saaa-conversation-gemma4-26b-voice、ornith1.5Strix-game、contextstill-background、
+      lfm2.5、lfm3.1.7b、ornith1.5Strix-visionのtts Providerは、tts-voicevox routeから voicevox-tts
+      runtimeへ解決し、公開modelはvoicevox-coreとする。 低層のspeech.tts要求に使うtts-default
+      routeもVOICEVOXをprimary候補にする。 既存のtts-voicevox Profileは同じruntimeを共有する。
+    </p>
+    <table>
+      <caption>
+        日本語TTSの選択と保持方針
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">選択</th>
+          <th scope="col">実行先</th>
+          <th scope="col">保持</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">標準および明示VOICEVOX</th>
+          <td>voicevox-tts.service、CPU、voicevox-core</td>
+          <td>minInstances 1、idleTtlSeconds 0</td>
+        </tr>
+        <tr>
+          <th scope="row">明示tts-audio8</th>
+          <td>user scope audio8-tts.service、audio8-tts-realistic-0.6b</td>
+          <td>minInstances 0、idleTtlSeconds 0。利用中の参照を保持し、解放後に停止</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      Audio8への自動fallbackは追加しない。Audio8の声・設定を希望する場合はtts-audio8を明示選択する。
+      モデル重み、参照声、実行環境は削除しない。
+    </p>
+  </section>
+  <section id="consumer">
+    <h2>声と再接続</h2>
+    <p>
+      APIは引き続きopenai.audio-speech.v1とPOST /v1/audio/speechを使用する。
+      VOICEVOXの既定声は既存設定のKasukabe_Tsumugi（春日部つむぎ）。
+      話者、style、speed、pitch_scale、intonation_scaleは取得したVOICEVOXのdescriptorと声一覧に従う。
+      Audio8専用voice IDはVOICEVOXへ引き継がない。WAVとPCMの契約を維持する。
+    </p>
+    <p>
+      consumerはcatalogを再取得し、Connectionを再接続してmodelとcredentialを含むProvider
+      descriptorを交換する。 旧Audio8のtokenにvoicevox-coreを組み合わせてはならない。
+      Profile名や内部portだけから稼働モデルを推測せず、claimと実合成で確認する。
+    </p>
+  </section>
+  <section id="verification">
+    <h2>検証と配備の区別</h2>
+    <p>
+      作業sourceの基点は80d1bbddc44d7369259f6c818668c84ac750c352。
+      切替前に確認した本番releaseはc7ac13eb5e156ece6cee8ee7e339ad9b90ec047b、 catalog
+      revisionは304c04cc8251cfa33763535bbe651cf6c69f64144b84515b8e0a0a54d12a9de1。
+      配備候補はこの稼働releaseを基点にTTSの変更だけを含め、作業中の他変更を混ぜない。
+    </p>
+    <p>
+      registry・Profile catalog・接続テストで標準経路と明示Audio8を検証する。
+      署名付きreleaseの全体検査と依存監査を通して配備し、healthのreleaseとcatalogを照合した。
+      実際のlfm2.5のtts限定ConnectionでVOICEVOXのWAV／PCM合成と解放を確認した。
+      登録やhealth成功と実推論の受入を分け、生成音声・ログはrepository外へ保存した。
+    </p>
+  </section>
+  <section id="acceptance">
+    <h2>本番反映と実音声の受入結果</h2>
+    <p>
+      2026-11-15 11:42〜11:44 JST、配備用source・稼働releaseは
+      <code>9c2789bb68d840abbe1ceb4443e23a2d91778d29</code>、catalog revisionは
+      <code>8ff06b41f92052e0ca4fcaf92a9faf4eaa42e724b8e838dfa97ea9e67e7f8d77</code>。
+      install、audit、全体check、coverage、production依存監査とactivatorの契約確認を通過した。
+      アプリ・coreの検査は1186 pass、11 skip、0 fail、critical coverage 20ファイルの基準も通過した。
+    </p>
+    <p>
+      公開catalogの日本語ttsを持つ9
+      Profileのうち8件がvoicevox-core、明示tts-audio8だけがAudio8となることを確認した。
+      lfm2.5のtts限定claimはvoicevox-coreを返し、声一覧の既定はKasukabe_Tsumugiだった。
+      試験Connectionを解放した後、同じ短期tokenは401となった。
+    </p>
+    <table>
+      <caption>
+        LARM Gateway経由の合成から受信完了まで
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">入力</th>
+          <th scope="col">形式</th>
+          <th scope="col">生成時間</th>
+          <th scope="col">確認</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">28文字</th>
+          <td>WAV</td>
+          <td>0.531秒</td>
+          <td>HTTP 200、242732 bytes、音声長5.056秒</td>
+        </tr>
+        <tr>
+          <th scope="row">63文字</th>
+          <td>WAV</td>
+          <td>0.860秒</td>
+          <td>HTTP 200、502316 bytes、音声長10.464秒</td>
+        </tr>
+        <tr>
+          <th scope="row">7文字</th>
+          <td>PCM</td>
+          <td>0.159秒</td>
+          <td>HTTP 200、54784 bytes</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      出力は24 kHz・mono・16 bit。VOICEVOXはHOTかつ常駐参照1、試験解放後の利用参照0。
+      Audio8はLARMの回収後にCOLD、user serviceはinactive・MainPID 0となり、手動停止は不要だった。
+      切替前に稼働していた他のnative Provider 6件は、最終確認時もPIDと開始tickを保持した。
+      consumer画面での再接続・声選択・再生は今回の受入範囲に含まない。
+    </p>
+    <p>
+      証跡は<code>/srv/ai/results/larm/tts/2026-11-15-voicevox-primary</code>に保存した。
+      verification.json、before.json、after.json、build.logに実合成、配備前後、検査結果を記録する。
+      モデル重みや音声はsource repositoryへ追加しない。
+    </p>
+  </section>
+  <p>
+    関連資料：<a href="./audio8-voicevox-compatible-provider-plan-2026-11-01.html"
+      >Audio8とVOICEVOXの共通API設計</a
+    >。
+  </p>
+</article>

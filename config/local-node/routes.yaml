@@ -208,7 +208,7 @@ routes:
     capabilities:
       - speech.tts
     candidates:
-      - runtime: audio8-tts-realistic
+      - runtime: voicevox-tts
         purpose: primary
   tts-audio8:
     capabilities:

@@ -3,7 +3,7 @@ import { routerHarness } from "../../../benchmarks/router/harness";
 import { RURI_CONTEXT_MODEL, RURI_CONTEXT_NETWORK, RURI_CONTEXT_SCENARIO, publicAgentConnectionSchema,
   systemOneApiInfo, systemOneRequestSchema } from "@larm/core";
 
-test("Normal Eumenes profile supplies both context and expression with scoped API metadata", async () => {
+test("GPU context scoring requires explicit selection while ordinary conversation retains expression", async () => {
   let calls = 0, badIdentity = false;
   const peer = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: async request => {
     calls++;
@@ -22,18 +22,20 @@ test("Normal Eumenes profile supplies both context and expression with scoped AP
   let session: Awaited<ReturnType<typeof harness.connect>> | undefined;
   try {
     const discovery = await (await harness.request("/v3/agent-profiles?profile=lfm2.5")).json() as any;
-    expect(discovery.profiles[0].providers.find((p: any) => p.name === "context-judgment")).toMatchObject({ model: RURI_CONTEXT_MODEL, capability: "decision.context",
-      api: { network: RURI_CONTEXT_NETWORK, precision: "fp32", method: "POST" } });
+    expect(discovery.profiles[0].providers.some((p: any) => p.name === "context-judgment")).toBe(false);
     expect(discovery.profiles[0].providers.find((p: any) => p.name === "system-one")).toMatchObject({
       model: "ruri-v3-30m-speaking-attitude", capability: "decision.system-one" });
     expect(discovery.profiles[0].providers.map((p: any) => p.name)).toEqual([
-      "asr", "context-judgment", "embedding", "llm", "system-one", "tts", "tts-english",
+      "asr", "embedding", "llm", "system-one", "tts", "tts-english",
     ]);
     const alias = await (await harness.request("/v3/agent-profiles?profile=ornith1.5Strix")).json() as any;
-    expect(alias.profiles[0].providers.find((p: any) => p.name === "context-judgment").api).toEqual(systemOneApiInfo(RURI_CONTEXT_MODEL));
-    session = await harness.connect(["context-judgment", "system-one"], "ornith1.5Strix");
-    expect(session.connection.agentProfile).toBe("lfm2.5");
-    expect(session.providers.map((p: any) => p.name)).toEqual(["context-judgment", "system-one"]);
+    expect(alias.profiles[0].providers.some((p: any) => p.name === "context-judgment")).toBe(false);
+    const explicit = await (await harness.request("/v3/agent-profiles?profile=ruri-context")).json() as any;
+    expect(explicit.profiles[0].providers).toMatchObject([{ name: "context-judgment", model: RURI_CONTEXT_MODEL,
+      capability: "decision.context", api: { network: RURI_CONTEXT_NETWORK, precision: "fp32", method: "POST" } }]);
+    session = await harness.connect(["context-judgment"], "ruri-context");
+    expect(session.connection.agentProfile).toBe("ruri-context");
+    expect(session.providers.map((p: any) => p.name)).toEqual(["context-judgment"]);
     expect(publicAgentConnectionSchema.safeParse(session.connection).success).toBe(true);
     expect(session.connection.providers[0].api).toEqual(systemOneApiInfo(RURI_CONTEXT_MODEL));
     const provider = session.provider;

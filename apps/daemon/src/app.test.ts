@@ -586,7 +586,7 @@ test("v3 public profile selectors return exact provider and service endpoints wi
         { name: "embedding", endpoint: "/v1/embed", model: "multilingual-e5-small" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "ornith1.5-strix-contextstill" },
         { name: "system-one", endpoint: "/v1/systemone", model: "laya-multilingual" },
-        { name: "tts", endpoint: "/v1/audio/speech", model: "audio8-tts-realistic-0.6b" },
+        { name: "tts", endpoint: "/v1/audio/speech", model: "voicevox-core" },
         { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
       services: [],
@@ -598,7 +598,7 @@ test("v3 public profile selectors return exact provider and service endpoints wi
         { name: "embedding", endpoint: "/v1/embed", model: "multilingual-e5-small" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "gemma4-26b-a4b" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
-        { name: "tts", endpoint: "/v1/audio/speech", model: "audio8-tts-realistic-0.6b" },
+        { name: "tts", endpoint: "/v1/audio/speech", model: "voicevox-core" },
         { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
       services: [{ name: "mesh", endpoint: "/v1/3d/generations", model: "trellis2-4b" }, { name: "image", endpoint: "/v1/images/generations", model: "minimax-h3-image" }],
@@ -610,7 +610,7 @@ test("v3 public profile selectors return exact provider and service endpoints wi
         { name: "embedding", endpoint: "/v1/embed", model: "multilingual-e5-small" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "gemma4-26b-a4b" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
-        { name: "tts", endpoint: "/v1/audio/speech", model: "audio8-tts-realistic-0.6b" },
+        { name: "tts", endpoint: "/v1/audio/speech", model: "voicevox-core" },
         { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
       services: [{ name: "mesh", endpoint: "/v1/3d/generations", model: "trellis2-4b" }, { name: "music", endpoint: "/v1/music/generations", model: "auto" }],
@@ -622,7 +622,7 @@ test("v3 public profile selectors return exact provider and service endpoints wi
         { name: "embedding", endpoint: "/v1/embed", model: "multilingual-e5-small" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "ornith-1.5-strix-lean" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
-        { name: "tts", endpoint: "/v1/audio/speech", model: "audio8-tts-realistic-0.6b" },
+        { name: "tts", endpoint: "/v1/audio/speech", model: "voicevox-core" },
         { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
       services: [],
@@ -635,7 +635,7 @@ test("v3 public profile selectors return exact provider and service endpoints wi
         { name: "game-decision", endpoint: "/v1/systemone", model: "d1-3b-game" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "ornith-1.5-strix-lean" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
-        { name: "tts", endpoint: "/v1/audio/speech", model: "audio8-tts-realistic-0.6b" },
+        { name: "tts", endpoint: "/v1/audio/speech", model: "voicevox-core" },
         { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
       services: [],
@@ -705,7 +705,7 @@ test("E2E: explicit Ornith profile provide returns every live provider over a re
     "granite-asr",
     "kittentts-nano",
     "ruri-system-one",
-    "audio8-tts-realistic",
+    "voicevox-tts",
     "multilingual-e5-small",
   ]);
   const probes = new Map(productionRegistry.runtimes.map((runtime) => [
@@ -5521,9 +5521,8 @@ test("LLM foreground fences ContextStill while independent audio leaves its back
   };
   try {
     const foreground = await ready("lfm2.5");
-    expect(foreground.claim.providers.find(provider => provider.name === "context-judgment")).toMatchObject({
-      model: RURI_CONTEXT_MODEL, capability: "decision.context", api: { network: RURI_CONTEXT_NETWORK },
-    });
+    expect(foreground.claim.providers.some(provider => provider.name === "context-judgment")).toBe(false);
+    expect(log.ensure).not.toContain("ruri-context");
     const background = await ready("contextStill");
     const bg = chat(background.claim, "background-work"); await backgroundStart;
     const fg1 = chat(foreground.claim, "foreground-work");
