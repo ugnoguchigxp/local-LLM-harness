@@ -36,7 +36,7 @@ class TurboProviderTest(unittest.TestCase):
         self.provider.request = Mock()
         invalid = [{"model": "qwen-image-2.1"}, {"steps": 40}, {"steps": True}, {"seed": True}, {"seed": 2**53}, {"reference": "anything"}]
         invalid.extend({axis: value} for axis in ("width", "height")
-            for value in (99, 1281, 2048, 100.5, True, "1200", None))
+            for value in (99, 2049, 4096, 100.5, True, "1200", None))
         for override in invalid:
             with self.subTest(override=override), self.assertRaises(ValueError):
                 self.provider.generate({"prompt": "A photo", **override})
@@ -90,6 +90,42 @@ class TurboProviderTest(unittest.TestCase):
         with self.assertRaises(OSError):
             self.provider.generate({"prompt": "A cat"})
         self.provider.request.assert_not_called()
+        self.assertFalse(self.provider.generation_lock.locked())
+
+    @patch.object(module, "available_bytes", return_value=64 * 1024**3)
+    def test_internal_high_resolution_and_translated_prompt_are_recorded_without_changing_request(self, _available):
+        self.provider.minimum_generation_area = 2048**2
+        self.provider.maximum_generation_edge = 2048
+        self.provider.prompt_preparer = Mock()
+        self.provider.prompt_preparer.config = {"model": "/models/translator.gguf", "modelSha256": "a" * 64, "engineRevision": "b" * 40}
+        self.provider.prompt_preparer.prepare.return_value = "An English image caption."
+        self.install_job(self.completed_image((2048, 2048)))
+        request = {"prompt": "元の日本語の依頼", "width": 512, "height": 512, "format": "png"}
+        result = self.provider.generate(request)
+        self.assertEqual((result["artifact"]["width"], result["artifact"]["height"]), (512, 512))
+        with sqlite3.connect(Path(self.temp.name) / "generation.sqlite3") as db:
+            record = json.loads(db.execute("SELECT record_json FROM image_generations").fetchone()[0])
+        self.assertEqual(record["request"], request)
+        self.assertEqual(record["inference"]["prompt"], "An English image caption.")
+        self.assertEqual((record["inference"]["width"], record["inference"]["height"]), (2048, 2048))
+        self.assertEqual(record["runtime"]["promptPreparationModelFile"], "translator.gguf")
+
+    def test_internal_resolution_policy_bounds_panorama_and_keeps_large_output(self):
+        self.provider.minimum_generation_area = 2048**2
+        self.provider.maximum_generation_edge = 2048
+        self.provider.alignment = 64
+        for width, height, expected in ((512, 512, (2048, 2048)), (100, 1280, (192, 2048)),
+                (1280, 100, (2048, 192)), (2048, 1536, (2048, 1536)), (2048, 2048, (2048, 2048))):
+            self.assertEqual(self.provider.engine_dimensions(width, height), expected)
+
+    def test_failed_preparation_never_submits_diffusion_or_publishes_an_artifact(self):
+        self.provider.prompt_preparer = Mock()
+        self.provider.prompt_preparer.prepare.side_effect = RuntimeError("translation failed")
+        self.provider.request = Mock()
+        with self.assertRaisesRegex(RuntimeError, "translation failed"):
+            self.provider.generate({"prompt": "日本語の依頼"})
+        self.provider.request.assert_not_called()
+        self.assertEqual(list(Path(self.temp.name).rglob("metadata.json")), [])
         self.assertFalse(self.provider.generation_lock.locked())
 
     @patch.object(module, "available_bytes", return_value=64 * 1024**3)

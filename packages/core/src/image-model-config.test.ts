@@ -26,3 +26,17 @@ test("a missing primary or unpinned revision cannot become a valid image configu
   delete (primaryOnly.models as Record<string, unknown>)["qwen-image-2.1-turbo"];
   expect(imageModelConfigSchema.safeParse(primaryOnly).success).toBe(true);
 });
+
+test("internal resolution and preparation are pinned and bounded independently of public output size", () => {
+  const primary = imageModelConfigSchema.parse(config).models["minimax-h3-image"]!;
+  expect(primary.minimumGenerationArea).toBe(2048 ** 2);
+  expect(primary.maximumGenerationEdge).toBe(2048);
+  expect(primary.promptPreparation?.modelSha256).toMatch(/^[a-f0-9]{64}$/);
+  for (const change of [{ maximumGenerationEdge: 4096 }, { maximumGenerationEdge: 2047 },
+    { minimumGenerationArea: -1 }, { promptPreparation: { ...primary.promptPreparation, timeoutSeconds: 121 } }]) {
+    const modified = structuredClone(config);
+    Object.assign(modified.models["minimax-h3-image"], change);
+    expect(imageModelConfigSchema.safeParse(modified).success).toBe(false);
+  }
+  expect(imageModelConfigSchema.parse(config).models["qwen-image-2.1-turbo"]?.promptPreparation).toBeUndefined();
+});

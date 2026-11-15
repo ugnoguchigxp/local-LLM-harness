@@ -605,7 +605,7 @@ profileSelectors:
         protocol: larm.image-generation.v1
         endpoint: /v1/images/generations
         model: minimax-h3-image
-        description: プライマリはMiniMax H3 Image Q8_0（model=minimax-h3-image、6 steps）、セカンダリはQwen-Image 2.1 Turbo AD-Q4_K（model=qwen-image-2.1-turbo、8 steps）。同じPOST /v1/images/generationsでmodelを選択し、省略時はH3を起動します。指定モデルが未準備なら503 image_model_unavailableを返します。FLUXは廃止しました。width/heightは各100〜1280の整数（省略時512）、内部ではH3は64、Qwenは32の倍数へ切り上げて生成し、指定寸法に縮小します。stepsは省略推奨、指定時は選択モデルの固定値のみ。seedは任意（既定0）、formatはwebpまたはpng（既定webp）。画像と生成文章・設定を保存し、モデル停止後に応答します。artifacts[0].contentUrlをControlのURLに解決して画像を取得し、GET /v1/image-artifacts/{id}/generationで生成履歴を取得できます。いずれもControl認証が必要です。参照画像による編集は未対応。
+        description: プライマリはMiniMax H3 Image Q8_0（model=minimax-h3-image、6 steps）、セカンダリはQwen-Image 2.1 Turbo AD-Q4_K（model=qwen-image-2.1-turbo、8 steps）。同じPOST /v1/images/generationsでmodelを選択し、省略時はH3を起動します。指定モデルが未準備なら503 image_model_unavailableを返します。FLUXは廃止しました。width/heightは各100〜2048の整数（省略時512）。H3は日本語等の依頼をCPUで英語描写へ整え、指定された引用文字やコードを保持します。詳細な英語描写はそのまま使用します。内部は約4MPを目標に拡大し、最大辺2048・64刻みに制限して指定寸法へ縮小します。Qwenは32刻みの整列のみ。元の依頼と実効prompt・内部寸法は生成履歴で確認できます。内部高解像度化により生成時間が増え、顔や文字の正確性は保証しません。stepsは省略推奨、指定時は選択モデルの固定値のみ。seedは任意（既定0）、formatはwebpまたはpng（既定webp）。画像と生成文章・設定を保存し、モデル停止後に応答します。artifacts[0].contentUrlをControlのURLに解決して画像を取得し、GET /v1/image-artifacts/{id}/generationで生成履歴を取得できます。いずれもControl認証が必要です。参照画像による編集は未対応。
         startupPolicy:
           minWarmInstances: 0
           idleTtlSeconds: 0

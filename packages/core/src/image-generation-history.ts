@@ -25,6 +25,9 @@ export const imageGenerationRecordSchema = z.object({
     diffusionModelFile: z.string().min(1).max(256).optional(),
     textEncoderFile: z.string().min(1).max(256).optional(),
     vaeFile: z.string().min(1).max(256).optional(),
+    promptPreparationModelFile: z.string().min(1).max(256).optional(),
+    promptPreparationModelSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    promptPreparationEngineRevision: z.string().regex(/^[a-f0-9]{40}$/).optional(),
   }).strict().optional(),
   inference: z.object({
     prompt: z.string().min(1).max(8192),

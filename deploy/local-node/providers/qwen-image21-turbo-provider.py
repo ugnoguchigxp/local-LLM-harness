@@ -7,6 +7,7 @@ import base64
 import hashlib
 import io
 import json
+import math
 import os
 import shutil
 import sqlite3
@@ -154,6 +155,8 @@ class Provider:
 
     def close(self) -> None:
         self.closed.set()
+        if getattr(self, "prompt_preparer", None) is not None:
+            self.prompt_preparer.close()
         if self.child is not None and self.child.poll() is None:
             self.child.terminate()
             try:
@@ -173,8 +176,8 @@ class Provider:
             raise ValueError("prompt must contain 1 to 8192 characters")
         if request.get("model", self.model_name) != self.model_name:
             raise ValueError("model must match the selected image service")
-        if type(width) is not int or type(height) is not int or not 100 <= width <= 1280 or not 100 <= height <= 1280:
-            raise ValueError("width and height must be integers from 100 to 1280")
+        if type(width) is not int or type(height) is not int or not 100 <= width <= 2048 or not 100 <= height <= 2048:
+            raise ValueError("width and height must be integers from 100 to 2048")
         if type(request.get("steps", self.steps)) is not int or request.get("steps", self.steps) != self.steps:
             raise ValueError(f"{self.model_name} uses exactly {self.steps} steps")
         if type(seed) is not int or not 0 <= seed <= 2**53 - 1:
@@ -184,7 +187,14 @@ class Provider:
         return prompt, width, height, seed, output_format
 
     def prepare_prompt(self, prompt: str, width: int, height: int) -> str:
-        return prompt
+        preparer = getattr(self, "prompt_preparer", None)
+        return preparer.prepare(prompt) if preparer is not None else prompt
+
+    def engine_dimensions(self, width: int, height: int) -> tuple[int, int]:
+        area = getattr(self, "minimum_generation_area", 0)
+        edge = getattr(self, "maximum_generation_edge", 2048)
+        scale = max(1, min(math.sqrt(area / (width * height)), edge / max(width, height)))
+        return tuple(math.ceil(value * scale / self.alignment) * self.alignment for value in (width, height))
 
     def generate_raw(self, prompt: str, engine_width: int, engine_height: int, seed: int) -> bytes:
         started = time.monotonic()
@@ -223,10 +233,11 @@ class Provider:
         recorded = published = False
         try:
             started = time.monotonic()
+            self.generation_deadline = started + 850
             history = open_generation_history(self.artifact_root)
             prompt = self.prepare_prompt(prompt, width, height)
             # Preserve exact public dimensions after native model alignment.
-            engine_width, engine_height = ((value + self.alignment - 1) // self.alignment * self.alignment for value in (width, height))
+            engine_width, engine_height = self.engine_dimensions(width, height)
             raw = self.generate_raw(prompt, engine_width, engine_height, seed)
             from PIL import Image
             with Image.open(io.BytesIO(raw)) as source:
@@ -265,6 +276,11 @@ class Provider:
             if self.sigmas is not None:
                 inference["sigmas"] = self.sigmas
             runtime = {"engine": Path(self.command[0]).name}
+            preparer = getattr(self, "prompt_preparer", None)
+            if preparer is not None and prompt != request["prompt"]:
+                runtime.update(promptPreparationModelFile=Path(preparer.config["model"]).name,
+                    promptPreparationModelSha256=preparer.config["modelSha256"],
+                    promptPreparationEngineRevision=preparer.config["engineRevision"])
             for field, flag in (("diffusionModelFile", "--diffusion-model"), ("textEncoderFile", "--llm"), ("vaeFile", "--vae")):
                 if flag in self.command and self.command.index(flag) + 1 < len(self.command):
                     runtime[field] = Path(self.command[self.command.index(flag) + 1]).name

@@ -35,7 +35,16 @@
         "--mmap",
         "--offload-to-cpu"
       ],
-      "minimumAvailableMemoryGiB": 48
+      "minimumAvailableMemoryGiB": 48,
+      "minimumGenerationArea": 4194304,
+      "maximumGenerationEdge": 2048,
+      "promptPreparation": {
+        "engine": "/srv/ai/apps/llama.cpp/build-vulkan/bin/llama-server",
+        "model": "/srv/ai/models/qwen35-decision/Qwen3.5-2B-Q4_K_M.gguf",
+        "engineRevision": "cb300598d5f90189cb69d2702f4930aaf99d32a2",
+        "modelSha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+        "timeoutSeconds": 120
+      }
     },
     "qwen-image-2.1-turbo": {
       "backend": "sdcpp-http",

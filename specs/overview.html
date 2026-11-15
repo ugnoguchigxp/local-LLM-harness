@@ -39,6 +39,40 @@
             2026-11-14、source実装・全体チェック完了。既存の実測メモリ判定を再利用し、動画にはnode単位の実行排他を追加する。管理者登録と本番反映・公開API実生成は未確認。
           </td>
         </tr>
+        <tr data-kind="contract" data-state="current" data-domain="h3-image-quality-production">
+          <th scope="row">
+            <a href="./h3-image-quality-production-2026-11-15.html"
+              >H3画像生成の入力整形と内部高解像度化</a
+            >
+          </th>
+          <td>
+            CPUによる英語化、引用文字の保持、内部最大2048px、出力上限2048pxと生成履歴。
+            <small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>h3-image-quality-production</code></small
+            >
+          </td>
+          <td>2026-11-15実装。画像変更だけの本番候補を検証中。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="h3-image-quality-audit">
+          <th scope="row">
+            <a href="./image-quality-audit-2026-11-15.html"
+              >悟空とセルの画像生成不良とH3生成条件の調査</a
+            >
+          </th>
+          <td>
+            元画像の再現、英語caption・生成解像度の比較、重みとエンジンの更新確認。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>h3-image-quality-audit</code></small
+            >
+          </td>
+          <td>
+            2026-11-15確認。入力整備で場面と不要文字は改善。顔・動作の品質は未解決で、静止・戦闘の追加4件を比較。本番変更なし。
+          </td>
+        </tr>
         <tr data-kind="contract" data-state="current" data-domain="h3-primary-image-service">
           <th scope="row">
             <a href="./h3-primary-qwen-secondary-image-service-2026-11-13.html"

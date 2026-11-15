@@ -19,6 +19,7 @@ def load_module(name, path):
 
 native = load_module("larm_native_image", Path(__file__).with_name("qwen-image21-turbo-provider.py"))
 cli = load_module("larm_native_image_cli", Path(__file__).with_name("native-image-cli.py"))
+preparation = load_module("larm_image_prompt_preparation", Path(__file__).with_name("image-prompt-preparation.py"))
 MODELS = {"minimax-h3-image", "qwen-image-2.1-turbo"}
 
 
@@ -59,6 +60,18 @@ def load_config(path):
         if not isinstance(sigmas, list) or len(sigmas) != steps + 1 or any(type(v) not in (float, int) or not math.isfinite(v) or v < 0 for v in sigmas):
             raise ValueError("invalid image sigma schedule")
         arguments = model.get("engineArguments")
+        area, edge = model.get("minimumGenerationArea", 0), model.get("maximumGenerationEdge", 2048)
+        if (type(area) is not int or not 0 <= area <= 2048**2 or type(edge) is not int
+                or not 1280 <= edge <= 2048 or edge % alignment):
+            raise ValueError("invalid image generation resolution policy")
+        prompt = model.get("promptPreparation")
+        if prompt is not None:
+            if (not isinstance(prompt, dict) or set(prompt) != {"engine", "model", "engineRevision", "modelSha256", "timeoutSeconds"}
+                    or any(not isinstance(prompt.get(f), str) or not Path(prompt[f]).is_absolute() for f in ("engine", "model"))
+                    or not re.fullmatch(r"[a-f0-9]{40}", prompt.get("engineRevision", ""))
+                    or not re.fullmatch(r"[a-f0-9]{64}", prompt.get("modelSha256", ""))
+                    or type(prompt.get("timeoutSeconds")) is not int or not 1 <= prompt["timeoutSeconds"] <= 120):
+                raise ValueError("invalid image prompt preparation configuration")
         if not isinstance(arguments, list) or len(arguments) > 32 or any(not isinstance(v, str) or len(v) > 1024 for v in arguments):
             raise ValueError("invalid image engine arguments")
         index = 0
@@ -88,6 +101,10 @@ def make_provider(name, manifest, artifact_root, engine_port):
     else:
         command += ["--listen-ip", "127.0.0.1", "--listen-port", str(engine_port)]
     provider = provider_class(command, f"http://127.0.0.1:{engine_port}", artifact_root)
+    provider.minimum_generation_area = manifest.get("minimumGenerationArea", 0)
+    provider.maximum_generation_edge = manifest.get("maximumGenerationEdge", 2048)
+    if manifest.get("promptPreparation") is not None:
+        provider.prompt_preparer = preparation.PromptPreparer(manifest["promptPreparation"], provider.closed, native.available_bytes)
     for field, value in {"model_name": name, "model_source": manifest["modelSource"],
             "model_revision": manifest["modelRevision"], "steps": manifest["steps"],
             "alignment": manifest["alignment"], "sigmas": manifest["sigmas"], "cfg_scale": manifest["cfgScale"]}.items():

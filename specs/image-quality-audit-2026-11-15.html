@@ -1,0 +1,297 @@
+<article lang="ja">
+  <h1>H3画像生成の品質不良：悟空とセルの生成条件調査</h1>
+  <p>
+    <time>2026-11-15</time> JST調査。最新の失敗画像を特定し、同じモデル・seedで再現した。
+    同じ512角でも、入力を詳細な英語captionへ変更すると、無関係な文字と崩れた人物から、
+    悟空とセルの戦闘場面へ改善した。ただし顔の歪みは残り、人物の外見から題材を推測できることと、
+    顔が識別できる品質は別である。入力整備による場面追従の改善は確認したが、顔品質の問題が解決したとは判定しない。
+    公開設定の変更・配備は行わず、改善候補を隔離CLIで比較した。
+  </p>
+  <section id="provenance">
+    <h2>対象と確認した版</h2>
+    <dl>
+      <dt>ソース</dt>
+      <dd><code>35ac977283a29e84cc806c8d0172c3fd53715456</code>。調査前から未コミット文書あり。</dd>
+      <dt>配備release</dt>
+      <dd>
+        <code>759be202322a7332a1c41a4d9b24df6b6dbaec93</code>。current symlink、manifest、GET /healthで照合。
+      </dd>
+      <dt>実効catalog revision</dt>
+      <dd><code>6f721e4832059f45ef62fbad768d42df9f810c0d1996d4bb0b4e255c24b97738</code>。GET /v3/agent-profilesで確認。</dd>
+      <dt>問題の画像</dt>
+      <dd><code>image_9dfcb44c866a4ffd81d0e50003ffa365</code>、2026-11-15 18:20:41 JST生成。</dd>
+      <dt>要求から実行まで</dt>
+      <dd>
+        元requestではmodel省略。公開catalogの共通imageサービスから、runtime variant image、
+        larm-image-qwen21.service、image-model-router、defaultModel=minimax-h3-imageへ解決する。
+        SQLiteの履歴でもH3 Q8_0、H3専用Qwen3-VL-32B Q4_K_M encoder、FP16画像VAEを確認。
+        sourceとdeployedのimage-models.jsonは一致する。調査時workerはinactive／MainPID
+        0で、要求終了後停止の設計に整合する。
+        元要求のProfile識別子は画像履歴に保存されていないため特定していない。
+      </dd>
+      <dt>生成条件</dt>
+      <dd>
+        512×512、seed 0、Euler、6 steps、CFG 1、公式PDDと同じ7点sigma、CPU RNG、WebP quality 80。
+        元requestと実効promptは同じ日本語。prompt補完・翻訳は実行されていない。
+      </dd>
+    </dl>
+    <p>
+      元プロンプトは「ドラゴンボールの悟空がセルと戦っている場面。二人が激しくぶつかり合う瞬間を、
+      躍動感のある構図と迫力あるポーズで描く。エネルギーの光と舞い上がる土ぼこり、
+      ドラマチックな光と色。アニメ調の高品質なイラスト。文字なし。」。
+      実画像では上部に無関係な文字、下部に「文字」、中央に崩れた複数の人物が出ている。
+    </p>
+  </section>
+  <section id="upstream">
+    <h2>モデルとエンジンの更新確認</h2>
+    <p>
+      採用H3 Q8_0のHub revisionは<code>5da8538f0b9a7a8a0afd1ff6ed22ade4b0134094</code>で、
+      調査時のAtomicChat配布元mainと一致。Comfy-OrgのVAE revisionも
+      <code>0bb149f51e3156ed4b90dd45d5620346bfe1df8f</code>で一致した。
+      encoder配布元mainは更新されているが、採用Q4_K_MファイルのLFS SHA-256は固定revisionと同じ。
+      セカンダリQwen Turboも配布元revisionは変わっているが、採用AD-Q4_KファイルのLFS SHA-256は同じ。
+      revision変更だけを重み更新とは扱わない。今回ローカル重み全体の再ハッシュはしていない。
+    </p>
+    <p>
+      使用中sd.cppは<code>32d516c0197ed5ca31305b8575e14eb1451fad33</code>、
+      公開最新releaseは<code>master-1104-5dcfa79</code>、2026-11-15 00:00 JST公開。
+      調査時mainは<code>01c463a223203f374f70b2a0aa83c1301cdbcaae</code>。 使用版からmainまで17
+      commitsあり、HIP最適化とH3 encoder選択の拡張などを含む。
+      使用版のままprompt変更で改善したため、更新必須の根拠とはしない。新エンジンの実行比較は未実施。
+      この確認は採用モデルの配布元を対象とし、全画像モデルの網羅的ランキングではない。
+    </p>
+  </section>
+  <section id="configuration">
+    <h2>見落とされていた生成条件</h2>
+    <ol>
+      <li>
+        公式モデルカードは画像全体の詳細な英語描写を要求する。公式APIは任意言語の短い依頼を
+        H3-Image-Context-IRで展開し、ローカル用PEも提供する。sd.cppとLARMは入力をそのまま渡す。
+        日本語の短い指示から公式APIと同じ品質が出るという前提は成立しない。
+      </li>
+      <li>
+        公式実装のmin_generation_area既定は4,194,304
+        pixels。512角を要求しても通常は2048角で生成して縮小する。
+        有効範囲は約4〜20MP、最良条件は約16MPと説明される。
+        LARMは64刻みの切り上げだけで512角を直接生成し、公開上限1280角でも4MPに達しない。
+        公開出力サイズと内部生成サイズを分離する改善余地がある。
+      </li>
+      <li>
+        6 steps、CFG 1、Euler、PDD sigmaと専用encoder／VAEの組合せは正しい。
+        蒸留モデルなのでstepsやCFGを一般的な非蒸留モデルの値へ増やす修正は不適切。
+        WebP圧縮以前のPNGでも元の破綻を再現したため、圧縮を主因とはしない。
+      </li>
+    </ol>
+  </section>
+  <section id="trials">
+    <h2>同じモデル・seedによる隔離比較</h2>
+    <p>
+      モデル・encoder・VAE・Euler・6 steps・CFG 1・sigma・seed 0を固定し、
+      日本語の元依頼と詳細な英語caption、512角と2048角を比較した。
+      英語captionにはキャラクターの外見、左右の配置、攻撃と防御、画面全体を埋める構図と文字不要を具体的に記載。
+      翻訳だけと詳細化の効果を区別するため、元の意味を短く英訳した512角も比較した。
+    </p>
+    <table>
+      <caption>
+        2026-11-15の実生成5件。時間はCLI起動から保存・終了まで、各1回。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">入力と内部寸法</th>
+          <th scope="col">時間</th>
+          <th scope="col">目視結果</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">元の日本語・512角</th>
+          <td>10.70秒</td>
+          <td>元画像の無関係な文字と崩れた複数人物を再現。</td>
+        </tr>
+        <tr>
+          <th scope="row">短い英訳・512角</th>
+          <td>10.94秒</td>
+          <td>文字が消え、二人の戦闘場面になる。セルの外見は不正確。</td>
+        </tr>
+        <tr>
+          <th scope="row">詳細な英語caption・512角</th>
+          <td>14.08秒</td>
+          <td>
+            文字が消え、服装・髪・装甲から題材を推測できる戦闘場面になる。顔の歪みが残り、顔品質は未解決。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">元の日本語・2048角</th>
+          <td>101.35秒</td>
+          <td>線は鮮明だが、二人とも悟空系の外見で、セルと戦闘動作がなく、不要な文字も残る。</td>
+        </tr>
+        <tr>
+          <th scope="row">詳細な英語caption・2048角</th>
+          <td>107.30秒</td>
+          <td>
+            文字がなく、戦闘と細部が鮮明になる。ただし顔・手指・衣装は不完全で、顔品質の受入成功とは扱わない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      解像度を上げるだけでは元の失敗は直らず、翻訳だけでも大きく改善した。
+      この題材・seedでは入力言語と描写の整備を先に扱う根拠が得られた。
+      詳細化によりセルの外見指定なども加わるため、改善の全量を言語だけに帰属させない。
+      異なる寸法では同じseedでも初期noise配列は異なるため、画素単位の同一条件比較ではない。
+    </p>
+    <p>
+      既存benchmark runnerで起動前48GiB、実行中16GiBのhost／GPU空き、swap-out、
+      本番media起動、常駐processのPIDとstartTicksを監視する。生成プロセスのみ起動・終了し、
+      本番unit・常駐モデル・Profile・route・API・catalogは変更しない。4096角は試さない。
+    </p>
+    <p>
+      5件すべて正常終了し、監視対象の常駐7 processのPIDとstartTicksを保持した。
+      MemAvailableの最大減少は21.28〜23.66GiB。swap-out増分は4件で0、詳細英語2048角で12KiB。
+      全体swap-outの微増をこの子processによる退避とは断定しない。試験用native
+      processは終了している。
+    </p>
+  </section>
+  <section id="face-quality">
+    <h2>利用者指摘を受けた顔品質の再評価</h2>
+    <p>
+      利用者から、激しい戦闘のためか顔が識別できないほど歪んでいるとの指摘を受けた。
+      前回の評価は構図と不要文字の改善を顔品質にまで広げすぎていたため、結論と比較表を訂正した。
+      顔は目の配置、鼻・口の分離、輪郭の整合、キャラクター固有の外見を目視で確認する。
+    </p>
+    <p>
+      追加比較ではモデル・seed 0・画風・人物の外見説明・腰から上の構図を共通にし、
+      静止した二人と、顔を手や効果で隠さない戦闘場面を512角・2048角で生成した。
+      人物の顔を大きく、1990年代の原作アニメに近い単純な線とセル塗りで描く指示を共通にする。
+      元の全身戦闘画像との比較では顔の面積・画風・文章も変わるため、
+      改善が見られても動きだけを原因と断定しない。
+    </p>
+    <table>
+      <caption>
+        顔を大きく描く4件の追加比較。各1回、seed 0。時間はCLI起動から終了まで。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">時間</th>
+          <th scope="col">顔と動作の目視評価</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">静止・512角</th>
+          <td>15.03秒</td>
+          <td>両者の目・鼻・口が分離する。外見の細部まで正確とはしない。</td>
+        </tr>
+        <tr>
+          <th scope="row">戦闘・512角</th>
+          <td>15.25秒</td>
+          <td>
+            顔は元の全身戦闘例より整う。一方、腕・拳の接続が不自然で、動作は接近戦へ簡略化される。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">静止・2048角</th>
+          <td>104.87秒</td>
+          <td>
+            目・鼻・口と輪郭が明瞭。顔中心の構図になり、人物同士の比率や原作再現の完全性は保証しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">戦闘・2048角</th>
+          <td>111.30秒</td>
+          <td>
+            両者の顔が明瞭になるが、パンチと防御は指定どおりではなく、腕・手の形状にも問題が残る。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      512角の静止・戦闘例でも顔の形状が整うため、低解像度だけでも、戦闘という題材だけでも説明できない。
+      顔を大きく見せ、線と塗りを単純化し、遮蔽を避ける入力は緩和策になった。
+      ただし元の要求にある激しい全身戦闘から構図が変わっており、元要求の顔品質問題を解決したとは扱わない。
+      前回確認した英語化の効果は場面追従・文字混入に限定し、顔・動作・手の品質を含む全体の受入成功とは区別する。
+      4件とも正常終了、常駐7 processのPIDとstartTicksを保持、swap-out増分0。
+    </p>
+    <p>追加証跡：<code>/srv/ai/data/benchmarks/image-face-audit-20261115/</code>。本番設定は変更していない。</p>
+    <p>
+      VAE設定も再確認した。現行nativeログは256×256 pixelのdecode tileを使用している。 上流issue
+      2310で報告された別サイズtileによる格子状ノイズの条件ではなく、
+      その動画モデルの報告を今回の顔形状の歪みの原因とは扱わない。
+      参考：<code>https://github.com/leejet/stable-diffusion.cpp/issues/2310</code>。 FP16対FP32 VAE、Q4
+      encoder対高精度encoder、別backendの数値一致は比較していないため、
+      推論実装や量子化の影響を完全に除外したわけではない。
+    </p>
+  </section>
+  <section id="editor-ui-text">
+    <h2>文字の多いテキストエディタUIの追加生成</h2>
+    <p>
+      利用者の追加依頼で、同じローカルH3 Q8による文字の多いUI画像を生成した。 2048×1536、seed
+      0、Euler・6 steps・CFG 1・同じPDD schedule。
+      英語で画面構成を指定し、日本語のメニュー・説明文・Markdown本文と英語のTypeScriptコードを含めた。
+      ファイル一覧、編集欄、プレビュー、出力欄を持つ単一画面を対象とする。
+    </p>
+    <p>
+      これは隔離CLIによる描画試験であり、実際に動作するエディタやHTML画面の実装ではない。
+      公開APIと同じ重み・エンジン・sampling設定を使用するが、公開API上限1280pxを変更せずに直接生成する。
+      2048×1536は約3.15MPであり、公式既定の最小生成面積4MP相当には届かない。
+      文字の正確性は生成後の実画像を目視で評価し、指定文字を正しく描けたと推定しない。
+      証跡は<code>/srv/ai/data/benchmarks/image-editor-ui-20261115/</code>。
+    </p>
+    <p>
+      98.12秒で正常終了。ファイル一覧、編集欄、プレビュー、出力欄の配置と多量の文字は描画された。
+      日本語本文には読める箇所が多いが、一部の漢字・単語は変形や置換を含む。
+      行番号は飛び・重複・逆転があり、TypeScriptの識別子や構文、左右のsourceとpreviewの内容も一致しない。
+      したがってUIの構成案としての描画成功と、文字の逐語的再現・実行可能コードの再現は区別する。
+      常駐processを保持し、swap-out増分0。本番設定変更・配備は行っていない。
+      生成画像は証跡ディレクトリ内の<code>editor-dense-text-2048x1536/image.png</code>。
+    </p>
+  </section>
+  <section id="recommendation">
+    <h2>改善の優先順位と未検証事項</h2>
+    <p>
+      場面追従の改善候補は日本語の意図を保った英語captionへの変換。顔品質まで解決する保証はない。
+      まず翻訳を行い、画風や構図の詳細化は利用者の意図を変えない範囲に限定する。
+      生成履歴には元の依頼と変換後の実効promptを両方保存する。
+      第二候補はモデル別の内部最小生成面積を設け、公開出力寸法へ縮小すること。
+      2048角は遅くなるため、品質と待ち時間を実測して選ぶ。
+    </p>
+    <p>
+      顔の安定性は別の受入基準とする。顔を大きくする構図変更を利用者の意図に反して自動適用しない。
+      元の動的な構図を保った複数seedでの顔・手・接触の再現性、別モデルとの比較、
+      参照実装と現行量子化backendの比較は未実施。これらなしに、モデル交換が不要とも、
+      モデルの限界で修正不能とも結論しない。
+    </p>
+    <p>
+      これは改善案であり、変換用LLMやPEの追加導入、既定解像度・上限・API契約の変更は実施していない。
+      同一題材・seedの少数比較から全題材の品質、日本語全般、encoder量子化の影響は確定しない。
+      公開能力・mapping・lifecycleを変更しない調査のため、正本Pageの能力一覧は変更していない。 SAAA
+      worktreeは3ファイルに未コミット変更があったためpullや実装参照を行わず、LARMで受信・保存された事実を根拠とする。
+    </p>
+  </section>
+  <section id="evidence">
+    <h2>証跡と一次資料</h2>
+    <p>
+      外部証跡は<code>/srv/ai/data/benchmarks/image-quality-audit-20261115/</code>。
+      plan.json、original-record.json、catalog.json、Hubのrevision／LFS metadata、GitHub比較、
+      各caseのenvironment.json・engine.log・samples.jsonl・result.json・image.pngを保存する。
+      ログ、生成画像、モデル、バイナリはsource repositoryへ追加しない。
+    </p>
+    <ul>
+      <li>公式モデルカード：<code>https://huggingface.co/MiniMaxAI/MiniMax-H3-Image</code>。</li>
+      <li>公式PDD設定：<code>https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/resolve/5f90473023975e6271b0ed1dd84c4e88e4bbc6d3/pdd_config.json</code>。</li>
+      <li>採用量子化配布元：<code>https://huggingface.co/AtomicChat/MiniMax-H3-Image-GGUF</code>。</li>
+      <li>エンジンrelease：<code>https://github.com/leejet/stable-diffusion.cpp/releases/tag/master-1104-5dcfa79</code>。</li>
+      <li>
+        現行契約：<a href="./h3-primary-qwen-secondary-image-service-2026-11-13.html"
+          >H3プライマリ・Qwenセカンダリ</a
+        >。
+      </li>
+      <li>
+        先行実測：<a href="./minimax-h3-image-vs-qwen21-turbo-2026-11-12.html"
+          >量子化・画質・メモリ・速度比較</a
+        >。
+      </li>
+    </ul>
+  </section>
+</article>

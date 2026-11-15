@@ -1,0 +1,86 @@
+<article lang="ja">
+  <h1>H3画像生成の入力整形と内部高解像度化</h1>
+  <p>
+    <time>2026-11-15</time> JST。利用者から本番更新の指示を受け、H3 Q8_0を継続しながら、
+    日本語の依頼を英語描写へ整える処理と内部生成解像度を改善する。
+    <a href="./image-quality-audit-2026-11-15.html">生成品質の比較調査</a>が根拠である。
+    顔・文字・複雑な動作の正確性を保証する変更ではない。
+  </p>
+  <section id="contract">
+    <h2>利用者から見える動作</h2>
+    <ul>
+      <li>入口は引き続きPOST /v1/images/generations。model省略はH3、明示Qwenはセカンダリ。</li>
+      <li>出力寸法は各辺100〜2048、整数。省略時512角、seed 0、WebP。PNGも選択できる。</li>
+      <li>H3の日本語等の依頼は英語描写へ変換する。詳細な英語captionは変更せず使用する。</li>
+      <li>
+        引用符内の文字とコードブロックは変換前に退避し、変換後に元の文字列へ戻す。欠落・重複・不明placeholderは生成前に拒否する。
+      </li>
+      <li>
+        H3の内部生成は約4MPを目標に拡大するが、最大辺2048と64刻みを優先する。横長・縦長では4MP未満になり得る。
+      </li>
+      <li>
+        512角の要求は2048角で生成して512角へ縮小する。2048×1536の要求はその寸法で生成する。指定出力サイズは変更しない。
+      </li>
+      <li>
+        H3は6 steps・CFG 1・Euler・固定PDD sigmaを維持。Qwenは8
+        steps・従来の32刻み整列を維持し、入力整形と最小面積拡大を適用しない。
+      </li>
+    </ul>
+    <p>
+      引用文字を含む詳細な英語UI
+      captionを不要に書き直さないため、文字のうち非ASCIIのalphabetic文字が25%超の場合だけ変換する。
+      この判定は言語同定の保証ではない。翻訳が英語主体でない場合、JSON不正、出力打切り、制限時間超過では画像生成を失敗させる。
+      元の日本語へ暗黙に戻して生成したり、別画像モデルへ切り替えたりしない。
+    </p>
+  </section>
+  <section id="backend">
+    <h2>内部の実行と保存</h2>
+    <p>
+      入力整形はimage-models.jsonで明示設定した既存Qwen3.5-2B
+      Q4_K_Mとllama-serverをCPUだけで一時実行する。
+      同じ重みを利用する他Providerとは別processであり、会話Profileの選択・モデル・KVに触れない。
+      loopbackの一時port、context 32768、8 threads、reasoning off、temperature
+      0、最大3072出力tokens。
+      整形用processは返答後に終了してからH3推論へ進む。新たな公開portや常駐サービスは作らない。
+      診断logはprivateな一時directoryへ書き、サービスjournalへpromptを流さない。
+    </p>
+    <dl>
+      <dt>整形用model</dt>
+      <dd><code>/srv/ai/models/qwen35-decision/Qwen3.5-2B-Q4_K_M.gguf</code>。</dd>
+      <dt>model SHA-256</dt>
+      <dd><code>aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223</code>。今回実ファイルを照合。</dd>
+      <dt>整形用engine revision</dt>
+      <dd><code>cb300598d5f90189cb69d2702f4930aaf99d32a2</code>。</dd>
+      <dt>時間と資源</dt>
+      <dd>
+        整形最大120秒、生成全体のworker期限850秒、Control期限900秒。起動前48GiB・生成中16GiBの既存メモリ条件を継続。
+      </dd>
+    </dl>
+    <p>
+      SQLite履歴のrequest.promptは元の依頼を保持し、inference.promptとwidth／heightは実効promptと内部寸法を記録する。
+      変換した場合はruntimeにpromptPreparationModelFile、promptPreparationModelSha256、promptPreparationEngineRevisionを追加する。
+      追加フィールドは任意で、旧履歴も読める。artifactのwidth／heightは指定した出力寸法であり、内部寸法とは区別する。
+      保存後のworker停止、media排他、停止後の画像・履歴取得は従来どおり。
+    </p>
+  </section>
+  <section id="verification">
+    <h2>検証と配備状態</h2>
+    <p>
+      入力整形のCPU実行・英語の維持・引用文字の復元・不完全応答とplaceholder異常の拒否、
+      内部寸法の上限・縦横比・出力寸法維持、元requestと実効値の別保存、変換失敗時に画像を送信しないことを試験する。
+      標準checkには画像router・CLI・入力整形の依存なしPython試験を追加し、
+      Pillowを使う保存試験は既存画像runtime環境で別途実行する。
+      本番配備と公開APIの実生成受入は、この段階では未完了。
+    </p>
+    <p>
+      配備基準は現在のrelease <code>759be202322a7332a1c41a4d9b24df6b6dbaec93</code>。
+      画像変更だけを適用した候補を作り、署名付きbuilderのinstall・audit・check・coverage・production
+      auditと、 root
+      activatorのhealth・契約検査を通す。既存のllama-swap設定の内容とinodeを保持し、会話モデルを再起動しないことを確認する。
+      完了後に配備revision、catalog revision、受入画像IDを記録し、正本Pagesを更新する。
+    </p>
+    <p>
+      証跡は<code>/srv/ai/data/benchmarks/image-production-update-20261115/</code>。画像・モデル・log・認証情報はrepositoryへ保存しない。
+    </p>
+  </section>
+</article>
