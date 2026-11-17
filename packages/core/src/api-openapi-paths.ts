@@ -405,8 +405,9 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
           ...(operationId === "getDoclingLibrary" ? [
             { name: "namespace", in: "query", required: true, schema: { type: "string" } },
             { name: "path", in: "query", schema: { type: "string", default: "" }, description: "Exact folder path; empty string means namespace root" },
+            { name: "sort", in: "query", schema: { type: "string", enum: ["id-asc", "updated-desc"], default: "id-asc" }, description: "Sort all direct children before pagination. updated-desc sorts persisted updatedAt descending, ties by ID ascending, missing dates last. Discover capabilities.updatedAt=true and librarySort containing updated-desc. Unknown sort is 400 invalid_sort." },
             { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 100 } },
-            { name: "cursor", in: "query", schema: { type: "string", pattern: "^(wiki|folder)-[a-f0-9]{32}$" } },
+            { name: "cursor", in: "query", schema: { type: "string", pattern: "^(wiki|folder)-[a-f0-9]{32}$" }, description: "Pass nextCursor unchanged with the same namespace, path and sort. In updated-desc mode it anchors the position in the full sorted list, not an ID range. Missing anchor is 400 invalid_cursor. No snapshot across concurrent changes; restart if etag changes." },
           ] : []),
           ...(operationId === "listDoclingDocuments" ? [
             { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 100 } },
@@ -417,7 +418,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       responses: {
         ...Object.fromEntries(SUCCESS_STATUSES_BY_OPERATION[operationId].map((status) => [status, success])),
         ...(path.startsWith("/v1/docling/") ? Object.fromEntries([
-          ["400", "invalid_input, invalid_id, invalid_path, body_not_allowed or overlapping_selection"],
+          ["400", "invalid_input, invalid_id, invalid_path, invalid_pagination, invalid_sort, invalid_cursor, body_not_allowed or overlapping_selection"],
           ["401", "unauthorized"], ["403", "service_not_allowed or namespace_not_allowed"],
           ["404", "not_found (new mutations/folders); existing document GET/PUT retains document_not_found"],
           ["409", "path_exists, invalid_destination, folder_not_empty or unsupported_items"],

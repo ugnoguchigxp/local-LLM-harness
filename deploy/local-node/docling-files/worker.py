@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 import time
 from file_catalog import Catalog
-from file_library import Library
+from file_library import Library, updated_at
 
 MAX_REQUEST = 20 * 1024 * 1024
 MAX_CONTENT = 8 * 1024 * 1024
@@ -123,12 +123,13 @@ class Documents:
                  "markdownSha256": digest(raw.encode("utf-8")),
                  "recoverySha256": digest(recovery.encode("utf-8")),
                  "contentDigest": content_digest(raw, recovery)}
+        value.update(updated_at(record))
         if full:
             value.update(markdown=raw, recovery=recovery)
         return value
 
     def execute(self, method, sid=None, value=None, match=None, none_match=None, after="", limit=100,
-                resource="documents", namespace=None, path="", recursive=False):
+                resource="documents", namespace=None, path="", recursive=False, sort="id-asc"):
         self.guard()
         if resource == "documents" and sid is not None and not ID.fullmatch(sid):
             raise Failure("invalid_document_id", 400)
@@ -149,7 +150,7 @@ class Documents:
             if resource != "documents" or method not in {"GET", "PUT"}:
                 library = Library(self, self.catalog, records)
                 if resource == "library":
-                    return library.snapshot(namespace, path, after, limit)
+                    return library.snapshot(namespace, path, after, limit, sort)
                 if resource == "operations":
                     return library.operate(value, match, none_match)
                 if resource == "folders" and method == "GET":
@@ -218,7 +219,8 @@ class Documents:
             metadata = {**previous_metadata, RECOVERY_KEY: recovery}
             source.update(title=title, revision=digest(raw.encode("utf-8")),
                           metadata=json.dumps(metadata, ensure_ascii=False), updated=time.time())
-            staged = self.files.stage(source, raw, previous)
+            library = Library(self, self.catalog, records)
+            staged = {**self.files.stage(source, raw, previous), "updated": source["updated"]}
             target = self.files.target(staged["key"])
             # WikiFiles.stage writes immutable bytes; make the bytes AND all new
             # directory entries durable before the manifest can refer to them.
@@ -228,11 +230,7 @@ class Documents:
                 if directory == self.data:
                     break
             records[sid] = staged
-            self.files.publish(records)
-            # Also handles deployed versions whose publish lacks directory fsync.
-            sync_file(self.files.manifest)
-            sync_directory(self.files.manifest.parent)
-            sync_directory(self.files.root)
+            library.commit()
             confirmed = self.files.load()
             if confirmed != records:
                 raise Failure("save_outcome_unknown", 503)
@@ -270,13 +268,15 @@ class Handler(BaseHTTPRequestHandler):
             if len(raw) != int(length):
                 raise Failure("incomplete_request", 400)
             request = json.loads(raw.decode("utf-8"))
-            if not isinstance(request, dict) or set(request) - {"method", "sid", "value", "match", "none_match", "after", "limit", "resource", "namespace", "path", "recursive"}:
+            if not isinstance(request, dict) or set(request) - {"method", "sid", "value", "match", "none_match", "after", "limit", "resource", "namespace", "path", "recursive", "sort"}:
                 raise Failure("invalid_input", 400)
             method = request.get("method")
             unknown = "save_outcome_unknown" if method == "PUT" else "delete_outcome_unknown" if method == "DELETE" else "storage_unavailable" if method == "GET" else "operation_outcome_unknown"
             result = {"error": {"code": unknown}}
             limit = request.get("limit", 100)
             after = request.get("after", "")
+            if request.get("sort", "id-asc") not in ("id-asc", "updated-desc"):
+                raise Failure("invalid_sort", 400)
             if type(limit) is not int or not 1 <= limit <= 100 or not isinstance(after, str) or (after and not re.fullmatch(r"(?:wiki|folder)-[a-f0-9]{32}", after)) or type(request.get("recursive", False)) is not bool:
                 raise Failure("invalid_input", 400)
             status, result = self.server.documents.execute(**request)

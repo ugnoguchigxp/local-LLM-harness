@@ -1,13 +1,11 @@
 <article lang="ja">
   <h1>Docling文書ライブラリAPI拡張</h1>
   <p>
-    <time>2026-11-07</time
-    >。Markdown文書の日常管理として、削除、名前変更・移動・コピー、空フォルダーの作成・一覧・移動・コピー・削除、複数選択での移動・コピー・一括削除を追加する。実装・固定試験済み、本番未配備。既存の<a
+    <time>2026-11-17</time
+    >更新。Markdown文書の日常管理として、削除、名前変更・移動・コピー、空フォルダーの作成・一覧・移動・コピー・削除、複数選択での移動・コピー・一括削除を提供する。これらの拡張は2026年11月7日に実装・隔離検証し、11月17日に配備資産内の実装を照合した。今回追加した最終更新日時と直下全体の日時降順ソートは実装・隔離検証済みで、本番未配備。既存の<a
       href="./docling-files-api.html"
       >GET/PUT契約</a
-    >と
-    <code>larm.docling-files.v1</code>
-    を維持する。Eumenesの現行capabilities検証はGET/PUT限定のため、呼出側を先に対応させてから通常の承認・配備手順を実施する。
+    >と<code>larm.docling-files.v1</code>を維持する。consumerはcapabilitiesの個別機能を確認して利用する。
   </p>
   <section id="boundary">
     <h2>対象と保存正本</h2>
@@ -129,7 +127,56 @@ HTTP/1.1 200 OK
       libraryのentriesは直下の文書とフォルダーを、それぞれ
       <code>kind: "document"</code> と
       <code>kind: "folder"</code>
-      を付けて返す。文書は本文・recoveryを含まないSummary。ID昇順、limitは1〜100、cursorには前頁のnextCursorをそのまま渡す。ページ間で固定されたsnapshotではない。取得中にetagが変わった場合は一覧を更新してから一括操作を判断する。rootそのものは移動・削除対象にしない。
+      を付けて返す。文書は本文・recoveryを含まないSummary。sort省略時はID昇順、limitは1〜100、cursorには前頁のnextCursorをそのまま渡す。ページ間で固定されたsnapshotではない。取得中にetagが変わった場合は一覧を更新してから一括操作を判断する。rootそのものは移動・削除対象にしない。
+    </p>
+  </section>
+  <section id="updated-at-sort">
+    <h2>最終更新日時とフォルダー全体の並べ替え</h2>
+    <p>
+      <time>2026-11-17</time
+      >の追加実装。文書一覧・文書取得・保存応答と、階層一覧の文書行・フォルダー行、フォルダー取得応答は、信頼できる保存済み日時がある場合にupdatedAtを返す。形式はタイムゾーン付きISO
+      8601文字列で、実装はUTCのZ、例は2026-11-17T03:00:00.000000Z。欠落・不正・非有限・非正の時刻は省略し、nullや空文字列、GET時刻、ファイルmtime、配備時刻で代用しない。既存文書のnative
+      updatedはUnix秒として変換する。既存フォルダーや自動認識した親に確定日時がなければ省略し、初回GETで永続化しない。
+    </p>
+    <p>
+      文書の作成・本文やrecoveryの保存・title変更・名前変更・移動・コピーでは、その確定処理のupdatedを文書正本へ保存する。同じ内容のPUT保存も対象。フォルダーの作成・名前変更・移動・コピーに加え、配下の文書・子フォルダーの作成・保存・名前変更・移動・コピー・削除で、自身と影響する全祖先のupdatedを保存する。移動は元と先の祖先を更新し、フォルダー移動・コピーは配下の移動先・コピー先項目も更新する。コピー元と無関係なフォルダーは更新しない。削除した項目の日時は返さず、残る親を更新する。この方針はLARM文書APIの確定処理に適用し、Docling本体など他writerによる変更日時を推定しない。
+    </p>
+    <p>
+      文書PUTもフォルダーカタログと同じ原子的manifest-directory
+      exchangeで公開し、日時だけが先に確定する隙間を作らない。条件不成立や切替前の失敗では旧日時を保ち、切替後の応答喪失ではGETで確定済み日時を照合できる。GETは日時とETagを変更しない。
+    </p>
+    <pre><code>GET /v1/docling/library?namespace=eumenes&amp;path=notes&amp;sort=updated-desc&amp;limit=100</code></pre>
+    <p>
+      sortはid-ascまたはupdated-desc。省略時は従来のID昇順id-asc。updated-descはフォルダー直下全体の文書とフォルダーを混在でupdatedAt降順に並べ、同じ日時はID昇順、日時なしは末尾のID昇順にしてからページ分割する。フォルダー優先の並べ替えはしない。不明なsortや空文字列は400
+      invalid_sort。
+    </p>
+    <p>
+      nextCursorは従来と同じ最終行IDまたはnull。次ページにはnamespace・path・sortを維持し、nextCursorをcursorへそのまま渡す。updated-descでは全体のソート済み一覧でcursorのIDを探し、その直後から返す。IDの大小で範囲を絞らない。直下にないcursorは400
+      invalid_cursor。取得中に一覧が変化しなければ同日時・日時なしでも重複や欠落なく列挙できる。ページ間のsnapshotは固定しないため、etag変化やinvalid_cursorでは最初から読み直す。
+    </p>
+    <p>
+      認証付きGET
+      /v1/docling/capabilitiesのupdatedAtがtrue、かつlibrarySort配列にupdated-descが含まれることを対応判定に使う。contractVersionはlarm.docling-files.v1を維持し、versionだけで新機能対応を判断しない。新版はupdatedAt:trueとlibrarySort:[id-asc,
+      updated-desc]を広告する。consumerは旧capabilitiesでこれらが欠落していても接続を拒否せず、既存の表示へ戻す。updatedAt:trueでも個々の既存項目の日時は省略し得る。
+    </p>
+    <h3>2026年11月17日の検証対象</h3>
+    <p>
+      基点sourceと確認した配備releaseは0b89a00331f21ae5a39a95f646180db8b2fdd1f5、release
+      manifestのconfigRevisionは745b8555745d3284bfd8394d2c458b1322fa0306840030bf3f04db9e2d0bf2ba。Docling
+      releaseは0def63e62fb824f1162fbee447fab8b0fbb282db7a24692b0363c0acd951804a、既存file API
+      bundleは6dccefe31aeaf6017289f226fa3d8d6d113cd65870c3945b8c11e7f85c27cee2。今回の変更は専用作業ツリーの未配備sourceであり、稼働版の機能広告や本番保存受入とは区別する。
+    </p>
+    <p>
+      配備版Python
+      3.12・WikiFiles・共有lockを使った隔離データで、247直下項目、同日時180項目、より新しい40項目、日時なし27項目を検証。limit
+      1・7・100で期待した全順序に一致し、100件では100・100・47の3ページ、247個の異なるIDが欠落なく揃った。HTTP→LARM
+      route→Unix
+      socket→実WikiFilesでも同じ順序と先頭ページ、旧既定ID順、日時なし末尾を確認。全GET前後でwiki.jsonとフォルダーカタログのbytesが一致した。保存・title変更・文書とフォルダーの移動・コピー・削除、全祖先への反映、同内容PUT、旧データの省略、切替前障害・競合時の日時保持も検証済み。本番の利用者文書には検証書込みを行わない。
+    </p>
+    <p>
+      検証結果はbun run
+      check、docs:check:fixが成功、専用TypeScript試験8件（HTTP統合を含む）と配備版Pythonによる回帰試験40件が成功。通常の全体checkは配備Python未指定の統合試験をskipするため、専用試験を配備Python
+      3.12・site-packages指定で別途実行した。verify-index.pyも隔離データで成功し、保存・文書とフォルダーの移動・コピー・削除後の既存Store同期と全文検索chunkを確認した。これらのために本番Doclingを起動しない。概念Pageとモデル・Profile一覧Pageの文書サービス行にも、追加契約と未配備の区別を同期した。
     </p>
   </section>
   <section id="batch">
@@ -269,7 +316,9 @@ HTTP/1.1 200 OK
   "maxBatchItems": 100,
   "maxAffectedItems": 500,
   "maxCopyBytes": 20971520,
-  "folderCopyIds": "Descendant ID prefix + first 32 hex of sha256(ascii(newRootId + LF + sourceId))"
+  "folderCopyIds": "Descendant ID prefix + first 32 hex of sha256(ascii(newRootId + LF + sourceId))",
+  "updatedAt": true,
+  "librarySort": ["id-asc", "updated-desc"]
 }</code></pre>
     <p>
       一括選択100件、フォルダー配下を展開した文書・フォルダーの合計500件、コピーするMarkdownとrecoveryの合計20

@@ -35,6 +35,7 @@ export function registerDoclingDocumentRoutes(app: Hono, options: {
     libraryOperations: ["rename", "move", "copy", "delete", "recursive-delete"],
     maxBatchItems: 100, maxAffectedItems: 500, maxCopyBytes: DOCLING_REQUEST_BYTES,
     folderCopyIds: "Descendant ID prefix + first 32 hex of sha256(ascii(newRootId + LF + sourceId))",
+    updatedAt: true, librarySort: ["id-asc", "updated-desc"],
   }));
   const run = async (request: Parameters<DoclingFiles["execute"]>[0]) => {
     try {
@@ -112,12 +113,14 @@ export function registerDoclingDocumentRoutes(app: Hono, options: {
   app.delete(`${base}/:id`, c => mutation(c, "documents", "DELETE"));
   app.get("/v1/docling/library", c => {
     const after = c.req.query("cursor"), limit = c.req.query("limit");
+    const sort = c.req.query("sort") ?? "id-asc";
+    if (sort !== "id-asc" && sort !== "updated-desc") return c.json({ error: { code: "invalid_sort" } }, 400);
     if ((after !== undefined && !/^(?:wiki|folder)-[a-f0-9]{32}$/.test(after))
       || (limit !== undefined && (!/^\d{1,3}$/.test(limit) || +limit < 1 || +limit > 100))) {
       return c.json({ error: { code: "invalid_pagination" } }, 400);
     }
     return run({ method: "GET", resource: "library", namespace: c.req.query("namespace"),
-      path: c.req.query("path") ?? "", after, limit: limit === undefined ? 100 : +limit });
+      path: c.req.query("path") ?? "", after, limit: limit === undefined ? 100 : +limit, sort });
   });
   const folders = "/v1/docling/folders/:id";
   app.get(folders, c => run({ method: "GET", resource: "folders", sid: c.req.param("id") }));

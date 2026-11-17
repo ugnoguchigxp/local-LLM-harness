@@ -3,10 +3,12 @@ import { z } from "zod";
 export const doclingDocumentIdSchema = z.string().regex(/^wiki-[a-f0-9]{32}$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const etag = z.string().regex(/^"[a-f0-9]{64}"$/);
+const updatedAt = z.iso.datetime({ offset: true })
+  .describe("Persisted last modification time with timezone; omitted when unknown. GET never changes it.").optional();
 const content = z.string().max(8 * 1024 * 1024).describe("Opaque UTF-8 text, maximum 8 MiB in bytes; preserve all line endings and whitespace");
 export const doclingDocumentSummarySchema = z.object({
   id: doclingDocumentIdSchema, namespace: z.string(), path: z.string(), title: z.string(),
-  etag, markdownSha256: digest, recoverySha256: digest, contentDigest: digest,
+  etag, markdownSha256: digest, recoverySha256: digest, contentDigest: digest, updatedAt,
 }).strict();
 export const doclingDocumentSchema = doclingDocumentSummarySchema.extend({ markdown: z.string(), recovery: z.string() });
 export const doclingDocumentListSchema = z.object({
@@ -27,6 +29,7 @@ export const doclingFolderPatchSchema = z.object({ path: logicalPath }).strict()
 export const doclingFolderCopySchema = z.object({ id: doclingFolderIdSchema, path: logicalPath }).strict();
 export const doclingFolderSchema = z.object({
   id: doclingFolderIdSchema, namespace: z.string(), path: logicalPath, name: z.string(), etag,
+  updatedAt,
   documentCount: z.number().int().nonnegative(), folderCount: z.number().int().nonnegative(), hasUnsupportedEntries: z.boolean(),
 }).strict();
 export const doclingDeletedSchema = z.object({ id: z.union([doclingDocumentIdSchema, doclingFolderIdSchema]), deleted: z.literal(true) }).strict();
@@ -66,6 +69,7 @@ export const doclingFileCapabilitySchema = z.object({
   delete: z.string(), libraryPath: z.literal("/v1/docling/library"), foldersPath: z.literal("/v1/docling/folders"),
   operationsPath: z.literal("/v1/docling/operations"), libraryOperations: z.array(z.enum(["rename", "move", "copy", "delete", "recursive-delete"])),
   maxBatchItems: z.literal(100), maxAffectedItems: z.literal(500), maxCopyBytes: z.literal(20 * 1024 * 1024), folderCopyIds: z.string(),
+  updatedAt: z.literal(true).optional(), librarySort: z.array(z.enum(["id-asc", "updated-desc"])).optional(),
 }).strict();
 export type DoclingDocument = z.infer<typeof doclingDocumentSchema>;
 export type DoclingDocumentSummary = z.infer<typeof doclingDocumentSummarySchema>;

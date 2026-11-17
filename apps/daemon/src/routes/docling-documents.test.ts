@@ -78,6 +78,8 @@ test("capabilities advertise the extended library and unknown outcomes never rep
   const capability = doclingFileCapabilitySchema.parse(await (await app.request("/v1/docling/capabilities", { headers })).json());
   expect(capability.methods).toEqual(["GET", "PUT", "PATCH", "POST", "DELETE"]);
   expect(capability.maxBatchItems).toBe(100);
+  expect(capability.updatedAt).toBe(true);
+  expect(capability.librarySort).toEqual(["id-asc", "updated-desc"]);
   const etag = '"' + "a".repeat(64) + '"';
   for (const [method, path, body, code] of [
     ["DELETE", `${base}/${id}`, undefined, "delete_outcome_unknown"],
@@ -98,6 +100,14 @@ test("library and folder routes carry logical paths and conditions to the file-o
   const app = fixture(async request => { calls.push(request); return Response.json({ etag }); });
   expect((await app.request("/v1/docling/library?namespace=eumenes&path=notes&limit=2", { headers })).headers.get("etag")).toBe(etag);
   expect(calls.at(-1)).toMatchObject({ resource: "library", namespace: "eumenes", path: "notes", limit: 2 });
+  expect(calls.at(-1)?.sort).toBe("id-asc");
+  expect((await app.request(`/v1/docling/library?namespace=eumenes&path=notes&sort=updated-desc&cursor=${id}`, { headers })).status).toBe(200);
+  expect(calls.at(-1)).toMatchObject({ sort: "updated-desc", after: id, path: "notes" });
+  const count = calls.length;
+  for (const query of ["sort=updated-asc", "sort=", "sort=updated-desc&limit=101", "sort=updated-desc&cursor=invalid"]) {
+    expect((await app.request(`/v1/docling/library?namespace=eumenes&${query}`, { headers })).status).toBe(400);
+  }
+  expect(calls.length).toBe(count);
   expect((await app.request(`/v1/docling/folders/${folder}`, { method: "PUT", headers: { ...headers, "if-none-match": "*" }, body: JSON.stringify({ namespace: "eumenes", path: "notes" }) })).status).toBe(200);
   expect(calls.at(-1)).toMatchObject({ resource: "folders", method: "PUT", sid: folder, none_match: "*" });
   expect((await app.request(`/v1/docling/folders/${folder}?recursive=true`, { method: "DELETE", headers: { ...headers, "if-match": etag } })).status).toBe(200);

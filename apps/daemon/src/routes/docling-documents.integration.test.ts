@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DoclingFileSocket } from "@larm/backends";
 import { registerDoclingDocumentRoutes } from "./docling-documents";
-import { doclingLibrarySchema, doclingFolderSchema, doclingDeletedSchema } from "@larm/core";
+import { doclingLibrarySchema, doclingFolderSchema, doclingDeletedSchema, doclingDocumentSchema, doclingDocumentListSchema } from "@larm/core";
 
 const python = process.env.LARM_DOCLING_TEST_PYTHON, release = process.env.LARM_DOCLING_TEST_RELEASE;
 test.skipIf(!python || !release)("real HTTP -> LARM routes -> Unix socket -> deployed WikiFiles roundtrip", async () => {
@@ -36,6 +36,7 @@ test.skipIf(!python || !release)("real HTTP -> LARM routes -> Unix socket -> dep
     expect(created.status).toBe(201);
     const etag = created.headers.get("etag")!;
     const saved = await created.json() as typeof value & { id: string; etag: string; contentDigest: string };
+    expect(doclingDocumentSchema.parse(saved).updatedAt).toMatch(/Z$/);
     expect(saved).toMatchObject({ ...value, id });
     expect(await (await fetch(`${base}/${id}`, { headers })).json()).toEqual(saved);
     const replacements = await Promise.all(["一\r\n", "二\r\n"].map(markdown => fetch(`${base}/${id}`, {
@@ -49,6 +50,7 @@ test.skipIf(!python || !release)("real HTTP -> LARM routes -> Unix socket -> dep
     const cryptoDigest = (value: string) => new Bun.CryptoHasher("sha256").update(value).digest("hex");
     expect(updated.contentDigest).toBe(cryptoDigest(cryptoDigest(updated.markdown) + "\n" + cryptoDigest(updated.recovery)));
     const listed = await (await fetch(base, { headers })).json() as { namespaces: string[]; documents: { id: string }[] };
+    expect(doclingDocumentListSchema.parse(listed).documents[0]?.updatedAt).toBe(doclingDocumentSchema.parse(updated).updatedAt);
     expect(listed.namespaces).toEqual(["eumenes"]);
     expect(listed.documents.map(d => d.id)).toEqual([id]);
     const copyId = "wiki-" + "d".repeat(32), folderId = "folder-" + "a".repeat(32);
@@ -84,6 +86,53 @@ test.skipIf(!python || !release)("real HTTP -> LARM routes -> Unix socket -> dep
     expect([...new Bun.Glob("wiki/revisions/**/*").scanSync({ cwd: join(data, "content"), onlyFiles: true })].length).toBe(1); // obsolete PUT revision, never independently collected
     expect([...new Bun.Glob("**/*.sqlite*").scanSync(data)]).toEqual([]);
     expect((await readFile(`/proc/${worker.pid}/task/${worker.pid}/children`, "utf8")).trim()).toBe("");
+    // Seed 247 direct children in one disposable catalog publication using the
+    // deployed serializer. A 180-item timestamp tie crosses a page boundary.
+    const seed = Bun.spawn([python!, "-c", `
+from pathlib import Path
+import sys
+from docling_desk.knowledge.files import WikiFiles
+from file_catalog import Catalog
+files = WikiFiles(Path(sys.argv[1]))
+records, folders = {}, {"folder-" + "f" * 32: {"namespace": "eumenes", "path": "large"}}
+for i in range(247):
+    kind = "folder" if i % 12 == 0 else "wiki"
+    sid = kind + "-" + format(i, "032x")
+    source = {"namespace": "eumenes", "path": "large/" + str(i) + (".md" if kind == "wiki" else "")}
+    if i < 220:
+        source["updated"] = 1700000000 + (100 if i >= 180 else 0)
+    if kind == "folder":
+        folders[sid] = source
+    else:
+        records[sid] = files.stage({**source, "id": sid, "title": "fixture", "revision": "fixture", "metadata": "{}", "deleted": 0, "kind": "wiki"}, "fixture")
+Catalog(files).commit(records, folders)
+`, data], { env: { ...env, PYTHONPATH: `${resolve("deploy/local-node/docling-files")}:${env.PYTHONPATH}` }, stdout: "pipe", stderr: "pipe" });
+    expect(await seed.exited).toBe(0);
+    const manifestPaths = ["wiki.json", "docling-files-folders.json"].map(name => join(data, "content/manifests", name));
+    const before = await Promise.all(manifestPaths.map(path => readFile(path, "utf8")));
+    const groups: string[][] = [[], [], []];
+    for (let i = 0; i < 247; i++) groups[i < 180 ? 1 : i < 220 ? 0 : 2]!.push(`${i % 12 === 0 ? "folder" : "wiki"}-${i.toString(16).padStart(32, "0")}`);
+    const expected = groups.flatMap(group => group.sort());
+    let cursor: string | null = null;
+    const ids: string[] = [], sizes: number[] = [];
+    do {
+      const query = new URLSearchParams({ namespace: "eumenes", path: "large", sort: "updated-desc", limit: "100" });
+      if (cursor) query.set("cursor", cursor);
+      const response = await fetch(`${library}?${query}`, { headers });
+      expect(response.status).toBe(200);
+      const page = doclingLibrarySchema.parse(await response.json());
+      ids.push(...page.entries.map(entry => entry.id)); sizes.push(page.entries.length);
+      cursor = page.nextCursor;
+    } while (cursor);
+    expect(ids).toEqual(expected);
+    expect(sizes).toEqual([100, 100, 47]);
+    expect(new Set(ids).size).toBe(247);
+    const defaultPage = doclingLibrarySchema.parse(await (await fetch(`${library}?namespace=eumenes&path=large`, { headers })).json());
+    expect(defaultPage.entries.map(entry => entry.id)).toEqual([...expected].sort().slice(0, 100));
+    const unknown = doclingLibrarySchema.parse(await (await fetch(`${library}?namespace=eumenes&path=large&sort=updated-desc&cursor=${expected[219]}`, { headers })).json());
+    expect(unknown.entries).toHaveLength(27);
+    expect(unknown.entries.every(entry => entry.updatedAt === undefined)).toBe(true);
+    expect(await Promise.all(manifestPaths.map(path => readFile(path, "utf8")))).toEqual(before);
   } finally {
     await server.stop(true); worker.kill(); await worker.exited;
     expect(await new Response(worker.stdout).text()).toBe("");

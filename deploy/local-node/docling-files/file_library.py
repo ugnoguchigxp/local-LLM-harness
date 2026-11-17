@@ -1,7 +1,9 @@
 """Scoped Markdown library operations; callers hold Docling's common write lock."""
 from copy import deepcopy
+from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import re
 import time
 from file_catalog import sync_file, sync_directory
@@ -10,6 +12,20 @@ FOLDER_ID = re.compile(r"folder-[a-f0-9]{32}\Z")
 DOCUMENT_ID = re.compile(r"wiki-[a-f0-9]{32}\Z")
 STRONG_ETAG = re.compile(r'"[a-f0-9]{64}"\Z')
 MAX_ITEMS, MAX_AFFECTED, MAX_COPY_BYTES = 100, 500, 20 * 1024 * 1024
+
+
+def updated_at(record):
+    """Only a persisted Unix timestamp is evidence; never use file mtime/now."""
+    value = record.get("updated")
+    if type(value) not in (int, float):
+        return {}
+    try:
+        if not math.isfinite(value) or value <= 0:
+            return {}
+        stamp = datetime.fromtimestamp(value, timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return {}
+    return {"updatedAt": stamp.isoformat(timespec="microseconds").replace("+00:00", "Z")}
 
 
 def fingerprint(value):
@@ -32,11 +48,14 @@ class Library:
         self.explicit = catalog.folders()
         self.folders = deepcopy(self.explicit)
         for fid, folder in self.folders.items():
-            if not FOLDER_ID.fullmatch(fid) or set(folder) != {"namespace", "path"}:
+            if (not FOLDER_ID.fullmatch(fid) or not {"namespace", "path"} <= set(folder)
+                    or set(folder) - {"namespace", "path", "updated"}):
                 self.fail("invalid_folder_catalog", 503)
             self.path(folder["path"])
         self.derive()
         self.validate()
+        self.before_records = deepcopy(records)
+        self.before_folders = deepcopy(self.folders)
 
     def fail(self, code, status):
         raise self.docs.failure(code, status)
@@ -139,17 +158,20 @@ class Library:
     def describe_folder(self, fid):
         folder = self.folder(fid)
         records, folders = self.descendants(folder)
-        return {"id": fid, **folder, "name": folder["path"].rsplit("/", 1)[-1],
+        return {"id": fid, "namespace": folder["namespace"], "path": folder["path"], **updated_at(folder),
+                "name": folder["path"].rsplit("/", 1)[-1],
                 "etag": fingerprint({"records": records, "folders": folders}),
                 "documentCount": sum(self.docs.visible(r) for r in records.values()),
                 "folderCount": len(folders) - 1,
                 "hasUnsupportedEntries": any(not self.docs.visible(r) for r in records.values())}
 
-    def snapshot(self, namespace, path="", after="", limit=100):
+    def snapshot(self, namespace, path="", after="", limit=100, sort="id-asc"):
         self.namespace(namespace)
+        if sort not in {"id-asc", "updated-desc"}:
+            self.fail("invalid_sort", 400)
         if path:
             self.path(path)
-            if not any(f == {"namespace": namespace, "path": path} for f in self.folders.values()):
+            if not any(f["namespace"] == namespace and f["path"] == path for f in self.folders.values()):
                 self.fail("not_found", 404)
         entries = []
         for fid, folder in self.folders.items():
@@ -158,7 +180,18 @@ class Library:
         for sid, record in self.records.items():
             if self.docs.visible(record) and record["namespace"] == namespace and record["path"].rpartition("/")[0] == path:
                 entries.append({"kind": "document", **self.docs.describe(record)})
-        entries = sorted((e for e in entries if e["id"] > after), key=lambda e: e["id"])
+        entries.sort(key=lambda e: e["id"])
+        if sort == "updated-desc":
+            # Canonical UTC strings have fixed precision. Stable sorting keeps
+            # equal timestamps (and missing timestamps) in ascending ID order.
+            entries.sort(key=lambda e: e.get("updatedAt", ""), reverse=True)
+            if after:
+                anchor = next((i for i, entry in enumerate(entries) if entry["id"] == after), None)
+                if anchor is None:
+                    self.fail("invalid_cursor", 400)
+                entries = entries[anchor + 1:]
+        else:
+            entries = [e for e in entries if e["id"] > after]
         page = entries[:limit]
         return 200, {"namespace": namespace, "path": path, "etag": self.etag(namespace), "entries": page,
                      "nextCursor": page[-1]["id"] if len(entries) > limit else None}
@@ -183,10 +216,28 @@ class Library:
         # Persist inferred parents as well, so their IDs survive subsequent moves.
         self.derive()
         self.validate()
+        # A folder reflects committed changes anywhere in its subtree,
+        # including both locations of a move and the last child's deletion.
+        # Derivation during GET remains in memory and never assigns a date.
+        locations = set()
+        for before, after in ((self.before_records, self.records), (self.before_folders, self.folders)):
+            for sid in before.keys() | after.keys():
+                if before.get(sid) != after.get(sid):
+                    for record in (before.get(sid), after.get(sid)):
+                        if record is not None:
+                            locations.add((record["namespace"], record["path"]))
+        now = time.time()
+        for fid, folder in self.folders.items():
+            if fid not in self.before_folders or any(ns == folder["namespace"] and below(path, folder["path"])
+                                                   for ns, path in locations):
+                folder["updated"] = now
         self.catalog.commit(self.records, self.folders, deleted_keys)
 
     def stage(self, source, raw, previous=None):
         record = self.docs.files.stage(source, raw, previous)
+        # Native WikiFiles elides updated-only changes. An accepted save still
+        # persists its commit time, including an identical content save.
+        record = {**record, "updated": source["updated"]}
         target = self.docs.files.target(record["key"])
         sync_file(target)
         for directory in (target.parent, *target.parent.parents):

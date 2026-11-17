@@ -4,6 +4,7 @@ export type DoclingFileRequest = {
   match?: string; none_match?: string; after?: string; limit?: number;
   resource?: "documents" | "folders" | "library" | "operations";
   namespace?: string; path?: string; recursive?: boolean;
+  sort?: "id-asc" | "updated-desc";
 };
 export interface DoclingFiles {
   execute(request: DoclingFileRequest): Promise<Response>;
