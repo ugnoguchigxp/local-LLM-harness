@@ -46,7 +46,11 @@ class WorkQueue:
                     continue
                 self.active = 1
                 started = time.monotonic()
-                vectors = await asyncio.to_thread(self.engine.embed, body.texts, body.type)
+                vectors = []
+                for text in body.texts:
+                    if future.cancelled():
+                        break
+                    vectors.extend(await asyncio.to_thread(self.engine.embed, [text], body.type))
                 if not future.done():
                     future.set_result({"embeddings": vectors, "dimension": DIMENSION, "count": len(vectors),
                                        "type": body.type, "normalize": True,

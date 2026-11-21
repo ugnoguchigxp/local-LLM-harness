@@ -136,7 +136,10 @@ bun run smoke:embedding</code></pre>
       2026-11-21 JST、短文、英語、Unicode・改行、長文、8192 tokenへの切り詰め、batchのpaddingと
       単件実行をquery・passage両方で確認した。元のPyTorch出力とONNX出力の最大絶対誤差は
       0.000001073以下。Providerの起動、512次元とL2 norm、checksum不一致の拒否、priorityと
-      取消済み要求、timeout後の実行枠保持を試験した。ContextStillの既存5000スキルとの数値比較は未実施。
+      取消済み要求、timeout後の実行枠保持を試験した。ContextStillの既存5000スキルとの数値比較は未実施。内部HTTP
+      APIで質問1件31.349ms、文書3件37.389ms、対応文書のcosine 0.9362を確認した。8192
+      tokenの単件APIは19.962秒、user unitのMemoryPeakは12,135,510,016
+      bytes（約11.3GiB）だった。timeout・取消後は実行中の1件が終わるまで枠を保持し、残りのbatchを打ち切る。
     </p>
     <p>
       調査開始時のsource HEADは35ac977283a29e84cc806c8d0172c3fd53715456、稼働releaseは

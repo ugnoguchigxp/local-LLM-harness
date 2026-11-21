@@ -97,8 +97,11 @@ class QueueTest(unittest.IsolatedAsyncioTestCase):
     async def test_timeout_does_not_release_native_inference_slot(self):
         started, release = threading.Event(), threading.Event()
 
+        calls = []
+
         class FakeEngine:
             def embed(self, texts, kind):
+                calls.extend(texts)
                 started.set()
                 release.wait(2)
                 return [[1.0] + [0.0] * 511]
@@ -108,13 +111,15 @@ class QueueTest(unittest.IsolatedAsyncioTestCase):
         try:
             with patch("embedding_api.REQUEST_TIMEOUT", 0.03):
                 with self.assertRaises(HTTPException) as error:
-                    await queue.submit(body())
+                    await queue.submit(EmbedRequest(texts=["first", "must not execute"], type="passage",
+                                                   normalize=True, priority="normal"))
             self.assertEqual(error.exception.status_code, 504)
             self.assertTrue(started.is_set())
             self.assertEqual(queue.active, 1)
             release.set()
             await queue.queue.join()
             self.assertEqual(queue.active, 0)
+            self.assertEqual(calls, ["first"])
         finally:
             release.set()
             worker.cancel()
