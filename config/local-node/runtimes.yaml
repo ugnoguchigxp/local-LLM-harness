@@ -716,7 +716,7 @@ runtimes:
       class: preferred
       lifecycle: managed
       warm:
-        minInstances: 1
+        minInstances: 0
         idleTtlSeconds: 60
     resources:
       estimatedMemoryGB: 1
@@ -729,6 +729,53 @@ runtimes:
       healthPort: 44512
       healthPath: /health
       endpoint: http://127.0.0.1:44512
+  ruri-v3-130m:
+    artifacts:
+      - ruri-v3-130m
+    capability:
+      - embedding.ruri-v3-130m
+    protocol: larm.embedding.v1
+    embedding:
+      contractVersion: larm-embedding.v1
+      workload: embedding
+      model:
+        id: cl-nagoya/ruri-v3-130m
+        revision: e3114c6ee10dbab8b4b235fbc6dcf9dd4d5ac1a6
+        artifactDigest: d54a6f15699221b4683b5c121c8fc9ab54982fc8cbacb363d0f2b6aa1ebfdffb
+      dimension: 512
+      inputTypes:
+        - query
+        - passage
+      prefixes:
+        query: "検索クエリ: "
+        passage: "検索文書: "
+      normalization: l2
+      tokenization:
+        kind: sentencepiece-unigram
+        tokenizerDigest: 0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062
+        maxTokens: 8192
+        truncation: end
+        pooling: mean
+    backend: systemd
+    node: local-node
+    policy:
+      class: preferred
+      lifecycle: managed
+      warm:
+        minInstances: 1
+        idleTtlSeconds: 60
+    resources:
+      estimatedMemoryGB: 16
+      maxConcurrentAllocations: 8
+      maxConcurrentRequests: 1
+      maxQueuedRequests: 32
+      queueTimeoutMs: 30000
+    deployment:
+      service: larm-ruri-embedding.service
+      healthPort: 44513
+      healthPath: /health
+      endpoint: http://127.0.0.1:44513
+      scope: user
   laya-system-one:
     artifacts:
       - laya-multilingual

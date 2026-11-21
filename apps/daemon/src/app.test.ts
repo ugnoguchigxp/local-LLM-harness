@@ -322,7 +322,8 @@ function validSemanticWavResponse(): Response {
 }
 
 async function validAgentProviderSemanticResponse(input: string | URL | Request, init?: RequestInit): Promise<Response> {
-  const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
+  const url = new URL(input instanceof Request ? input.url : input.toString());
+  const path = url.pathname;
   if (path.endsWith("/tokenize")) return Response.json({ contractVersion: "llama-chat-token-count.v1", promptTokens: 20, textTokens: 20, imageTokens: 0, imageCount: 0, engineBuild: "fixture" });
   if (path.endsWith("/v1/chat/completions")) return validLlmSemanticProbeResponse(init);
   if (path.endsWith("/v1/audio/transcriptions")) return Response.json({ text: "" });
@@ -363,8 +364,8 @@ async function validAgentProviderSemanticResponse(input: string | URL | Request,
       init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : String(init?.body),
     ) as { type: "query" | "passage" };
     return Response.json({
-      embeddings: [[1, ...Array.from({ length: 383 }, () => 0)]],
-      dimension: 384,
+      embeddings: [[1, ...Array.from({ length: url.port === "44513" ? 511 : 383 }, () => 0)]],
+      dimension: url.port === "44513" ? 512 : 384,
       count: 1,
       type: body.type,
       normalize: true,
@@ -583,7 +584,7 @@ test("v3 public profile selectors return exact provider and service endpoints wi
       id: "contextstill-background",
       providers: [
         { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
-        { name: "embedding", endpoint: "/v1/embed", model: "multilingual-e5-small" },
+        { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "ornith1.5-strix-contextstill" },
         { name: "system-one", endpoint: "/v1/systemone", model: "laya-multilingual" },
         { name: "tts", endpoint: "/v1/audio/speech", model: "voicevox-core" },
@@ -595,7 +596,7 @@ test("v3 public profile selectors return exact provider and service endpoints wi
       id: "saaa-conversation-gemma4-26b-voice",
       providers: [
         { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
-        { name: "embedding", endpoint: "/v1/embed", model: "multilingual-e5-small" },
+        { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "gemma4-26b-a4b" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
         { name: "tts", endpoint: "/v1/audio/speech", model: "voicevox-core" },
@@ -607,7 +608,7 @@ test("v3 public profile selectors return exact provider and service endpoints wi
       id: "saaa-conversation-gemma4-26b-voice",
       providers: [
         { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
-        { name: "embedding", endpoint: "/v1/embed", model: "multilingual-e5-small" },
+        { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "gemma4-26b-a4b" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
         { name: "tts", endpoint: "/v1/audio/speech", model: "voicevox-core" },
@@ -619,7 +620,7 @@ test("v3 public profile selectors return exact provider and service endpoints wi
       id: "ornith1.5Strix-vision",
       providers: [
         { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
-        { name: "embedding", endpoint: "/v1/embed", model: "multilingual-e5-small" },
+        { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "ornith-1.5-strix-lean" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
         { name: "tts", endpoint: "/v1/audio/speech", model: "voicevox-core" },
@@ -631,7 +632,7 @@ test("v3 public profile selectors return exact provider and service endpoints wi
       id: "ornith1.5Strix-game",
       providers: [
         { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
-        { name: "embedding", endpoint: "/v1/embed", model: "multilingual-e5-small" },
+        { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
         { name: "game-decision", endpoint: "/v1/systemone", model: "d1-3b-game" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "ornith-1.5-strix-lean" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
@@ -707,7 +708,7 @@ test("E2E: explicit Ornith profile provide returns every live provider over a re
     "kittentts-nano",
     "ruri-system-one",
     "voicevox-tts",
-    "multilingual-e5-small",
+    "ruri-v3-130m",
   ]);
   const probes = new Map(productionRegistry.runtimes.map((runtime) => [
     runtime.id,
@@ -1025,7 +1026,7 @@ test("E2E: Gemma releases to ContextStill and then preempts its Ornith runtime d
       }),
     });
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ dimension: 384, count: 1, type: "query" });
+    expect(await response.json()).toMatchObject({ dimension: 512, count: 1, type: "query" });
   };
   const release = async (connection: { id: string }) => {
     const response = await fetch(`${baseUrl}/v1/agent-connections/${connection.id}`, {
@@ -1085,7 +1086,7 @@ test("E2E: Gemma releases to ContextStill and then preempts its Ornith runtime d
     const secondSaaaClaim = await claimConnection(secondSaaa);
     await infer(secondSaaaClaim);
     await embed(embeddingClaim);
-    expect(log.stop).not.toContain("multilingual-e5-small");
+    expect(log.stop).not.toContain("ruri-v3-130m");
     await release(secondSaaa);
     await embed(embeddingClaim);
     await release(embedding);
@@ -5571,7 +5572,7 @@ test("LLM foreground fences ContextStill while independent audio leaves its back
 test("claimed image preflight exposes exact contract and retention and never bypasses model or bearer scope", async () => {
   const dir=join(import.meta.dir,"../../../config/local-node");
   const production=loadStubRegistry(dir);const catalog=loadAgentConnectionCatalogForRegistry(dir,production);
-  const live = new Set(["ornith15-strix-conversation", "granite-asr", "kittentts-nano", "ruri-system-one", "voicevox-tts", "multilingual-e5-small"]);
+  const live = new Set(["ornith15-strix-conversation", "granite-asr", "kittentts-nano", "ruri-system-one", "voicevox-tts", "ruri-v3-130m"]);
   const probes=new Map(production.runtimes.map(runtime=>[runtime.id,probe(runtime.id,live.has(runtime.id))]));
   const log={ensure:[] as string[],stop:[] as string[]};const observer=new Observer(production,stubBackend(probes,log));await observer.tick();
   const control=new ControlPlane(production,stubBackend(probes,log),observer,{idleTtlMs:0});

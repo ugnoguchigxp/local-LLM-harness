@@ -238,6 +238,13 @@ routes:
     candidates:
       - runtime: qwen-tts
         purpose: primary
+  embedding-ruri-v3-130m:
+    capabilities:
+      - embedding.ruri-v3-130m
+    explicitOnly: true
+    candidates:
+      - runtime: ruri-v3-130m
+        purpose: primary
   embedding-multilingual-e5-small:
     capabilities:
       - embedding.multilingual-e5-small

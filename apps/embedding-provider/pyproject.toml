@@ -1,0 +1,27 @@
+[project]
+name = "larm-embedding-provider"
+version = "0.1.0"
+requires-python = "==3.13.*"
+dependencies = [
+  "fastapi==0.141.1",
+  "numpy==2.5.3",
+  "onnxruntime==1.30.0",
+  "tokenizers==0.23.2",
+  "uvicorn==0.54.0",
+]
+
+[dependency-groups]
+export = [
+  "huggingface-hub==1.33.0",
+  "onnx==1.23.2",
+  "torch==2.11.0+cpu",
+  "transformers==5.17.0",
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

@@ -34,6 +34,14 @@ runtimeReleases:
     estimatedMemoryGB: 2
     healthPath: /health
     default: true
+  ruri-v3-130m-current:
+    runtime: ruri-v3-130m
+    artifacts:
+      - ruri-v3-130m
+    providerConfigRevision: ruri-v3-130m-e3114c6e-onnx-fp32-opset18-v2
+    estimatedMemoryGB: 16
+    healthPath: /health
+    default: true
   multilingual-e5-small-current:
     runtime: multilingual-e5-small
     artifacts:

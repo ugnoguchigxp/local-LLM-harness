@@ -85,7 +85,7 @@ export async function runContextStillSmoke(options: {
     for (const type of ["query", "passage"] as const) {
       const value = await client.embed(embedding, { texts: ["返品と返金についての案内"], type, normalize: true, priority: "normal" });
       const norm = Math.hypot(...value.embeddings[0]!);
-      if (value.dimension !== 384 || value.count !== 1 || Math.abs(norm - 1) > 0.001) {
+      if (value.dimension !== 512 || value.count !== 1 || Math.abs(norm - 1) > 0.001) {
         throw new Error("Embedding dimensions or normalization mismatch");
       }
     }

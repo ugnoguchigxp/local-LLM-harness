@@ -109,9 +109,9 @@ agentProfiles:
         publishModel: false
         readiness: tts-speech
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
       - name: tts-english
@@ -165,9 +165,9 @@ agentProfiles:
         publishModel: false
         readiness: tts-speech
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
       - name: tts-english
@@ -252,9 +252,9 @@ agentProfiles:
         publishModel: false
         readiness: system-one
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
   contextstill-background-64k:
@@ -361,13 +361,13 @@ agentProfiles:
         publicModel: qwen3-tts-expressive
         readiness: tts-speech
   contextstill-embedding:
-    description: Dynamic multilingual E5 query and passage embedding provider
+    description: Ruri v3 130m FP32 query and passage embedding provider (512 dimensions)
     schedulingPriority: 1500
     providers:
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         readiness: embedding
   asr-granite:
     description: Granite Speech 4.1 2B Q8 Vulkan provider for Japanese and English short voice dialogue
@@ -417,9 +417,9 @@ agentProfiles:
         publishModel: false
         readiness: tts-speech
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
       - name: tts-english
@@ -482,9 +482,9 @@ agentProfiles:
         publishModel: false
         readiness: tts-speech
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
       - name: tts-english
@@ -538,9 +538,9 @@ agentProfiles:
         publishModel: false
         readiness: tts-speech
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
       - name: tts-english

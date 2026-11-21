@@ -56,7 +56,8 @@
     "test:ruri-system-one": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s apps/ruri-system-one -p 'test_*.py'",
     "test:wevisone": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s apps/wevisone-vl -p test_contract.py",
     "test:router-system-one": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s apps/router-system-one -p 'test_*.py' && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s benchmarks/router -p 'test_*.py' && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s apps/ruri-context -p 'test_*.py' && bun test deploy/local-node/router/candidate.test.ts",
-    "test:image-provider": "PYTHONDONTWRITEBYTECODE=1 python3 deploy/local-node/providers/image-prompt-preparation.test.py && PYTHONDONTWRITEBYTECODE=1 python3 deploy/local-node/providers/image-model-router.test.py && PYTHONDONTWRITEBYTECODE=1 python3 deploy/local-node/providers/native-image-cli.test.py"
+    "test:image-provider": "PYTHONDONTWRITEBYTECODE=1 python3 deploy/local-node/providers/image-prompt-preparation.test.py && PYTHONDONTWRITEBYTECODE=1 python3 deploy/local-node/providers/image-model-router.test.py && PYTHONDONTWRITEBYTECODE=1 python3 deploy/local-node/providers/native-image-cli.test.py",
+    "test:embedding-provider": "PYTHONDONTWRITEBYTECODE=1 uv run --frozen --project apps/embedding-provider python -m unittest discover -s apps/embedding-provider -p 'test_*.py'"
   },
   "dependencies": {
     "yaml": "^2.9.0",
