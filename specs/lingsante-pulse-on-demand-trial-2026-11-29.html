@@ -1,0 +1,413 @@
+<article lang="ja">
+  <h1>LingSante-PulseのダウンロードとCPU・GPU実機試験</h1>
+  <p>
+    2026-11-29、Ryzen AI MAX+ 395のCPUとgfx1151 GPUで、波形・CGMの両モデルの推論に成功した。
+    特徴抽出用のオンデマンドProviderとして採用候補にできる。
+    波形はGPUでロード後の処理が約1.8〜2.7倍速く、特に多チャンネルやまとめ処理に有効だった。
+    今回の6日分CGMではGPUの起動時間とメモリ負担が大きく、単発用途ではCPUを推奨する。
+    実センサーデータと下流分類器による状態推定の品質は未評価である。
+  </p>
+  <p>
+    <a href="./lingsante-pulse-on-demand-assessment-2026-11-29.html">導入検討</a
+    >に続く実測記録である。
+    利用者の依頼範囲はモデル取得と試験であり、LARMのProvider登録、API追加、Profile変更、
+    配備・既存サービスの停止や再起動は行っていない。試験プロセスはすべて終了し、取得資産と独立環境は再試験用に保持した。
+  </p>
+  <section id="provenance">
+    <h2>固定した資産と試験環境</h2>
+    <table>
+      <caption>
+        今回の確認対象。登録済み・公開済み機能の一覧ではない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">確認値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">確認日</th>
+          <td>2026-11-29 JST。測定完了は23:42:44 JST。生データの時刻はUTCで保存。</td>
+        </tr>
+        <tr>
+          <th scope="row">LARM source</th>
+          <td>
+            <code>35ac977283a29e84cc806c8d0172c3fd53715456</code>と既存未コミット変更を含む作業ツリー。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">配備release</th>
+          <td>
+            current
+            symlinkは<code>/srv/ai/apps/larm-releases/24018eb1da71</code>。今回の配備変更なし。稼働release一致・effective
+            catalog revisionは試験対象外。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">上流コード</th>
+          <td>
+            <code>inclusionAI/LingSante-Pulse</code>、commit
+            <code>03a36b8438c05355900b2724b680548032df94b6</code>。package 1.4.0。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">波形モデル</th>
+          <td>
+            Hugging Face <code>inclusionAI/LingSante-Pulse-1.0</code>、revision
+            <code>51582cc8487ab0e0f48d866bfc0124afbaf6562a</code>。重み66,851,896 bytes。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">波形重みSHA-256</th>
+          <td>
+            <code>7daa43c9b271fa1d842457c9100824c859b06b9800023dc8b97eb76eb37012a3</code>。config内の3資産のdigestも実ファイルと一致。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">CGM資産</th>
+          <td>
+            上流sourceに含まれるdaily.pt、dynamics.pt、memory.pt、physical_scale.npz、合計1,651,453
+            bytes。manifestの全digestとsizeを検証。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Python・PyTorch</th>
+          <td>
+            Python 3.11.16、torch 2.11.0+rocm7.13.0、HIP
+            7.13.99004。CPUとGPUは同じ環境・FP32で比較。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">主要依存</th>
+          <td>
+            numpy 2.3.5、scipy 1.17.1、pandas 2.2.3、scikit-learn 1.5.0、huggingface-hub 0.36.2。uv
+            pip checkは全67 packageで適合。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">実行条件</th>
+          <td>
+            Waveformはtorch thread 8、interop thread
+            1、batch_sizeは上流既定16。CGM公開extractは内部でthread
+            2に設定。GPU_MAX_HW_QUEUES=1、GPU測定は同期して計時。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      AMD package indexがHTTP 403を返したため、検証済みの
+      <code>/srv/ai/apps/d1-system-one/.venv</code>を独立ディレクトリへ複製し、
+      その複製内だけで上流依存を導入した。不要なtransformersを外し、huggingface-hubの要求競合を解消した。
+      元の環境と稼働サービスは変更していない。依存一覧と取得時のdigestを証跡に保存した。
+      独立したCPU専用wheelの性能は未測定である。
+    </p>
+  </section>
+  <section id="correctness">
+    <h2>動作と数値の検証</h2>
+    <ul>
+      <li>
+        上流のWaveformテストとCGM deploymentテストは35件すべて成功。pytest
+        pluginの非推奨警告1件はあるが、失敗・skipはない。
+      </li>
+      <li>
+        CPUとGPUの波形出力は公式reference_features.npzに対してatol・rtol各1e-5で一致。最大絶対誤差はCPU
+        3.82e-6以下、GPU 2.39e-6以下。
+      </li>
+      <li>
+        CGMはCPUとGPUで公式参照値にatol・rtol各2e-5で一致。最大絶対誤差は両方9.54e-6以下。出力は6行146次元、history_daysは1、2、3、1、2、3。
+      </li>
+      <li>
+        CPUとGPUで、波形の欠損・padding
+        mask、未知channelと全欠損入力の拒否を確認。全測定ケースの出力shapeと有限値も検証。
+      </li>
+      <li>
+        CGMはCPUとGPUで行の並べ替えに対する一致とsubject間の分離を確認。追加の公式CGM
+        smokeも成功し、label不使用、履歴なし時の日別表現へのfallback、不正window IDの拒否を確認。
+      </li>
+    </ul>
+    <p>
+      これらは配布モデルがこの環境で期待した特徴を返すことの確認である。
+      睡眠、ストレス、疾患などの下流分類精度や実センサーでの汎化性能を実証したものではない。
+    </p>
+  </section>
+  <section id="warm">
+    <h2>ロード後の処理時間</h2>
+    <p>
+      各ケースは初回処理を別にした後、30回計測した。値はms、p95は線形補間である。 波形はseed
+      42の合成入力、128 Hz、CLS・PatchMean出力で、前処理とCPUへの返却を含むencode時間。
+      3チャンネルはECG II・PPG・EEG primary、12チャンネルは12誘導ECGとした。
+      CGMは公式の合成入力で、2 subject各3日分を1回のextractへ渡した。
+      CGMの「ロード後」は同一Pythonプロセス内という意味であり、公開extract内部の毎回の重み検証・loadは含まれる。
+    </p>
+    <table>
+      <caption>
+        各30回のp50／p95。ネットワーク・LARM gateway時間は含まない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">入力</th>
+          <th scope="col">CPU p50／p95</th>
+          <th scope="col">GPU p50／p95</th>
+          <th scope="col">p50速度比</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">波形10秒・1ch・batch 1</th>
+          <td>7.69／9.76 ms</td>
+          <td>4.32／4.38 ms</td>
+          <td>GPU 1.78倍</td>
+        </tr>
+        <tr>
+          <th scope="row">波形30秒・3ch・batch 1</th>
+          <td>24.55／25.99 ms</td>
+          <td>9.17／9.50 ms</td>
+          <td>GPU 2.68倍</td>
+        </tr>
+        <tr>
+          <th scope="row">波形30秒・12ch・batch 1</th>
+          <td>75.28／83.26 ms</td>
+          <td>28.68／28.89 ms</td>
+          <td>GPU 2.62倍</td>
+        </tr>
+        <tr>
+          <th scope="row">波形10秒・1ch・batch 8</th>
+          <td>22.25／24.28 ms</td>
+          <td>8.86／9.42 ms</td>
+          <td>GPU 2.51倍</td>
+        </tr>
+        <tr>
+          <th scope="row">CGM 6日分・2 subject</th>
+          <td>47.70／48.48 ms</td>
+          <td>37.62／40.17 ms</td>
+          <td>GPU 1.27倍</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      波形の10秒・1chでもGPUのencodeは速いが、単発要求の総時間は次節の起動負担を加えて判断する。
+      波形のbatch 8の値は8件全体の所要時間であり、1件あたりの遅延と取り違えない。 CGM
+      CPUの30回には最大120.42 msの外れ値もあり、この少数標本で長期SLOは保証できない。
+    </p>
+  </section>
+  <section id="cold">
+    <h2>オンデマンド起動と停止</h2>
+    <p>
+      系統・deviceごとに新しいプロセスを10回起動し、1回推論して終了した。合計40回である。
+      起動直後のcold試験でもOSのファイルcacheやドライバーのcacheは維持した。
+      再起動直後・初回download込み・cache完全消去の時間ではない。 波形のcold入力は10秒・1ch・batch
+      1、CGMは同じ6日分とした。
+    </p>
+    <table>
+      <caption>
+        各10回のp50／p95。単位は秒
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">系統・device</th>
+          <th scope="col">worker先頭から最初の結果</th>
+          <th scope="col">親からの起動からプロセス終了</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Waveform CPU</th>
+          <td>1.138／1.166秒</td>
+          <td>1.448／1.473秒</td>
+        </tr>
+        <tr>
+          <th scope="row">Waveform GPU</th>
+          <td>1.393／1.413秒</td>
+          <td>1.759／1.783秒</td>
+        </tr>
+        <tr>
+          <th scope="row">CGM CPU</th>
+          <td>1.111／1.125秒</td>
+          <td>1.422／1.438秒</td>
+        </tr>
+        <tr>
+          <th scope="row">CGM GPU</th>
+          <td>2.061／2.080秒</td>
+          <td>2.505／2.538秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      worker先頭からの値にはNumPy・torch・波形API import、device準備、load、最初の処理を含むが、
+      Python interpreterがworker先頭へ到達するまでの時間は含まない。
+      親からの値はinterpreterの起動と終了も含むが、結果返却までの遅延そのものではない。
+      importだけで中央値約1.04秒を要した。warm
+      encodeの数msだけをオンデマンドの応答時間として提示しない。
+    </p>
+    <p>
+      warm測定用10プロセスとcold用40プロセスはすべてexit code 0で終了した。 終了後250
+      msの観測で、card1のglobal GTT・VRAM使用量は全50回とも各回の試験前と同値に戻った。
+      GPUの永続的なメモリ残留は観測しなかった。 LARM
+      Connectionの参照解放、systemd管理、cancel中の停止競合の試験はまだ行っていない。
+    </p>
+  </section>
+  <section id="memory">
+    <h2>メモリとGPU警告</h2>
+    <table>
+      <caption>
+        測定ケースのpeak。MiBは2の20乗bytes。統合メモリのため列を単純合算しない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">系統・device</th>
+          <th scope="col">プロセスpeak RSS</th>
+          <th scope="col">torch GPU allocated／reserved</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Waveform CPU</th>
+          <td>最大766.7 MiB</td>
+          <td>0／0 MiB</td>
+        </tr>
+        <tr>
+          <th scope="row">Waveform GPU</th>
+          <td>最大1,013.2 MiB</td>
+          <td>最大140.2／158.0 MiB</td>
+        </tr>
+        <tr>
+          <th scope="row">CGM CPU</th>
+          <td>672.0 MiB</td>
+          <td>0／0 MiB</td>
+        </tr>
+        <tr>
+          <th scope="row">CGM GPU</th>
+          <td>2,072.1 MiB</td>
+          <td>42.1／60.0 MiB</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      表はwarm測定ケースのプロセスpeakで、参照値検証をしたケースではその処理も含む。 GPU
+      allocatorの統計はROCmやMIOpenなどが確保する全メモリを表さない。 global GTT・VRAMを50
+      ms間隔で観測した試験前との差の合計は最大416.3 MiB未満だったが、
+      これは他プロセスを含む観測値であり、個別Providerの厳密な予約量には使用しない。
+      上限30秒・12chなど今回の入力範囲を固定した試用なら、波形GPUは2 GiB程度、CGM GPUは3 GiB程度を
+      暫定予算として追加測定を始められる。より長い入力や大きいbatchの保証値ではない。
+    </p>
+    <p>
+      GPU波形ではexperimentalなMemory Efficient attentionに関する警告が出たが、
+      TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTALを有効化せず、標準のdispatchで計測・数値検証に成功した。
+      CGMではgfx1151用MIOpen performance DBファイルが読めない警告とworkspace警告が出た。
+      いずれも終了失敗や今回の数値不一致には至らなかった。長期運用に進む場合は、ROCm環境を固定して警告と性能を再確認する。
+      高速化のための上流コード改変、量子化、独自kernel導入は行っていない。
+    </p>
+  </section>
+  <section id="decision">
+    <h2>使える範囲と次の判断</h2>
+    <p>
+      <strong
+        >現在の決定は、需要が生じるまでオンデマンドAPIの実装とProvider登録を保留することである。</strong
+      >
+      今回はダウンロード、試験、記録までを完了範囲とし、保持したモデルと独立環境を将来の再試験に利用する。
+      以下の構成案と未検証項目は、需要が生じて統合を再検討するときの判断材料である。
+    </p>
+    <ul>
+      <li>
+        <strong>特徴抽出:</strong>
+        両系統ともこの実機で使用可能。上流参照値との一致、有限値、複数入力、履歴、終了時のメモリ解放を確認できた。
+      </li>
+      <li>
+        <strong>波形GPU:</strong>
+        多チャンネルや複数windowを一つの要求へまとめる用途で有望。要求単位で起動し、まとめて処理して終了する構成を推奨する。
+      </li>
+      <li>
+        <strong>小規模CGM:</strong>
+        今回の6日分ではCPUのcold結果が約1.11秒、GPUは約2.06秒。GPUのwarm短縮は約10
+        msにとどまり、RSSも増えるため、単発はCPUを初期候補にする。大規模batchは別途評価する。
+      </li>
+      <li>
+        <strong>オンデマンド:</strong>
+        起動に秒単位を許容するバッチ・非同期処理に適する。常駐しない条件のまま、単発の初回応答を数msにする根拠は得られていない。
+      </li>
+      <li>
+        <strong>状態推定:</strong> 実センサーの取得経路、単位・sample
+        rate・mask、対象者に合った下流モデルと評価が必要。ストレスや睡眠の即時判定機能としての採用は未決定。
+      </li>
+    </ul>
+    <p>
+      既存Providerを停止せず試験したが、測定時はGPU負荷が低い状態だった。
+      稼働中モデルのProfile解決や通常会話の負荷試験は実施していないため、混合負荷時の遅延・SLOを保証しない。
+      LARM統合へ進める場合は、専用の生体信号API、admission、Connection／Profile保持からの解放、
+      cancel、idle停止を実装し、要求Profileから解決した他Providerとの共存を確認する。
+      今回は公開capability・catalog・Profileを変更していないので、コンセプトPageとモデル一覧Pageへの登録反映は不要である。
+    </p>
+  </section>
+  <section id="record-review">
+    <h2>記録と再試験スクリプトの再点検</h2>
+    <p>
+      2026-11-29に保存済み証跡を再点検し、測定表と採用判断を確認した。
+      中央値とp95は生のsampleから独立に再計算し、warm・coldの全表値、速度比、メモリ集計と照合した。
+      50プロセスの件数、正常終了、出力shape、device・依存版、参照値誤差、GPUメモリの試験前後の一致も確認した。
+      上流archiveのSHA-256、展開済み166ファイルとの一致、波形モデル6ファイルとCGM資産4ファイルのdigest・sizeを再検証した。
+    </p>
+    <p>
+      再試験スクリプトには、repository内への結果出力を拒否する検証、数値引数の検証、
+      Pythonの最適化でassertを無効化した実行の拒否、繰り返し推論すべての有限値チェックを追加した。
+      CLIの拒否条件8件と、CPU・GPUそれぞれのWaveform・CGM参照値検証4ケースが成功し、
+      追加4プロセスの終了後もGPUメモリが試験前の値へ戻ることを確認した。
+      この追加試験はrunnerの確認用であり、性能表は当初50プロセスの測定結果に基づく。
+    </p>
+    <p>
+      当初測定したscriptのSHA-256は
+      <code>8a427f1a7b34ea8abb68628f683a47d846ff9fe0af014d3c5dda5c35df0ee1c7</code>であり、
+      証跡ディレクトリのbenchmark.pyとresults.jsonのdigestが一致する。
+      補強後のrepository内scriptとは版を区別し、追加確認で使用したdigestはrunner-review.jsonへ保存した。
+      再点検のscriptと結果は同じ証跡ディレクトリのaudit-records.py、record-audit.json、
+      check-runner.py、runner-review.jsonに保存した。
+    </p>
+  </section>
+  <section id="artifacts">
+    <h2>保持した資産と再試験</h2>
+    <table>
+      <caption>
+        すべてrepository外。生成結果とmodel weightsはsourceへ含めない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">保存先</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">波形モデルとライセンス</th>
+          <td><code>/srv/ai/models/lingsante-pulse-1.0/51582cc8487ab0e0f48d866bfc0124afbaf6562a</code></td>
+        </tr>
+        <tr>
+          <th scope="row">source・CGM資産・独立環境</th>
+          <td><code>/srv/ai/runtimes/lingsante-pulse-trial-20261129</code></td>
+        </tr>
+        <tr>
+          <th scope="row">生の測定結果</th>
+          <td><code>/srv/ai/evidence/lingsante-pulse-trial-20261129/benchmark/results.json</code></td>
+        </tr>
+        <tr>
+          <th scope="row">集計・テスト・再現情報</th>
+          <td>
+            <code>/srv/ai/evidence/lingsante-pulse-trial-20261129</code
+            >のsummary.json、upstream-tests.log、cgm-smoke.log、requirements.freeze.txt、provenance.json、model-manifest.json、benchmark.py。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      source repositoryには<code>benchmarks/lingsante-pulse/benchmark.py</code>を保存した。
+      モデルとsourceの絶対パス、および新しいrepository外outputを指定して再測定する。
+      公式reference_featuresと合成データだけを使用し、個人の生体データは取得・保存していない。
+      モデルとコードのライセンス、CGMのNOTICEは取得資産とともに保持している。
+    </p>
+    <pre><code>/srv/ai/runtimes/lingsante-pulse-trial-20261129/.venv/bin/python \
+  benchmarks/lingsante-pulse/benchmark.py \
+  --source /srv/ai/runtimes/lingsante-pulse-trial-20261129/source \
+  --model-dir /srv/ai/models/lingsante-pulse-1.0/51582cc8487ab0e0f48d866bfc0124afbaf6562a \
+  --output /srv/ai/evidence/lingsante-pulse-repeat-NEW \
+  --cold-runs 10 --repeats 30</code></pre>
+  </section>
+</article>
