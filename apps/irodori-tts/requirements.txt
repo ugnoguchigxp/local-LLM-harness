@@ -1,0 +1,6 @@
+# Match the already deployed speech HTTP stack; isolate this trial environment.
+fastapi==0.141.1
+uvicorn==0.52.4
+pydantic==2.13.4
+starlette==1.6.0
+anyio==4.14.2

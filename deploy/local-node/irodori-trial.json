@@ -1,0 +1,293 @@
+{
+  "schema_version": 1,
+  "binary": "/srv/ai/runtimes/speechcpp-0.12.0-irodori-trial/release/speech",
+  "binary_sha256": "72bb122bf5b7476ce524cc97af6b54e5966f5bc99450ee3940bc1d1dadc92ed6",
+  "model": "/srv/ai/models/sakasegawa/Irodori-TTS-v4.1-Small-MF-GGUF/Irodori-TTS-866M-MF-v4.1-F16.gguf",
+  "model_sha256": "e237dc3eefe469b8bba87872beacf12fb7fe00dbdf85767edca8ec04ab910d13",
+  "device": "Vulkan0",
+  "threads": 8,
+  "seed": 42,
+  "steps": 4,
+  "duration_scale": 0.85,
+  "pitch_semitones": 2.5,
+  "caption": "壮年の男性の声。低く太い声で、胸に響く重厚な低音。落ち着きと余裕のある自然な会話調。明瞭な発音。",
+  "legacy_voice_aliases": {
+    "Shikoku_Metan": 2,
+    "四国めたん": 2,
+    "7ffcb7ce-00ec-4bdc-82cd-45a8889e43ff": 2,
+    "2": 2,
+    "0": 0,
+    "6": 6,
+    "4": 4,
+    "Zundamon": 3,
+    "ずんだもん": 3,
+    "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9": 3,
+    "3": 3,
+    "1": 1,
+    "7": 7,
+    "5": 5,
+    "Kasukabe_Tsumugi": 8,
+    "春日部つむぎ": 8,
+    "35b2c544-660e-401e-b503-0e14c635303a": 8,
+    "8": 8,
+    "Amehare_Hau": 10,
+    "雨晴はう": 10,
+    "3474ee95-c274-47f9-aa1a-8322163d96f1": 10,
+    "10": 10,
+    "Kurono_Takehiro": 11,
+    "玄野武宏": 11,
+    "c30dc15a-0992-4f8d-8bb8-ad3b314e6a6f": 11,
+    "11": 11,
+    "Kenzaki_Mesuo": 21,
+    "剣崎雌雄": 21,
+    "1a17ca16-7ee5-4ea5-b191-2f02ace24d21": 21,
+    "21": 21
+  },
+  "request_timeout_seconds": 60,
+  "max_audio_seconds": 180,
+  "legacy_voice_catalog": {
+    "default_voice": "Kasukabe_Tsumugi",
+    "voices": [
+      {
+        "id": "Shikoku_Metan",
+        "name": "Shikoku_Metan",
+        "display_name": "四国めたん",
+        "speaker_uuid": "7ffcb7ce-00ec-4bdc-82cd-45a8889e43ff",
+        "voice_presentation": "feminine",
+        "language": "ja",
+        "default_style": "normal",
+        "style_id": 2,
+        "styles": [
+          {
+            "id": "normal",
+            "display_name": "ノーマル",
+            "style_id": 2
+          },
+          {
+            "id": "sweet",
+            "display_name": "あまあま",
+            "style_id": 0
+          },
+          {
+            "id": "tsuntsun",
+            "display_name": "ツンツン",
+            "style_id": 6
+          },
+          {
+            "id": "sexy",
+            "display_name": "セクシー",
+            "style_id": 4
+          }
+        ],
+        "capabilities": {
+          "speed": {
+            "minimum": 0.5,
+            "maximum": 2.0,
+            "default": 1.0
+          },
+          "pitch_scale": {
+            "minimum": -0.15,
+            "maximum": 0.15,
+            "default": 0.0
+          },
+          "intonation_scale": {
+            "minimum": 0.0,
+            "maximum": 2.0,
+            "default": 1.0
+          }
+        },
+        "credit": "VOICEVOX:四国めたん"
+      },
+      {
+        "id": "Zundamon",
+        "name": "Zundamon",
+        "display_name": "ずんだもん",
+        "speaker_uuid": "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9",
+        "voice_presentation": "androgynous",
+        "language": "ja",
+        "default_style": "normal",
+        "style_id": 3,
+        "styles": [
+          {
+            "id": "normal",
+            "display_name": "ノーマル",
+            "style_id": 3
+          },
+          {
+            "id": "sweet",
+            "display_name": "あまあま",
+            "style_id": 1
+          },
+          {
+            "id": "tsuntsun",
+            "display_name": "ツンツン",
+            "style_id": 7
+          },
+          {
+            "id": "sexy",
+            "display_name": "セクシー",
+            "style_id": 5
+          }
+        ],
+        "capabilities": {
+          "speed": {
+            "minimum": 0.5,
+            "maximum": 2.0,
+            "default": 1.0
+          },
+          "pitch_scale": {
+            "minimum": -0.15,
+            "maximum": 0.15,
+            "default": 0.0
+          },
+          "intonation_scale": {
+            "minimum": 0.0,
+            "maximum": 2.0,
+            "default": 1.0
+          }
+        },
+        "credit": "VOICEVOX:ずんだもん"
+      },
+      {
+        "id": "Kasukabe_Tsumugi",
+        "name": "Kasukabe_Tsumugi",
+        "display_name": "春日部つむぎ",
+        "speaker_uuid": "35b2c544-660e-401e-b503-0e14c635303a",
+        "voice_presentation": "feminine",
+        "language": "ja",
+        "default_style": "normal",
+        "style_id": 8,
+        "styles": [
+          {
+            "id": "normal",
+            "display_name": "ノーマル",
+            "style_id": 8
+          }
+        ],
+        "capabilities": {
+          "speed": {
+            "minimum": 0.5,
+            "maximum": 2.0,
+            "default": 1.0
+          },
+          "pitch_scale": {
+            "minimum": -0.15,
+            "maximum": 0.15,
+            "default": 0.0
+          },
+          "intonation_scale": {
+            "minimum": 0.0,
+            "maximum": 2.0,
+            "default": 1.0
+          }
+        },
+        "credit": "VOICEVOX:春日部つむぎ"
+      },
+      {
+        "id": "Amehare_Hau",
+        "name": "Amehare_Hau",
+        "display_name": "雨晴はう",
+        "speaker_uuid": "3474ee95-c274-47f9-aa1a-8322163d96f1",
+        "voice_presentation": "feminine",
+        "language": "ja",
+        "default_style": "normal",
+        "style_id": 10,
+        "styles": [
+          {
+            "id": "normal",
+            "display_name": "ノーマル",
+            "style_id": 10
+          }
+        ],
+        "capabilities": {
+          "speed": {
+            "minimum": 0.5,
+            "maximum": 2.0,
+            "default": 1.0
+          },
+          "pitch_scale": {
+            "minimum": -0.15,
+            "maximum": 0.15,
+            "default": 0.0
+          },
+          "intonation_scale": {
+            "minimum": 0.0,
+            "maximum": 2.0,
+            "default": 1.0
+          }
+        },
+        "credit": "VOICEVOX:雨晴はう"
+      },
+      {
+        "id": "Kurono_Takehiro",
+        "name": "Kurono_Takehiro",
+        "display_name": "玄野武宏",
+        "speaker_uuid": "c30dc15a-0992-4f8d-8bb8-ad3b314e6a6f",
+        "voice_presentation": "masculine",
+        "language": "ja",
+        "default_style": "normal",
+        "style_id": 11,
+        "styles": [
+          {
+            "id": "normal",
+            "display_name": "ノーマル",
+            "style_id": 11
+          }
+        ],
+        "capabilities": {
+          "speed": {
+            "minimum": 0.5,
+            "maximum": 2.0,
+            "default": 1.0
+          },
+          "pitch_scale": {
+            "minimum": -0.15,
+            "maximum": 0.15,
+            "default": 0.0
+          },
+          "intonation_scale": {
+            "minimum": 0.0,
+            "maximum": 2.0,
+            "default": 1.0
+          }
+        },
+        "credit": "VOICEVOX:玄野武宏"
+      },
+      {
+        "id": "Kenzaki_Mesuo",
+        "name": "Kenzaki_Mesuo",
+        "display_name": "剣崎雌雄",
+        "speaker_uuid": "1a17ca16-7ee5-4ea5-b191-2f02ace24d21",
+        "voice_presentation": "masculine",
+        "language": "ja",
+        "default_style": "normal",
+        "style_id": 21,
+        "styles": [
+          {
+            "id": "normal",
+            "display_name": "ノーマル",
+            "style_id": 21
+          }
+        ],
+        "capabilities": {
+          "speed": {
+            "minimum": 0.5,
+            "maximum": 2.0,
+            "default": 1.0
+          },
+          "pitch_scale": {
+            "minimum": -0.15,
+            "maximum": 0.15,
+            "default": 0.0
+          },
+          "intonation_scale": {
+            "minimum": 0.0,
+            "maximum": 2.0,
+            "default": 1.0
+          }
+        },
+        "credit": "VOICEVOX:剣崎雌雄"
+      }
+    ]
+  }
+}

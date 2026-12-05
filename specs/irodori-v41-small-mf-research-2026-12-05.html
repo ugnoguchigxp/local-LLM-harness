@@ -1,0 +1,1049 @@
+<article lang="ja">
+  <h1>Irodori-TTS v4.1 Small MFのモデル調査</h1>
+  <p>
+    Irodori-TTS-v4.1-Small-MFは、日本語の声質・感情・話し方を制御するTTSを、MeanFlow蒸留によって少ない反復回数で生成できるようにしたモデルである。
+    公式の4ステップ評価は通常版の40ステップに近い読み精度と話者類似度を示すが、実時間の10倍高速化や低遅延対話を保証する結果ではない。
+    LARMでは明示選択する表現重視の音声生成候補として検討できる。初回調査後、利用者の試用希望により同日中にモデルを取得し、CPUで3種類のcaptionによる生成を確認した。
+    <a href="#trial">同日のダウンロードと試用記録</a
+    >を参照する。その後、利用者が3種類すべてで途切れを指摘したため、
+    <a href="#continuity-fix">発話の途切れを切り分け、読み補正と発話長の調整を実施した</a>。続く<a
+      href="#speed-trial"
+      >速度改善試験</a
+    >ではVulkan経路で最初の音声約0.13秒、全文完了約0.4秒を確認した。 続く<a
+      href="#bass-voice-design"
+      >低く渋い男性声の調整</a
+    >では6種類の声質指定を比較し、試聴用3案を保存した。その後、利用者がBを選び、<a
+      href="#temporary-api-service"
+      >既存APIをIrodoriへ一時切り替えた</a
+    >。通常の公開Profile・配備releaseは保持している。最終的には利用者の指示で<a
+      href="#voicevox-restored"
+      >VOICEVOXへ復元した</a
+    >。Irodori資産と設定は保持する。
+  </p>
+  <section id="scope">
+    <h2>確認範囲とrevision</h2>
+    <dl>
+      <dt>調査日</dt>
+      <dd>2026-12-05 JST</dd>
+      <dt>LARM source</dt>
+      <dd><code>55f3a184685500ed075a733f3ae827a9a9211f08</code>と既存の未コミット変更を含む作業ツリー。</dd>
+      <dt>モデルcatalog revision</dt>
+      <dd>
+        <code>ccc78f5d480b6e51b69b2d5042a14c4da04fea6e</code>。Hugging Face APIで確認。更新日時は2026-09-12
+        UTC。
+      </dd>
+      <dt>公式推論実装main</dt>
+      <dd><code>f01c08cd40c0afa62a862439a5de12f6dcf62054</code></dd>
+      <dt>公式サーバーmain</dt>
+      <dd><code>b3c34e13f1c5a0c064bb8922e040c32e26dc6d1d</code></dd>
+      <dt>音声codec revision</dt>
+      <dd><code>47376ee24834d7a05a48ebabfe3cde29b3c5e214</code></dd>
+      <dt>配備release・effective service設定</dt>
+      <dd>
+        今回未確認。sourceのbenchmark定義と過去の実測から、現在の配備・稼働・推論受入を推定しない。
+      </dd>
+    </dl>
+    <p>
+      根拠は公式モデルカード、公式GitHubのREADME・MeanFlow guide・parameter guide、Hugging Face
+      API、および
+      <a href="./irodori-tts-evaluation.html">2026-09-18の実機評価</a>である。
+      今回は公開能力やroutingを変更していないため、コンセプトPageとモデル一覧Pageの変更対象はない。
+    </p>
+  </section>
+  <section id="identity">
+    <h2>モデルの位置づけと必要資産</h2>
+    <table>
+      <caption>
+        公式配布checkpointの仕様
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">確認内容</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">用途</th>
+          <td>日本語Text-to-Speech。日本語以外の入力は公式対応範囲外。</td>
+        </tr>
+        <tr>
+          <th scope="row">系譜</th>
+          <td>v4-Small → 発話長予測器を再学習したv4.1-Small → MeanFlow蒸留版。</td>
+        </tr>
+        <tr>
+          <th scope="row">パラメーター数</th>
+          <td>773,261,345。Hugging Face表示は約0.8B。</td>
+        </tr>
+        <tr>
+          <th scope="row">本体ファイル</th>
+          <td>FP32 safetensors、3,093,131,788 bytes（約3.09 GB）。tokenizerを同梱。</td>
+        </tr>
+        <tr>
+          <th scope="row">音声codec</th>
+          <td>
+            Semantic-DACVAE-Japanese-32dim。48 kHz波形を再構成。weights.pthは429,620,065 bytes。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">標準sampling</th>
+          <td>MeanFlow 4ステップ。実行時に変更可能。</td>
+        </tr>
+        <tr>
+          <th scope="row">参照音声</th>
+          <td>複数clipの合計で学習時上限120秒。生成音声の長さ上限とは別の値。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      Smallという名称でも本体は約7.73億パラメーターであり、MFは量子化を意味しない。
+      本体とcodecの配布重量は合計約3.52
+      GBで、実行時にはactivation、attention、作業領域、runtimeが加わる。 この値を必要VRAMやpeak
+      RSSとして扱わない。公式資料で対象GPU別の最低VRAM保証は確認できなかった。
+    </p>
+  </section>
+  <section id="capabilities">
+    <h2>入力と制御できる内容</h2>
+    <ul>
+      <li>読み上げ本文を入力し、参照音声なしでも合成できる。</li>
+      <li>captionだけで声の高さ、印象、感情、話し方を指定するVoice Designが使える。</li>
+      <li>参照音声を使うzero-shot voice cloningは、対象話者ごとの追加学習を必要としない。</li>
+      <li>参照音声にcaptionを併用し、話者の声質を条件にしながら話し方を指示できる。</li>
+      <li>本文中の絵文字で笑い、溜息、囁き、間などを誘導できる。ただし効果は確実ではない。</li>
+      <li>発話長を自動予測できる。seconds指定とduration-scaleによる調整も用意されている。</li>
+    </ul>
+    <p>
+      例えば「落ち着いた低めの女性の声。丁寧で穏やかな話し方。」をcaptionにし、本文を別に渡す。
+      同じcaptionから毎回同一話者になる保証はない。継続した話者識別が必要なら固定した参照音声や参照latentを使い、文をまたぐ一貫性を評価する。
+      参照音声と矛盾する声質をcaptionに要求すると品質が不安定になるため、captionでは感情や話し方の指定を中心にする。
+    </p>
+  </section>
+  <section id="architecture">
+    <h2>構造とMeanFlow蒸留</h2>
+    <p>
+      本文とcaptionを共有の日本語ModernBERT encoderで理解し、それぞれのprojectorで条件に変換する。
+      参照音声はDACVAEでlatent化して参照encoderへ渡す。duration predictorが発話長を見積もり、
+      条件付きDiTがノイズから連続音声latentを生成し、codec decoderが波形へ復号する。
+      文章のtokenを一つずつ音声tokenへ変換する自己回帰LLMとは異なる構造である。
+    </p>
+    <p>
+      通常のRectified
+      Flowは現在地点の瞬間的な速度を何度も予測する。単純に40回を4回へ減らすと軌道の近似が粗くなり、品質が落ちる。
+      MeanFlowは区間全体の平均速度を学習し、少ない大きな更新で生成できるようにする。 この実装ではRF
+      teacherを凍結し、区間長embeddingを追加したstudent DiT全体を学習する。条件encoderとduration
+      predictorは凍結する。
+    </p>
+    <p>
+      CFGによる誘導もteacherの蒸留targetへ組み込むため、MFの推論時は1ステップ当たり1回の条件付きDiT評価でよい。
+      その代わり、推論時のCFG scale、Sway Sampling、noise truncation、temporal score
+      rescaling、speaker-KV scalingは適用されない。
+      4ステップはDiTの反復数であり、encoder、codec、watermarkやI/Oまで含む処理時間が10分の1になるという意味ではない。
+    </p>
+  </section>
+  <section id="quality">
+    <h2>公式の読み精度と話者類似度</h2>
+    <table>
+      <caption>
+        モデルカードの5 seed平均。誤り率は低いほどよい
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">指標</th>
+          <th scope="col">通常RF 40</th>
+          <th scope="col">通常RF 4</th>
+          <th scope="col">MF 4</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">JKYB-Parakeet読み正解率</th>
+          <td>93.42%</td>
+          <td>89.65%</td>
+          <td>92.76%</td>
+        </tr>
+        <tr>
+          <th scope="row">JKYB target Kana-CER</th>
+          <td>6.88%</td>
+          <td>11.10%</td>
+          <td>7.67%</td>
+        </tr>
+        <tr>
+          <th scope="row">JSUT sentence Kana-CER</th>
+          <td>3.43%</td>
+          <td>6.50%</td>
+          <td>3.78%</td>
+        </tr>
+        <tr>
+          <th scope="row">JVS約30秒参照 CAM++ cosine</th>
+          <td>0.7521</td>
+          <td>0.3835</td>
+          <td>0.7429</td>
+        </tr>
+        <tr>
+          <th scope="row">JVS約30秒参照 話者top-1</th>
+          <td>98.56%</td>
+          <td>37.92%</td>
+          <td>97.52%</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      読み評価はv4.1-Smallを基準とし、FP32、参照音声・captionなしで測定。
+      話者評価の40-step基準だけはv4-Smallであり、同一versionの完全な比較ではない。
+      JVSは100話者、5本文、5
+      seed。top-1は100話者の正しい話者として識別された割合であり、人が感じる「97.52%そっくり」という意味ではない。
+      Kana-CERも音声認識を介した指標で、自然さの人間MOSではない。
+    </p>
+    <p>
+      同じ4ステップのRFに対する改善は大きい一方、40ステップのRFは依然として読み指標と長参照の話者類似度で優位である。
+      MF版のベンチマークからVoice Designや絵文字制御の品質を直接保証することはできない。
+      古いカードの元JKYBと、このカードのJKYB-Parakeetは評価系が違うため数値を混ぜて順位づけしない。
+    </p>
+  </section>
+  <section id="references">
+    <h2>参照音声と長文の扱い</h2>
+    <p>
+      同一話者のcleanな短いclipを複数用意し、合計約30秒から始めるのが公式の推奨に沿う。
+      音楽、雑音、複数話者を避ける。120秒まで増やした場合にも改善はあるが、多くの改善は約30秒ですでに得られている。
+      学習と評価は短い発話のlatent連結で行われており、連続した長時間録音で同じ改善が出るかは未評価である。
+    </p>
+    <p>
+      CLIはcheckpointのtoken長制限を使い、超過本文を切り詰める。長文ではサーバーの文分割を使い、参照音声を固定して文間の声質を確認する。
+      duration-scaleは発話長の制御で、任意の速度にしても全文が自然に収まる保証ではない。
+      現行guideのlength-checkによる二段階補正はRF専用で、MFに同じ補正があると扱わない。
+    </p>
+  </section>
+  <section id="runtime">
+    <h2>実行環境とAPI</h2>
+    <p>
+      公式実装はPython 3.10以降とPyTorchを使用し、uvのcu128、rocm、xpu、cpuの各extraを用意している。
+      対応GPUではBF16、CPUやMPSではFP32が安全側の初期値である。実装上のbackend対応と個別GPUでの受入成功は区別する。
+      compileは初回コストを伴うため、cold latencyとwarm latencyを別々に測る。
+    </p>
+    <pre><code>uv run --no-sync python infer.py \
+  --hf-checkpoint Aratako/Irodori-TTS-v4.1-Small-MF \
+  --text "こんにちは。今日はゆっくりお話ししましょう。" \
+  --caption "落ち着いた低めの女性の声。穏やかで親しみやすい話し方。" \
+  --no-ref \
+  --num-steps 4 \
+  --seed 42 \
+  --output-wav outputs/sample-mf.wav</code></pre>
+    <p>
+      上記は公式CLIの実行例。同日の追試では、後述の外部スクリプトから同じInferenceRuntimeを呼び出した。
+    </p>
+    <p>
+      同じ作者のIrodori-TTS-ServerはPOST
+      /v1/audio/speech、voice登録、長文分割、複数音声形式を提供する。
+      IRODORI_HF_CHECKPOINTへMFのrepo
+      IDを指定し、既存設定のIRODORI_DEFAULT_NUM_STEPS=40を残さず、未指定または4にする。
+      通常応答は完成音声を返す。SSEは各テキストchunkの合成完了ごとに配信するため、モデル内部のframe単位streamingとは異なる。
+    </p>
+    <p>
+      現行サーバーは互換sampling設定の要求をまとめるbatchingを提供する。IRODORI_MAX_BATCH_SIZEのdefaultは1で、1を超えると有効になる。
+      IRODORI_BATCH_WAIT_MSはdefault 20 ms。一度に1 batchを実行し、SSEのchunkは逐次生成する。
+      batchingの追加は2026-11-18の上流commitに含まれ、旧評価の直列化を現行実装の固定的な制限とは扱わない。
+    </p>
+  </section>
+  <section id="local-evidence">
+    <h2>既存のLARM実機評価との関係</h2>
+    <p>
+      2026-09-18の記録では、同じMF checkpoint revisionをRyzen AI MAX+
+      395のCPU、FP32、4ステップで評価している。
+      既存のQwen、ASR、VOICEVOX等と共存し、参照音声なしの条件だった。現在のホスト状態を検査・再測定した結果ではない。
+    </p>
+    <table>
+      <caption>
+        過去のshort＋medium corpus、warm、単一要求の記録
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">構成</th>
+          <th scope="col">最初の音声までp50</th>
+          <th scope="col">p95</th>
+          <th scope="col">RTF p50</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">MF PyTorch CPU FP32</th>
+          <td>2.647秒</td>
+          <td>3.956秒</td>
+          <td>0.825</td>
+        </tr>
+        <tr>
+          <th scope="row">VOICEVOX CPU</th>
+          <td>0.195秒</td>
+          <td>0.327秒</td>
+          <td>0.078</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      RTFは生成処理時間を生成音声の長さで割った比率である。1未満でも全文完成を待って再生する方式では会話の待ち時間が長くなりうる。
+      MFは長文1件でASR上の脱落・別文認識があり、人間確認が必要な破綻候補として記録されている。
+      ROCm測定は単純なtensor転送でsegfaultが起きたため未実施で、モデル固有の非対応を示すものではない。
+      当時のserver revisionと現在のbatching実装は異なる。
+    </p>
+  </section>
+  <section id="trial">
+    <h2>2026-12-05のモデル取得とCPU試用</h2>
+    <p>
+      利用者のダウンロード・試用希望を受け、モデルとtokenizerを
+      <code>/srv/ai/models/Aratako/Irodori-TTS-v4.1-Small-MF</code>へ、codecを
+      <code>/srv/ai/models/Aratako/Semantic-DACVAE-Japanese-32dim</code>へ取得した。
+      revisionは本書冒頭の値に固定した。全8ファイルの容量とSHA-256を記録し、LFS配布ファイルのSHA-256をHugging
+      Faceの公開値と照合して一致した。
+      検証記録は<code>/srv/ai/results/larm/tts/2026-12-05-irodori-mf-trial/download-manifest.json</code>にある。
+    </p>
+    <p>
+      既存の推論source <code>89f9d8fbd4d51ea019867ee1197725ede1df13c5</code>と
+      <code>/srv/ai/apps/Irodori-TTS-Server/.venv-rocm/bin/python</code>を再利用した。
+      PyTorchは2.10.0+rocm7.1だが、model・codecとも明示的にCPU FP32、8
+      threadで動かし、GPUは使用していない。 source更新やPython依存の再インストールはしていない。
+    </p>
+    <p>
+      共通本文は「こんにちは。今日はどんなことをお手伝いしましょうか。気軽に話しかけてください。」。
+      参照音声なし、MeanFlow 4 steps、seed 42で、captionだけを変えて各1回生成した。
+      runtime初期化は5.473秒、SilentCipherは利用可能でwatermark処理も実行した。
+      次の値は初期化を含まない各synthesize呼び出し時間であり、HTTP経由のTTFAや統計benchmarkではない。
+    </p>
+    <table>
+      <caption>
+        同じ本文・seedで声の説明だけを変えた試用結果
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">指定した声</th>
+          <th scope="col">生成時間</th>
+          <th scope="col">音声長</th>
+          <th scope="col">RTF</th>
+          <th scope="col">ファイル</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">落ち着いた低めの女性</th>
+          <td>4.685秒</td>
+          <td>7.680秒</td>
+          <td>0.610</td>
+          <td><code>audio/calm-female.wav</code></td>
+        </tr>
+        <tr>
+          <th scope="row">明るく少し高めの女性</th>
+          <td>4.784秒</td>
+          <td>7.240秒</td>
+          <td>0.661</td>
+          <td><code>audio/bright-female.wav</code></td>
+        </tr>
+        <tr>
+          <th scope="row">落ち着いた低めの男性</th>
+          <td>4.871秒</td>
+          <td>6.520秒</td>
+          <td>0.747</td>
+          <td><code>audio/calm-male.wav</code></td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      出力はすべて48 kHzで、空ファイル・非有限値・無音でないことを確認した。calm-femaleは368,640
+      sample中1 sampleがPCMの振幅上限に達した。
+      内容の正確性、声の説明への追従、自然さは未聴取・未採点であり、指定した声質を再現できたという品質受入ではない。
+      ログにはCPU実行で使わないtorchao拡張のload警告と、watermark処理時の48 kHzから44.1
+      kHzへの内部resampling警告があるが、3件とも正常終了した。
+    </p>
+    <p>
+      外部作業ディレクトリは<code>/srv/ai/results/larm/tts/2026-12-05-irodori-mf-trial</code>。
+      <code>generate.py</code
+      >、<code>run.sh</code>、<code>generate.log</code>、<code>audio/summary.json</code>と音声を保存した。
+      <code>run.sh --voice calm-male --caption "落ち着いた低い男性の声。丁寧に話す。" --text "こんにちは。" --output-dir /srv/ai/results/larm/tts/2026-12-05-irodori-mf-trial/custom</code>
+      のように再試用できる。モデル・生成音声・runtimeはLARM source
+      repository外にあり、既存serviceやroutingは変更していない。
+      GPU性能、VOICEVOXとの同文速度比較、常駐API化はこの追試の対象外である。
+    </p>
+  </section>
+  <section id="continuity-fix">
+    <h2>2026-12-05の途切れ調査と試聴設定の修正</h2>
+    <p>
+      利用者は初回の3種類すべてに音声が細切れになる場所があると指摘した。初回の受入は非無音・正常終了の確認に留まっており、
+      発話のつながりの品質確認には不十分だった。元音声を残し、公式source差分、同一seedの比較、透かし前後の波形、発話長・step・seedを切り分けた。
+    </p>
+    <h3>確認できた設定と影響</h3>
+    <ul>
+      <li>
+        モデルのmetadataはmeanflowで、実際にもMeanFlow samplerを使用していた。4 steps、CPU
+        FP32、専用32次元codec、48 kHz、 bundled tokenizerは一致しており、RF
+        samplerや別codecを誤って使った事実はない。MFではCFG設定を変えても無効である。
+      </li>
+      <li>
+        初回は旧source 89f9d8fを再利用しており、公式のrare-token分割補正を使っていなかった。
+        cleanな外部checkoutをff-onlyでf01c08cd40c0afa62a862439a5de12f6dcf62054へ更新し、split_rare_tokens=trueを明示した。
+        この本文では「話しかけて」という長いtokenが「話し」「かけて」に変わった。
+      </li>
+      <li>
+        明るい女性の同一条件比較で、補正を無効にした現行sourceの透かし前波形は旧sourceと完全一致した。
+        補正だけを有効にすると、約2.15〜2.32秒の170
+        ms低音量区間が消え、最長の低音量区間は0.90秒から0.67秒へ変化した。
+        ただし、補正だけでは落ち着いた女性・男性の長い文間pauseは改善しなかった。全症状の原因がtoken補正だけだとは結論しない。
+      </li>
+      <li>
+        透かし前後で区間長・長いpause位置はほぼ同じで、代表sampleの前後SNRは約48.9 dBだった。 sample
+        rateを44.1
+        kHzへ内部変換する警告は出るが、この比較では途切れの主因を示さない。透かしは有効のまま維持した。
+        trim_tailは末尾だけの切り詰めで、今回の文中の細切れを説明しない。
+      </li>
+      <li>
+        MFを4から8
+        stepsへ増やしても代表sampleの長いpauseは改善せず、最長値は0.67秒から0.70秒となった。 4
+        stepsを維持した。seed 0・1も比較したが、seed変更だけによる一貫した改善は確認できなかった。
+      </li>
+      <li>
+        自動予測の発話長を1.0、0.9、0.8で比較し、会話向けの試用presetとして中間のduration_scale=0.85を追加した。
+        これは公式の正解値や全本文に有効な値ではなく、今回の音声と追加2本文で検証したローカル調整である。
+        音声の切り貼りや無音削除は行わず、生成時の長さだけを変更した。
+      </li>
+    </ul>
+    <h3>修正後の有効設定と使い方</h3>
+    <table>
+      <caption>
+        試聴用presetの設定
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">モデル・codec revision</th>
+          <td>初回と同じ固定revision。再取得・モデル変更なし。</td>
+        </tr>
+        <tr>
+          <th scope="row">推論source</th>
+          <td>f01c08cd40c0afa62a862439a5de12f6dcf62054</td>
+        </tr>
+        <tr>
+          <th scope="row">sampler・精度</th>
+          <td>MeanFlow 4 steps、CPU FP32、8 thread</td>
+        </tr>
+        <tr>
+          <th scope="row">読み補正</th>
+          <td>split_rare_tokens=true</td>
+        </tr>
+        <tr>
+          <th scope="row">発話長</th>
+          <td>seconds未指定の自動予測。conversationはscale 0.85、officialはscale 1.0。</td>
+        </tr>
+        <tr>
+          <th scope="row">声・seed</th>
+          <td>同じ3つのcaption、no_ref=true、seed 42。比較中に声の指示文は変更していない。</td>
+        </tr>
+        <tr>
+          <th scope="row">保存時の振幅</th>
+          <td>
+            peakが0.98を超えた場合だけ全体を減衰し、PCM保存時のclippingを防ぐ。時間軸は変えない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      外部試用ディレクトリのsettings.jsonにpresetを保存し、generate.pyの有効設定・source
+      revision・token列・runtime messageをsummary.jsonへ記録するようにした。
+      run.shはconversationを既定にし、音声をaudio-fixedへ保存する。
+      <code>run.sh --preset official</code
+      >で公式既定の発話長に戻してaudio-officialへ生成できる。
+      初回のaudio、補正だけのaudio-corrected、長さ調整比較のaudio-scale085は証拠として保存したままである。
+    </p>
+    <h3>波形比較と本文の検証</h3>
+    <table>
+      <caption>
+        先頭・末尾を除いた最長の低音量区間。単位は秒
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">指定した声</th>
+          <th scope="col">初回</th>
+          <th scope="col">修正後</th>
+          <th scope="col">修正後の全音声長</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">落ち着いた女性</th>
+          <td>1.30</td>
+          <td>0.80</td>
+          <td>6.40</td>
+        </tr>
+        <tr>
+          <th scope="row">明るい女性</th>
+          <td>0.90</td>
+          <td>0.65</td>
+          <td>5.92</td>
+        </tr>
+        <tr>
+          <th scope="row">落ち着いた男性</th>
+          <td>0.73</td>
+          <td>0.59</td>
+          <td>5.56</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      低音量区間は10 ms窓のRMSが0.003未満で50
+      ms以上続く区間とした。自然な句読点の間や無声子音も含むため、
+      この指標だけで不自然な途切れや自然さを判定しない。修正後の3ファイルは48
+      kHz・非無音・有限値で、PCMの振幅上限に達したsampleは0件だった。
+    </p>
+    <p>
+      初回と同じ本文に加え、「明日の午前十時に会議があります。資料を確認して、準備ができたら教えてください。」と
+      「はい、わかりました。すぐに確認します。」をそれぞれ3声で生成した。 既存のWhisper
+      serviceのPOST
+      /v1/audio/transcriptionsへ送信し、計9件すべてで句読点・空白と「十時／10時」を正規化した本文が一致した。
+      これはASR上の読み落としを検出しなかったという結果であり、途切れの完全解消や主観的な自然さの保証ではない。
+      人による再聴取と固定参照音声での品質評価は引き続き必要である。
+    </p>
+    <p>
+      切り分けのraw波形・設定別の比較・ASR応答は外部試用ディレクトリのdiagnosisに保存した。
+      comparison.json、asr-comparison.json、all-voices-comparison.json、final-waveform-comparison.json、validation-asr.jsonを参照する。
+      調査用に透かし前の波形も保存したが、利用者向けの修正版は公式の透かし処理を通している。
+      今回もLARMのProfile、route、Provider登録、既存serviceは変更していない。
+    </p>
+    <p>
+      上流の根拠：
+      <a
+        href="https://github.com/Aratako/Irodori-TTS/commit/82c9980b6bfe8d4bbcc45f05b6ed729316694e7c"
+        >rare-token分割補正</a
+      >、
+      <a
+        href="https://github.com/Aratako/Irodori-TTS/blob/f01c08cd40c0afa62a862439a5de12f6dcf62054/docs/parameters.md"
+        >発話長と推論パラメーター</a
+      >、
+      <a
+        href="https://github.com/Aratako/Irodori-TTS/blob/f01c08cd40c0afa62a862439a5de12f6dcf62054/docs/meanflow.md"
+        >MeanFlowの有効・無効設定</a
+      >。
+    </p>
+  </section>
+  <section id="speed-trial">
+    <h2>2026-12-05の生成速度改善試験</h2>
+    <p>
+      利用者の速度改善調査依頼に対し、同じモデル・3つのcaption・本文・4 steps・seed 42・duration
+      scale 0.85で、 PyTorchのGPU配置とspeech.cppのVulkan実装を比較した。
+      CPU版のRTF約0.7は継続生成が再生より速いという意味だが、完成波形を待つ方式では開始まで4秒以上かかる。
+      会話への適合性は生成完了と最初の再生可能音声までの時間を分けて判定する。
+    </p>
+    <h3>試験環境とrevision</h3>
+    <ul>
+      <li>
+        同じRyzen AI MAX+ 395、Radeon 8060S / gfx1151、RAM約121
+        GiB。既存serviceを停止しない共存試験。
+      </li>
+      <li>
+        元のPython 3.10・torch 2.10.0+rocm7.1環境は小さなGPU tensor計算でもexit 139となった。
+        新しい環境を<code>/srv/ai/runtimes/irodori-mf-speed-20261205/.venv</code>に作成した。 既存Audio8環境のPython
+        3.13.15、torch 2.11.0+rocm7.13.0、HIP 7.13.99004を.pthから参照し、 transformers
+        5.12.1、DACVAE、audiotools、SilentCipher等を試用venv内に追加した。既存環境へのinstall・upgradeは行っていない。
+        このvenvは参照元に依存する試験用構成で、本番用の独立したlock済み環境ではない。
+      </li>
+      <li>
+        PyTorch試験はGPU_MAX_HW_QUEUES=1、TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1、8 thread。
+        BF16試験にはMIOPEN_FIND_MODE=FASTも指定した。Irodori
+        sourceはf01c08cd40c0afa62a862439a5de12f6dcf62054。
+      </li>
+      <li>
+        speech.cppは公式release v0.12.0のlinux-x64-vulkan archiveを
+        <code>/srv/ai/runtimes/speechcpp-0.12.0-irodori-trial</code>へ展開した。 release
+        SHA256SUMSと照合し、archiveのSHA-256は <code>e218b2087448d8e6b85f281ff0ba9dc7ea3c600c35a7ded033139b6ffcb70c71</code>。
+        OS全体へのinstallやPATH変更は行っていない。
+      </li>
+      <li>
+        GGUFはsakasegawa/Irodori-TTS-v4.1-Small-MF-GGUFのF16版、revision
+        <code>9db7da1bec3d1069ef8e29732e0497be60c7b047</code>、1,920,321,792 bytes。
+        SHA-256は<code>e237dc3eefe469b8bba87872beacf12fb7fe00dbdf85767edca8ec04ab910d13</code>でHubの値と一致。 GGUF
+        metadataの元モデルrevisionは初回と同じccc78f5d480b6e51b69b2d5042a14c4da04fea6e。
+        推論本体はF16、同梱codecはF32で、Q4・Q8量子化は使用していない。
+      </li>
+    </ul>
+    <h3>生成開始からの実測</h3>
+    <table>
+      <caption>
+        同じ本文。単位は秒。CPUは前回の各1回、他はwarm 3回の中央値
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">指定した声</th>
+          <th scope="col">CPU FP32の全文完了</th>
+          <th scope="col">GPU BF16モデル＋CPU codecの全文完了</th>
+          <th scope="col">Vulkanの最初の音声</th>
+          <th scope="col">Vulkanの全文完了</th>
+          <th scope="col">Vulkan音声長</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">落ち着いた女性</th>
+          <td>4.472</td>
+          <td>3.087</td>
+          <td>0.130</td>
+          <td>0.445</td>
+          <td>6.52</td>
+        </tr>
+        <tr>
+          <th scope="row">明るい女性</th>
+          <td>4.435</td>
+          <td>2.943</td>
+          <td>0.130</td>
+          <td>0.416</td>
+          <td>6.16</td>
+        </tr>
+        <tr>
+          <th scope="row">落ち着いた男性</th>
+          <td>4.247</td>
+          <td>2.805</td>
+          <td>0.140</td>
+          <td>0.414</td>
+          <td>5.52</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      speech.cppは8 CPU thread、device Vulkan0の常駐workerを使用した。voiceごとにwarmup
+      1回を除外し、続く3回を測定。 JSON要求を書き込む直前から最初のPCM chunk受信またはend
+      message受信までをclient側の単調時計で測った。
+      HTTP、LARM、LLM、ASR、ブラウザの転送・再生時間は含まない。
+      最初のchunkは0.48秒分のPCMで、以降もcodec復号完了ごとに配信された。
+    </p>
+    <p>
+      最初のchunkと同時に再生すると仮定したbuffer不足は、warmupを含む12要求すべてで0秒だった。
+      配信が再生へ追いつかない停止がなかったという結果で、波形内のpauseや発音の自然さとは別である。
+      worker起動からreadyまでは今回1.689秒。kernel・driver cacheを全消去したcold起動試験ではない。
+      約0.13秒は要求ごとにモデルを読み直す構成の値ではない。
+    </p>
+    <h3>改善しなかった配置と実行失敗</h3>
+    <p>
+      モデル・codecを両方GPU FP32へ載せるだけでは改善しなかった。 落ち着いた女性のwarm
+      3回中央値は4.599秒で、decode_latentだけで約3.8秒。
+      初回要求はMIOpen準備を含み142.097秒、runtime loadは別途10.001秒だった。
+      3声全体の試験は180秒上限で終了したため、完了した1声だけの記録として扱う。
+    </p>
+    <p>
+      両方GPU BF16はcodec load時のTorchScript Snake活性化で、HIPRTCのbfloat16
+      helper型の競合が発生し波形生成へ進まなかった。 codecをCPU FP32へ戻すと動作し、モデルだけGPU
+      BF16にした構成で約2.8〜3.1秒まで改善した。 CPU
+      codecとCPU透かし処理が残るため、Vulkan経路ほどの低遅延にはならなかった。
+      障害回避のためのservice再起動・OS設定変更は行っていない。
+    </p>
+    <h3>品質と機能の差</h3>
+    <ul>
+      <li>
+        speech.cppは別実装・別の乱数処理で、同じseedでもPython版と同じ波形や音色を保証しない。
+        SilentCipherとLoRAは未対応で、今回のVulkan音声にもSilentCipherは入っていない。
+        CPUからの約10倍は精度・実装・透かし等を含む構成全体の比較で、GPU化だけの効果ではない。
+      </li>
+      <li>
+        rare-token読み補正も同一ではない。workerのcount_tokensは元本文を13
+        tokenと返し、Python補正版の14 tokenと異なった。
+        高速経路が前回の読み補正まで保持しているとは扱わない。
+      </li>
+      <li>
+        元本文、会議案内、短い返答を各3声で生成したVulkan音声9件は、Whisperで句読点・空白と十時／10時を正規化後にすべて全文一致した。
+        hybrid構成の元本文3声も全文一致。Vulkanの元本文3ファイルは48 kHz・clipping 0
+        sampleを確認した。 ASR一致から自然さ、声の一貫性、すべての固有名詞・長文の読みを保証しない。
+      </li>
+      <li>
+        1
+        workerの逐次要求であり、LLM・ASRとの本格的なGPU競合、同時利用capacity、LARMとconsumer経由の遅延は未測定。
+        no-referenceの複数要求では声が変わる可能性が残り、固定話者の検証も必要である。
+      </li>
+    </ul>
+    <h3>結論と証拠</h3>
+    <p>
+      TTS単体の速度ではVulkan worker経路がリアルタイム会話の候補になる。
+      会話session中にwarmなworkerを保持し、音声chunkを到着時から再生する構成が有望である。
+      採用前に、利用者の聴取による声質・途切れ確認、読み補正の機能差、固定話者、GPU競合、end-to-end遅延を検証する。
+      本試験では既存の既定TTS、Agent Profile、route、runtime登録、配備releaseを変更していない。
+      公開能力とmodel/runtime mappingの変更がないため、canonical Pagesの更新対象はない。
+    </p>
+    <p>
+      外部試用ディレクトリのspeed内にbench.py、bench_speechcpp.py、各構成のsummary.json・音声・ASR応答、
+      comparison-summary.json、asr-validation.json、speechcpp-download.jsonを保存した。
+      speechcpp-vulkanに3声の高速版試聴音声がある。測定後に試用processはすべて終了し、永続serviceは作成していない。
+    </p>
+    <p>
+      一次資料：<a href="https://github.com/nyosegawa/speech.cpp/tree/v0.12.0">speech.cpp v0.12.0</a
+      >、
+      <a href="https://github.com/nyosegawa/speech.cpp/blob/v0.12.0/docs/worker.md"
+        >worker protocol</a
+      >、 <a href="https://huggingface.co/sakasegawa/Irodori-TTS-v4.1-Small-MF-GGUF">GGUF配布</a>、
+      <a
+        href="https://rocm.docs.amd.com/projects/MIOpen/en/7.13.0-preview/reference/env_variables.html"
+        >MIOpenのfind mode</a
+      >。
+    </p>
+  </section>
+  <section id="bass-voice-design">
+    <h2>渋く深い男性声の調整試験（2026-12-05）</h2>
+    <p>
+      利用者の低く渋い男性声の希望を、壮年・重低音・胸の響き・軽いざらつきという声質記述へ分解し、個人名や個人の参照録音を使わず6種類のcaptionを試した。試用結果であり、LARMの既定声・Profile・route・配備は変更していない。ソースrevisionは55f3a184685500ed075a733f3ae827a9a9211f08、エンジンとモデルは前節の固定版である。
+    </p>
+    <p>
+      共通の読み上げ本文は「お待たせしました。準備はできています。それでは、落ち着いて始めましょう。」。speech.cpp
+      v0.12.0、Vulkan0、voice=none、seed=42、steps=4、duration_scale=0.85。音高や再生sample
+      rateを後から変更して低音化する処理は加えていない。
+    </p>
+    <table>
+      <caption>
+        声質指定による差。起動済みworkerへの要求送信直前から計測し、初回除外後3回の中央値。モデル起動・音声再生装置までの遅延は含まない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">声質指定</th>
+          <th scope="col">推定F0中央値</th>
+          <th scope="col">最初のPCM</th>
+          <th scope="col">全文完了</th>
+          <th scope="col">音声長</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>重厚な低音（deep-resonant）</td>
+          <td>100 Hz</td>
+          <td>0.129秒</td>
+          <td>0.400秒</td>
+          <td>5.92秒</td>
+        </tr>
+        <tr>
+          <td>かすれを強めた初案（deep-gruff）</td>
+          <td>166 Hz</td>
+          <td>0.132秒</td>
+          <td>0.457秒</td>
+          <td>6.80秒</td>
+        </tr>
+        <tr>
+          <td>温かい低音（deep-warm）</td>
+          <td>108 Hz</td>
+          <td>0.140秒</td>
+          <td>0.417秒</td>
+          <td>5.64秒</td>
+        </tr>
+        <tr>
+          <td>低音と軽いざらつき（bass-gravel）</td>
+          <td>113 Hz</td>
+          <td>0.134秒</td>
+          <td>0.485秒</td>
+          <td>7.36秒</td>
+        </tr>
+        <tr>
+          <td>堂々とした低音の指定（bass-authoritative）</td>
+          <td>171 Hz</td>
+          <td>0.130秒</td>
+          <td>0.445秒</td>
+          <td>6.28秒</td>
+        </tr>
+        <tr>
+          <td>簡潔な重低音の指定（bass-simple）</td>
+          <td>89 Hz</td>
+          <td>0.143秒</td>
+          <td>0.442秒</td>
+          <td>6.12秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      同じ本文・seedで元のcalm-male指定は推定104
+      Hzだった。低音指定を長く強調した案が必ず低くなるわけではなく、簡潔なbass-simpleが今回最も低い推定89
+      Hzとなった。この案を次の聴取候補とし、重厚なdeep-resonant（約100
+      Hz）と軽いざらつきのbass-gravel（約113
+      Hz）も提示する。声質はF0だけで決まらないため、個人の声への類似や聴感上の優劣は判定していない。
+    </p>
+    <ul>
+      <li><strong>bass-simple</strong>：重低音で渋く落ち着いた壮年男性の声。</li>
+      <li>
+        <strong>deep-resonant</strong
+        >：壮年の男性の声。低く太い声で、胸に響く重厚な低音。落ち着きと余裕のある自然な会話調。明瞭な発音。
+      </li>
+      <li>
+        <strong>bass-gravel</strong
+        >：とても低い声の壮年男性。太く響く重低音。わずかにざらついた渋い声質で、ゆっくり落ち着いて話す。
+      </li>
+    </ul>
+    <p>
+      F0はlibrosa.pyinで16 kHzへ解析用resample後、50–350 Hz、frame 1024、hop
+      160の有声frame中央値を使用した推定値で、倍音・低音域での誤検出の可能性がある。6案と比較用calm-maleはWhisperで句読点・空白を正規化後に本文一致し、48
+      kHz PCM出力のclipping
+      sampleはすべて0。逐次生成のchunk到着に再生buffer不足はなかった。文間の低energy区間は残るため、ASRとbuffer診断だけで聴感上の途切れ解消を保証しない。本文が変わった場合の話者一貫性も未検証である。
+    </p>
+    <p>
+      音声と計測結果は外部試用ディレクトリのspeed/bass-design-v1、bass-design-v2、比較音声はbass-baselineに保存した。再利用する3案のcaptionと共通設定はspeed/bass-voice-presets.json、生成scriptはbass_voice_design.pyとbass_voice_design_v2.py、ASR・pitch診断は各validation.jsonに保存した。試用workerは終了した。
+    </p>
+  </section>
+  <section id="middle-voice-adjustment">
+    <h2>利用者が選んだ②の高さの調整（2026-12-05）</h2>
+    <p>
+      利用者はdeep-resonant（前回提示の②）を最も好んだ一方、「低すぎる」と評価した。前節のbass-simple推奨は測定に基づく初期候補であり、現時点の利用者の基準声はdeep-resonantである。高さを少し上げる方向と、声質指定を変える方向を試した。既定TTS・Profile・route・配備は変更していない。
+    </p>
+    <p>
+      個人の声への模倣ではなく、生成済みの合成声と、厚みのある中低音・軽いざらつき・落ち着きという一般的な特徴を使った。モデルカードは明示的同意のない個人の声のclone・impersonationを禁じている。個人名や第三者の録音は生成条件に使用していない。<a
+        href="https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF#ethical-restrictions"
+        >モデルカードのEthical Restrictions</a
+      >を同日再確認した。
+    </p>
+    <h3>captionを変更した生成</h3>
+    <p>
+      ②のcaptionの低音表現を「厚みのある中低音」「程よい高さ」へ変えた3案を、同じ本文・seed=42・steps=4・duration_scale=0.85で生成した。いずれもASRは本文一致、clipping
+      0だったが、F0推定値は約189–223 Hzとなり、②の約100
+      Hzから微調整する目的では変化が大きすぎた。このため今回の主な比較音声には選んでいない。
+    </p>
+    <table>
+      <caption>
+        caption変更3案。生成時間はworker読込後、初回除外3回の中央値。推定F0は前節と同じ手法。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">案</th>
+          <th scope="col">推定F0</th>
+          <th scope="col">全文完了</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>middle-resonant</td>
+          <td>189 Hz</td>
+          <td>0.384秒</td>
+        </tr>
+        <tr>
+          <td>middle-textured</td>
+          <td>207 Hz</td>
+          <td>0.404秒</td>
+        </tr>
+        <tr>
+          <td>moderate-resonant</td>
+          <td>223 Hz</td>
+          <td>0.420秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>②の合成音声のpitchを上げた比較</h3>
+    <p>
+      deep-resonant.wavへFFmpegのrubberband
+      filterを適用し、pitchを+1.5半音（倍率1.0905077326652577）と+2.5半音（倍率1.155352696872273）の2案を作った。formant=preserved、tempoは変更せず、48
+      kHz PCM16として保存した。sample
+      rateの変更で再生を速める方法は使っていない。両方の音声長は元と同じ5.92秒だった。
+    </p>
+    <p>
+      両案ともWhisperで句読点・空白の正規化後に本文一致、clipping 0だった。pyin中央値はそれぞれ約107
+      Hzと157
+      Hzを返し、指定したpitch倍率と完全には一致しない。推定器のframe選択・倍音等の影響があるため、ここでは指定半音数を加工量として示し、推定F0から類似性や自然さを判断しない。聴感による選択は利用者の試聴を待つ。
+    </p>
+    <p>
+      完成済み5.92秒WAVの加工・PCM書出しまでの単発実測は+1.5半音が0.187秒、+2.5半音が0.156秒。この方式は今回offline処理であり、前節の生成開始約0.13秒での先行PCMをそのまま再生する構成にはなっていない。音高変更filterのstreaming遅延とTTS生成を合わせたend-to-end速度は未測定である。
+    </p>
+    <p>
+      caption試作はspeed/middle_voice_design.py、speed/middle-voice-v1、pitch加工scriptと結果はspeed/raise_resonant.py、speed/middle-voice-pitch、検証は各validation.jsonに保存した。speed/bass-voice-presets.jsonに利用者の基準声と今回の比較2案を記録した。全試用workerは終了した。
+    </p>
+  </section>
+  <section id="temporary-api-service">
+    <h2>既存TTS APIの一時Irodori切り替え（2026-12-05）</h2>
+    <p>
+      利用者がB（②のdeep-resonantを+2.5半音）を選び、連続会話を試すためにVOICEVOXとの一時入れ替えを依頼した。VOICEVOXの元unit・実行環境・VVM・既定声設定を保存し、既存のvoicevox-tts.serviceへruntime
+      drop-inを重ねてIrodoriの常駐workerを起動した。通常配備releaseのsourceや公開catalogへ恒久的な選択変更は加えていない。
+    </p>
+    <h3>要求から生成までの解決</h3>
+    <p>
+      稼働catalogのlfm2.5、tts-default、tts-voicevoxの日本語ttsは、tts-voicevox route、voicevox-tts
+      runtime、systemdのvoicevox-tts.service、内部http://127.0.0.1:8084へ解決する。この要求経路を確認したうえで、そのunitだけを利用者の意図に従って一時差し替えた。別Profileのモデルとの比較からdriftと判断したものではない。標準のPOST
+      /v1/audio/speechと公開model voicevox-coreは既存client向けの互換aliasとして維持する。
+    </p>
+    <p>
+      実装はapps/irodori-tts/irodori_api.py。外部の/srv/ai/runtimes/irodori-tts-api-trial/.venvで実行し、speech.cpp
+      v0.12.0
+      Vulkanのworkerを起動時に読込・warmupして保持する。全要求でdeep-resonantのcaption、seed=42、steps=4、duration_scale=0.85を使い、FFmpeg
+      rubberbandでpitch +2.5半音・formant保持、その後24 kHz mono s16leへ変換し、peak
+      headroomを設ける。WAV／PCMの両形式に対応し、今回は全文完成後に返却する。
+    </p>
+    <p>
+      既存voice名・display name・UUID・数値style voiceの30
+      aliasは、選んだirodori-resonant-bという1つの合成声へ対応づける。VOICEVOX話者を模倣・選択する機能ではない。voice
+      discoveryと/healthは実声・実backendを返し、VOICEVOX
+      creditを偽って返さない。現在のvoice一覧には元の6話者IDとBを表示し、既定IDはKasukabe_Tsumugiを維持する。
+    </p>
+    <table>
+      <caption>
+        一時APIの制御範囲
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">実効動作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">speed／pitch_scale</th>
+          <td>
+            speed 0.5–2.0、pitch_scale
+            -0.15–0.15。pitch_scaleはoctave単位でBの基準pitchへ加算し、FFmpegで処理する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">style／intonation</th>
+          <td>
+            旧voiceに対応するstyle名・IDを互換宛先として受け付け、すべてBの固定設定で生成する。intonation_scaleは1のみ。それ以外を無視せず400／422で拒否する。通常配備catalogには旧VOICEVOXの広い制御範囲が残るため、試用中の実効範囲はvoice
+            discoveryに従う。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">stream／instruct</th>
+          <td>
+            stream=trueとinstructによる声変更は400。日本語のみ。入力4096文字・body 64
+            KiB、worker応答60秒・音声180秒までを制限し、不完全出力を成功扱いしない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">同時利用と復旧</th>
+          <td>
+            合成slotは1つで、重複要求は429とRetry-Afterを返す。healthは要求に応じてbusyを503で返す。timeout・protocol破損時はworkerを破棄し、monitorが再読込するため、healthで要求を止められていても復旧できる。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>配備と検証</h3>
+    <p>
+      確認日2026-12-05 JST。daemonの配備releaseは24018eb1da71e05e645e51c124264d2438463004、実効Agent
+      catalog
+      revisionは204f78fff55ca91b147b730759545aec6464bf4ece241c53078842103b6e9b46を公開healthとcatalogで再確認した。試用sourceは55f3a184685500ed075a733f3ae827a9a9211f08上の未commit変更で、通常配備とは別のpayloadである。配備したadapterのSHA256は4df1e2b6fde58b5fd11c11640f21099e960ca0f98edba2abff6a581ef128abde。staged／active
+      manifestにadapter・settings・drop-in・切り替えscriptのhashを保存した。GGUFとbinaryも起動時に固定hashで検証する。
+    </p>
+    <p>
+      APIのPython試験11件、切り替えと自動復元のPython試験4件、既存speech
+      gateway／controlsのBun試験25件を通過した。実行時のunitを合成してsystemd構文検証も成功した。別port
+      18084で8要求を受入後、8084へ切り替えてLARMの9810経由で4要求を受入し、一度VOICEVOXへ戻して元の話者一覧・credit・24
+      kHz実合成を確認した。その後、再起動で消える/runのdrop-inでIrodoriを再有効化した。
+    </p>
+    <p>
+      最終状態で、認証済みのLARM POST
+      /v1/audio/speechへ4本文を20回連続で送り、WAV／PCM、旧voice名3種の互換、非無音・sample
+      format・peakを検証して全20件200だった。全応答完了まで中央値0.507秒、最大0.593秒。worker
+      PIDは試験前後で117478のままで、本文ごとのPCM
+      hashも互換voice間・反復間ですべて一致した。モデル読込と先行再生を含む値ではなく、pitch加工後の全文HTTP応答の計測である。
+    </p>
+    <p>
+      選択Bの元音声へAPIと同じ処理を施したgolden PCMと、公開APIの同じ本文のPCMはSHA256
+      bab6ec7596bf3850123f7efe681c76ce7db3b3abdc639ed60d7e339fd35597a9でbyte一致した。Whisperで異なる4本文を再認識すると、句読点・空白・十時／10時を正規化して3件は全文一致、1件は「お話しください」が「お話ください」という表記だった。表記差だけから発音脱落と断定しない。聴感・異なる本文間の話者一貫性・実consumerの連続会話は利用者の試用で判断する。
+    </p>
+    <p>
+      元の/etc/systemd/system/voicevox-tts.serviceは切り替え前とhash一致し、LARM
+      daemon・llama-swap・Whisper・Granite・Ruriの追跡PIDは変更されなかった。stagingのuser
+      serviceは停止・回収済み。試験後のGPU使用率は0%へ戻った。LARM sourceのresource
+      estimateは元VOICEVOXの1
+      GBのままなので、これをIrodoriの受入済みcapacityとみなさない。恒久化時は専用runtime・実資源量・制御metadata・LLM／ASRとの競合を改めて登録・測定する。
+    </p>
+    <h3>Eumenesの既存voice宛先の互換修正</h3>
+    <p>
+      同日、利用者のEumenesでlarm_tts_voice_missingが発生した。初版は旧voice名でのPOSTを受け付けても、GET
+      /v1/audio/voicesにBしか載せていなかった。Eumenesは設定済みvoice
+      IDが一覧に存在するかを合成前に検証するため、この互換性不足で推論前に止まった。元VOICEVOXのVVM
+      metadataから6話者のID・UUID・style
+      IDを復元し、春日部つむぎ、玄野武宏などの元IDと既定Kasukabe_Tsumugiをvoice
+      discoveryへ戻した。Bを加えた7話者IDを公開し、すべて同じIrodori Bへ対応づける。
+    </p>
+    <p>
+      旧style名も宛先の互換aliasとして受け付け、声や感情の再現は行わずBの設定で合成する。display
+      nameとcreditはIrodori試用と示し、声のpresentationは実際のBに合わせmasculineとする。intonation_scaleは引き続き1のみ。healthでは実モデル名をactual_modelへ分離して公開aliasとのreadiness照合を妨げず、通常healthは合成中もhealthy、空きslotを要求するhealthだけbusyを返す。
+    </p>
+    <p>
+      元6話者・全style宛先の回帰試験を含むPython 11件が成功。公開LARM
+      APIで元IDを含む声一覧とWAV／PCM合成を受入し、Bのgolden
+      PCMとbyte一致した。lfm2.5のtts限定Connectionもready・claim・WAV／PCM合成・release後401を確認した。Eumenesのコードや設定は変更していない。Provider単位のWeakMapへvoice一覧を保持するため、利用者には会話を停止・再開してProviderと一覧を取得し直すよう案内する。Eumenesの実機器3往復受入は未実施である。
+    </p>
+    <h3>戻し方と保存場所</h3>
+    <p>
+      有効な一時設定は/run/systemd/system/voicevox-tts.service.d/90-irodori-trial.confだけで、ホスト再起動時には消えて元のVOICEVOXへ戻る。即時復元は次のコマンドで行う。scriptは自分のdrop-inだけを検証して除去し、元のunitを再読込・再起動してVOICEVOXのhealthまで確認する。異なるoverrideは削除せず、Irodori起動失敗時にはVOICEVOXへの自動復元を試みる。
+    </p>
+    <pre><code>sudo python3 /srv/ai/runtimes/irodori-tts-api-trial/active/switch-irodori-trial.py restore</code></pre>
+    <p>
+      再有効化は同じscriptのactivate。準備はdeploy/local-node/scripts/prepare-irodori-trial.sh、声設定はdeploy/local-node/irodori-trial.jsonを正本とし、実効copyを外部runtimeのactiveに置く。音声・HTTP測定・ASR・元unitと切り替え前後の状態は/srv/ai/results/larm/tts/2026-12-05-irodori-mf-trial/deploymentへ保存した。モデル・runtime・生成物はsource
+      repositoryへ入れない。
+    </p>
+    <p>
+      canonical
+      Pageの「LARMの全体コンセプト」と「LARMのモデルとProfileの現行一覧」も、一時backendと互換alias・声・制御・復元・配備revisionを更新してreadbackで確認した。通常配備と一時overrideを区別し、他領域の確認日・履歴は保持した。
+    </p>
+  </section>
+  <section id="voicevox-restored">
+    <h2>VOICEVOXへの復元（2026-12-05）</h2>
+    <p>
+      利用者は連続会話でIrodoriの声を高齢に感じると評価し、若い声の比較試作中にVOICEVOXへの復元を指示した。若いcaptionの3案と同じpitchを狙う共鳴変更案は外部resultsへ保存したが、常駐APIへは配備していない。以後の声質調整は中止した。
+    </p>
+    <p>
+      切り替えscriptのrestoreで自分の/runのdrop-inだけを除去し、元のvoicevox-tts.serviceへ戻した。内部8084のhealthはvoicevox-core-cpu、元6話者と既定Kasukabe_Tsumugiを確認した。認証済みLARMのPOST
+      /v1/audio/speechへKurono_TakehiroでWAV／PCMを要求して両方200、VOICEVOX creditと24
+      kHz出力を検証した。応答は今回の短文でWAV 0.198秒、PCM 0.171秒だった。
+    </p>
+    <p>
+      現在の標準日本語TTSはVOICEVOXであり、上記のIrodori実効設定・声一覧・制御範囲は一時試用の履歴である。公開Profile・route・daemon配備release・catalogは元のままで、モデルの再選択やLARM
+      daemon再起動は行っていない。Irodoriの元モデル・GGUF・speech.cpp・API実行環境・声設定・比較音声・切り替えscriptは利用者の希望に従い保持する。復元のAPI証跡は外部deployment/restored-voicevox-final.jsonに保存した。canonical親子PageもVOICEVOX復元とIrodori資産保持へ更新する。
+    </p>
+  </section>
+  <section id="limits">
+    <h2>制約と採用判断</h2>
+    <p>
+      日本語専用、固有名詞や専門用語の誤読、複雑なcaptionの不従順、参照とcaptionの衝突、絵文字効果の不安定さが公式の制約である。
+      ベースの学習データについて日本語音声とcaption・絵文字の自動注釈は説明されているが、確認したカードには総時間・完全な構成一覧がない。
+      MF版の自然さ・指示追従性の大規模人間評価も確認できない。別版の評価値をMF版へ移植しない。
+    </p>
+    <p>
+      ライセンス表記はMIT。モデルカードは明示的同意のない声の模倣となりすまし、誤情報目的のdeepfakeを禁止する倫理的制約も掲げている。
+      SilentCipherによるwatermarkは依存関係とモデルファイルが利用可能な場合に適用されるため、常に埋め込まれるとは扱わない。
+    </p>
+    <p>
+      LARMで再評価するなら、表現や話者選択を必要とする明示Profileからroute・runtime・backendを解決し、他Providerとの競合を含めて測定する。
+      現行ROCm環境での受入、短文のcold/warm
+      TTFA、長文の文間一貫性、固定参照、固有名詞、人間聴取、同時要求batchingを確認する。
+      過去のCPU記録だけでは低遅延TTSの既定経路へ置き換える根拠はない。
+    </p>
+  </section>
+  <section id="sources">
+    <h2>一次資料</h2>
+    <ul>
+      <li><a href="https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF">MFモデルカード</a></li>
+      <li>
+        <a href="https://huggingface.co/api/models/Aratako/Irodori-TTS-v4.1-Small-MF?blobs=true"
+          >MFモデルmetadata API</a
+        >
+      </li>
+      <li><a href="https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small">v4.1モデルカード</a></li>
+      <li><a href="https://huggingface.co/Aratako/Irodori-TTS-v4-Small">v4モデルカード</a></li>
+      <li>
+        <a
+          href="https://github.com/Aratako/Irodori-TTS/blob/f01c08cd40c0afa62a862439a5de12f6dcf62054/README.md"
+          >推論実装README</a
+        >
+      </li>
+      <li>
+        <a
+          href="https://github.com/Aratako/Irodori-TTS/blob/f01c08cd40c0afa62a862439a5de12f6dcf62054/docs/meanflow.md"
+          >MeanFlow guide</a
+        >
+      </li>
+      <li>
+        <a
+          href="https://github.com/Aratako/Irodori-TTS/blob/f01c08cd40c0afa62a862439a5de12f6dcf62054/docs/parameters.md"
+          >Parameter guide</a
+        >
+      </li>
+      <li>
+        <a
+          href="https://github.com/Aratako/Irodori-TTS-Server/blob/b3c34e13f1c5a0c064bb8922e040c32e26dc6d1d/README.md"
+          >API server README</a
+        >
+      </li>
+      <li><a href="https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim">音声codec</a></li>
+      <li>
+        <a href="https://huggingface.co/Aratako/Irodori-TTS-v4-Small/blob/main/EMOJI_ANNOTATIONS.md"
+          >絵文字対応表</a
+        >
+      </li>
+    </ul>
+  </section>
+</article>
