@@ -84,6 +84,8 @@ export function createGatewayHandler(input: {
       voicevoxOnlyParameter,
       embeddingRequest,
       embeddingRequestBytes,
+      imageVectorizationRequest,
+      imageVectorizationRequestBytes,
       systemOneRequest,
       systemOneRequestBytes,
     } = prepared;
@@ -206,8 +208,8 @@ export function createGatewayHandler(input: {
     try {
       return await proxyGateway({
         request: c.req.raw,
-        ...((systemOneRequestBytes ?? embeddingRequestBytes ?? chatRequestBytes ?? speechRequestBytes)
-          ? { requestBody: systemOneRequestBytes ?? embeddingRequestBytes ?? chatRequestBytes ?? speechRequestBytes }
+        ...((imageVectorizationRequestBytes ?? systemOneRequestBytes ?? embeddingRequestBytes ?? chatRequestBytes ?? speechRequestBytes)
+          ? { requestBody: imageVectorizationRequestBytes ?? systemOneRequestBytes ?? embeddingRequestBytes ?? chatRequestBytes ?? speechRequestBytes }
           : {}),
         ...(contextViewId
           ? {
@@ -294,6 +296,7 @@ export function createGatewayHandler(input: {
         ...(embeddingRequest && runtime.embedding
           ? { validateEmbeddingResponse: { request: embeddingRequest, space: runtime.embedding } }
           : {}),
+        ...(imageVectorizationRequest ? { validateImageVectorizationResponse: { request: imageVectorizationRequest } } : {}),
         ...(systemOneRequest ? { validateSystemOneResponse: { request: systemOneRequest } } : {}),
         revalidate: () => {
           if (providerToken && agentConnections) {

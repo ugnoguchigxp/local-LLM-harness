@@ -56,11 +56,13 @@ export type { RefreshedAgentConnection } from "./client-agent-connections";
 import {
   embedWithClaimedProvider,
   systemOneWithClaimedProvider,
+  type ImageVectorizationAgentProvider,
+  vectorizeWithClaimedProvider,
   type EmbeddingAgentProvider,
   type SystemOneAgentProvider,
 } from "./client-provider-protocols";
 
-export type { EmbeddingAgentProvider, SystemOneAgentProvider } from "./client-provider-protocols";
+export type { EmbeddingAgentProvider, SystemOneAgentProvider, ImageVectorizationAgentProvider } from "./client-provider-protocols";
 export { compressClientRequest as compressLarmMediaRequest } from "./client-compression";
 
 export { LarmApiError, LarmClientConfigurationError, LarmEpochChangedError, LarmStreamProtocolError } from "./errors";
@@ -532,6 +534,10 @@ export class LarmClient {
       requestInput: input,
       signal,
     });
+  }
+
+  async vectorize(claimedProvider: ImageVectorizationAgentProvider, input: import("@larm/core").ImageVectorizationRequest, signal?: AbortSignal): Promise<import("@larm/core").ImageVectorizationResponse> {
+    return await vectorizeWithClaimedProvider({ fetch: this.fetchImpl, claimedProvider, requestInput: input, signal });
   }
 
   async systemOne(

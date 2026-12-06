@@ -1,4 +1,13 @@
 runtimeReleases:
+  unlimited-svg-current:
+    runtime: unlimited-svg
+    artifacts:
+      - unlimited-svg-q8
+      - unlimited-svg-projector-bf16
+    providerConfigRevision: unlimited-svg-ce94c09-rocm-global2048-split-fa-v1
+    estimatedMemoryGB: 12
+    healthPath: /health
+    default: true
   lfm3-vl-current:
     runtime: lfm3-vl
     artifacts:

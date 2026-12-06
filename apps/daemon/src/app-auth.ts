@@ -32,6 +32,7 @@ export function acceptsProviderBearer(method: string, path: string): boolean {
       "/v1/audio/speech",
       "/v1/embed",
       "/v1/systemone",
+      "/v1/images/vectorize",
     ]).has(path)
   ) return true;
   if (isPersonalStateApiPath(path)) {

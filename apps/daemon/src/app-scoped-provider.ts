@@ -18,6 +18,8 @@ export async function validateScopedProviderModel(input: {
     let modelValues: unknown[] = [];
     if (input.protocol === "larm.embedding.v1") {
       modelValues = [input.publicModel];
+    } else if (input.protocol === "larm.image-vectorization.v1") {
+      modelValues = input.prepared.imageVectorizationRequest ? [input.prepared.imageVectorizationRequest.model] : [];
     } else if (input.protocol === "larm.system-one.v1") {
       modelValues = input.prepared.systemOneRequest ? [input.prepared.systemOneRequest.model] : [];
     } else if (input.protocol === "openai.chat-completions.v1") {

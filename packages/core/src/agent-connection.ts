@@ -22,6 +22,7 @@ export const agentProviderEndpointSchema = z.enum([
   "/v1/audio/speech",
   "/v1/embed",
   "/v1/systemone",
+  "/v1/images/vectorize",
 ]);
 
 export const agentProfileSelectorIdSchema = z.enum([
@@ -40,6 +41,7 @@ export const agentProfileSelectorIdSchema = z.enum([
   "SAAA-w-music",
   "embeddingCanary",
   "backchannelQwen35",
+  "imageVectorization",
 ]);
 export type AgentProfileSelectorId = z.infer<typeof agentProfileSelectorIdSchema>;
 
@@ -50,6 +52,7 @@ export function agentProviderEndpoint(protocol: RuntimeProtocol): z.infer<typeof
     case "openai.audio-speech.v1": return "/v1/audio/speech";
     case "larm.embedding.v1": return "/v1/embed";
     case "larm.system-one.v1": return "/v1/systemone";
+    case "larm.image-vectorization.v1": return "/v1/images/vectorize";
   }
 }
 
@@ -59,6 +62,7 @@ export const agentReadinessKindSchema = z.enum([
   "tts-speech",
   "embedding",
   "system-one",
+  "image-vectorization",
 ]);
 
 export const agentAudienceNetworkSchema = z.enum([
@@ -151,7 +155,8 @@ export const agentConnectionIdleReleaseSchema = z.object({
     "openai.audio-transcriptions.v1",
     "openai.audio-speech.v1",
     "larm.system-one.v1",
-  ])).min(1).max(4),
+    "larm.image-vectorization.v1",
+  ])).min(1).max(5),
 }).strict().superRefine((value, context) => {
   const canonical = [...new Set(value.activityProtocols)].sort();
   if (JSON.stringify(canonical) !== JSON.stringify(value.activityProtocols)) {
@@ -373,6 +378,7 @@ function expectedReadiness(protocol: RuntimeProtocol): AgentReadinessKind {
   if (protocol === "openai.audio-transcriptions.v1") return "stt-transcription";
   if (protocol === "larm.embedding.v1") return "embedding";
   if (protocol === "larm.system-one.v1") return "system-one";
+  if (protocol === "larm.image-vectorization.v1") return "image-vectorization";
   return "tts-speech";
 }
 
@@ -1155,6 +1161,56 @@ export const systemOneAgentProviderDescriptorSchema = z.object({
   }
 });
 
+export const imageVectorizationAgentProviderDescriptorSchema = z.object({
+  name: agentIdentifierSchema,
+  capability: z.literal("image.vectorize"),
+  apiStyle: z.literal("larm-image-vectorization"),
+  protocol: z.literal("larm.image-vectorization.v1"),
+  scheme: z.enum(["http", "https"]),
+  host: z.string().min(1).max(255),
+  port: z.number().int().min(1).max(65_535),
+  baseUrl: z.string().url(),
+  endpoint: z.string().url(),
+  model: agentIdentifierSchema,
+  health: z.object({
+    url: z.string().url(),
+    kind: z.enum(["semantic-inference", "health-check"]),
+    maxAgeMs: z.literal(10_000),
+  }).strict(),
+  credential: z.object({
+    type: z.literal("bearer"),
+    token: z.string().min(1).max(4096),
+    expiresAt: z.string().datetime(),
+  }).strict(),
+  configuration: z.object({
+    kind: z.literal("larm-image-vectorization-provider-v1"),
+    fields: z.object({ daemonURL: z.string().url(), model: agentIdentifierSchema }).strict(),
+    secretFields: z.object({ accessToken: z.literal("credential.token") }).strict(),
+  }).strict(),
+}).strict().superRefine((provider, context) => {
+  let baseUrl: URL;
+  let endpoint: URL;
+  try {
+    baseUrl = new URL(provider.baseUrl);
+    endpoint = new URL(provider.endpoint);
+  } catch {
+    return;
+  }
+  const port = baseUrl.port ? Number(baseUrl.port) : baseUrl.protocol === "https:" ? 443 : 80;
+  if (baseUrl.pathname !== "/v1" || baseUrl.search || baseUrl.hash || baseUrl.username || baseUrl.password) {
+    context.addIssue({ code: "custom", path: ["baseUrl"], message: "baseUrl must be a canonical /v1 URL" });
+  }
+  if (endpoint.origin !== baseUrl.origin || endpoint.pathname !== "/v1/images/vectorize" || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) {
+    context.addIssue({ code: "custom", path: ["endpoint"], message: "endpoint must be the base origin /v1/images/vectorize" });
+  }
+  if (provider.scheme !== baseUrl.protocol.slice(0, -1) || provider.host !== baseUrl.hostname || provider.port !== port) {
+    context.addIssue({ code: "custom", path: ["baseUrl"], message: "scheme, host, and port must match baseUrl" });
+  }
+  if (provider.configuration.fields.daemonURL !== provider.baseUrl || provider.configuration.fields.model !== provider.model) {
+    context.addIssue({ code: "custom", path: ["configuration", "fields"], message: "configuration must match the claimed provider" });
+  }
+});
+
 export const agentConnectionClaimSchema = z.object({
   id: z.string().min(1).max(192),
   allocationId: z.string().min(1).max(192),
@@ -1164,6 +1220,7 @@ export const agentConnectionClaimSchema = z.object({
     agentProviderDescriptorSchema,
     embeddingAgentProviderDescriptorSchema,
     systemOneAgentProviderDescriptorSchema,
+    imageVectorizationAgentProviderDescriptorSchema,
   ])).min(1).max(8),
   services: z.array(agentProfileServiceSchema).max(8).optional(),
   contextControl: z.object({

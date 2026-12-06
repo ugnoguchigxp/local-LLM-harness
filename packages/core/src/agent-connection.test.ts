@@ -25,6 +25,7 @@ test("agent provider protocols map to stable public endpoint paths", () => {
   expect(agentProviderEndpoint("openai.audio-transcriptions.v1")).toBe("/v1/audio/transcriptions");
   expect(agentProviderEndpoint("openai.audio-speech.v1")).toBe("/v1/audio/speech");
   expect(agentProviderEndpoint("larm.embedding.v1")).toBe("/v1/embed");
+  expect(agentProviderEndpoint("larm.image-vectorization.v1")).toBe("/v1/images/vectorize");
 });
 
 test("production agent profiles compile to strict protocol-aware provider contracts", () => {
@@ -34,6 +35,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
     { id: "backchannelQwen35", agentProfile: "contextstill-backchannel-qwen35-2b", services: [] },
     { id: "contextStill", agentProfile: "contextstill-background", services: [] },
     { id: "embeddingCanary", agentProfile: "contextstill-embedding", services: [] },
+    { id: "imageVectorization", agentProfile: "image-vectorization", services: [] },
     { id: "lfm2.5", agentProfile: "lfm2.5", services: [] },
     { id: "lfm3-vl-2b", agentProfile: "lfm3-vl-2b", services: [] },
     { id: "lfm3.1.7b", agentProfile: "lfm3.1.7b", services: [] },
@@ -79,6 +81,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
     "contextstill-background-128k",
     "contextstill-background-64k",
     "contextstill-embedding",
+    "image-vectorization",
     "lfm2.5",
     "lfm3-vl-2b",
     "lfm3.1.7b",

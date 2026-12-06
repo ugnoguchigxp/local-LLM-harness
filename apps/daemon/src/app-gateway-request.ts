@@ -2,6 +2,8 @@ import {
   audioSpeechRequestSchema,
   embeddingRequestSchema,
   systemOneRequestSchema,
+  imageVectorizationRequestSchema,
+  type ImageVectorizationRequest,
   type AudioSpeechRequest,
   type EmbeddingRequest,
   type RuntimeProtocol,
@@ -19,6 +21,8 @@ export type PreparedGatewayRequestBody = {
   voicevoxOnlyParameter?: string;
   embeddingRequest?: EmbeddingRequest;
   embeddingRequestBytes?: Uint8Array;
+  imageVectorizationRequest?: ImageVectorizationRequest;
+  imageVectorizationRequestBytes?: Uint8Array;
   systemOneRequest?: SystemOneRequest;
   systemOneRequestBytes?: Uint8Array;
 };
@@ -79,6 +83,17 @@ export async function prepareGatewayRequestBody(input: {
     } catch (error) {
       return { ok: false, error: larmError(error) };
     }
+  }
+
+  if (input.protocol === "larm.image-vectorization.v1") {
+    try {
+      const bytes = await readBodyLimited(input.request.clone() as unknown as Request, input.maxBodyBytes);
+      const parsed = imageVectorizationRequestSchema.safeParse(decodeJson(bytes));
+      if (!parsed.success) return { ok: false, error: { status: 400, code: "invalid_image_vectorization_request",
+        message: "model, image data URI and generation parameters must match the image vectorization contract", format: "larm" } };
+      body.imageVectorizationRequest = parsed.data;
+      body.imageVectorizationRequestBytes = new TextEncoder().encode(JSON.stringify(parsed.data));
+    } catch (error) { return { ok: false, error: larmError(error) }; }
   }
 
   if (input.protocol === "larm.system-one.v1") {

@@ -64,6 +64,7 @@ export {
 export * from "./protocol";
 export * from "./embedding";
 export * from "./system-one";
+export * from "./image-vectorization";
 export * from "./speech-segmentation";
 export * from "./openai-audio";
 export * from "./network";

@@ -63,6 +63,10 @@ export function registerInferenceRoutes(app: Hono, options: {
     maxBodyBytes: options.embeddingMaxBodyBytes,
   }));
 
+  app.post("/v1/images/vectorize", (c) => options.handleGateway(c, {
+    protocol: "larm.image-vectorization.v1", upstreamPath: "/v1/images/vectorize",
+    bodyMode: "buffered", maxBodyBytes: 8 * 1024 * 1024,
+  }));
   app.post("/v1/systemone", (c) => options.handleGateway(c, {
     protocol: "larm.system-one.v1",
     upstreamPath: "/v1/systemone",

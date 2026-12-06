@@ -83,6 +83,7 @@ import {
 } from "./agent-connection";
 import { embeddingRequestSchema, embeddingResponseSchema } from "./embedding";
 import { systemOneRequestSchema, systemOneResponseSchema } from "./system-one";
+import { imageVectorizationRequestSchema, imageVectorizationResponseSchema } from "./image-vectorization";
 import {
   musicArtifactMetadataSchema,
   musicFavoriteListSchema,
@@ -293,6 +294,8 @@ export function createOpenApiDocument(version: string): Record<string, unknown> 
     AudioVoiceDiscovery: jsonSchema(audioVoiceDiscoverySchema),
     EmbeddingRequest: jsonSchema(embeddingRequestSchema),
     EmbeddingResponse: jsonSchema(embeddingResponseSchema),
+    ImageVectorizationRequest: jsonSchema(imageVectorizationRequestSchema),
+    ImageVectorizationResponse: jsonSchema(imageVectorizationResponseSchema),
     SystemOneRequest: jsonSchema(systemOneRequestSchema),
     SystemOneResponse: jsonSchema(systemOneResponseSchema),
     MusicTrack: jsonSchema(musicTrackSchema),

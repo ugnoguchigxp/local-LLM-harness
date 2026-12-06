@@ -8,6 +8,22 @@ audiences:
     network: host-private
     baseUrl: request-origin
 agentProfiles:
+  image-vectorization:
+    description: Unlimited-SVGによる画像から編集可能なSVGへの変換。明示要求で起動し、解放後に停止します。
+    schedulingPriority: 1500
+    idleRelease:
+      enabled: true
+      idleSeconds: 60
+      activityProtocols:
+        - larm.image-vectorization.v1
+    providers:
+      - name: vectorization
+        capability: image.vectorize
+        route: image-vectorization-unlimited-svg
+        publicModel: unlimited-svg
+        publishModel: false
+        readiness: image-vectorization
+        description: PNG/JPEG/WebPを1枚受け取り、検証済みの静的SVGを返します。画像の文字や形状の完全な再現は保証しません。
   ruri-user-intent:
     description: Ruri会話・依頼意図5分類の試用。表情判定とCPU Encoderを共有し、Warm常駐します。
     providers:
@@ -545,6 +561,8 @@ agentProfiles:
         publishModel: false
         readiness: system-one
 profileSelectors:
+  imageVectorization:
+    agentProfile: image-vectorization
   ruri-user-intent:
     agentProfile: ruri-user-intent
   lfm3-vl-2b:

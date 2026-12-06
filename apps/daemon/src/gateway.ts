@@ -11,6 +11,8 @@ import {
   inspectOpenAiChatCompletionJson,
   inspectOpenAiTranscriptionJson,
   inspectSystemOneResponse,
+  inspectImageVectorizationResponse,
+  type ImageVectorizationRequest,
   isOpenAiSpeechMediaType,
   OpenAiChatCompletionSseInspector,
   OpenAiChatCompletionSseNormalizer,
@@ -121,6 +123,7 @@ export type GatewayProxyOptions = {
     request: EmbeddingRequest;
     space: EmbeddingSpace;
   };
+  validateImageVectorizationResponse?: { request: ImageVectorizationRequest };
   validateSystemOneResponse?: { request: SystemOneRequest };
   expectedSpeechFormat?: string;
   expectedModel?: string;
@@ -1074,6 +1077,26 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
         inputType: options.validateEmbeddingResponse.request.type,
       },
     });
+    await finalizeAudit();
+    finish();
+    return new Response(responseBody, { status: upstream.status, headers: responseHeaders });
+  }
+  if (options.validateImageVectorizationResponse && options.protocol === "larm.image-vectorization.v1" && upstream.ok) {
+    if (upstream.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") {
+      await upstream.body?.cancel().catch(() => undefined);
+      return failure("upstream_response_format_mismatch", "image vectorization provider did not return JSON", 502, "upstream_protocol_error");
+    }
+    let responseBody: Uint8Array;
+    let parsed: unknown;
+    try {
+      responseBody = await readUpstreamBody(8 * 1024 * 1024);
+      parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(responseBody)) as unknown;
+    } catch {
+      return failure("upstream_response_invalid", "invalid or oversized image vectorization response", 502, "upstream_protocol_error");
+    }
+    if (!inspectImageVectorizationResponse(parsed, options.validateImageVectorizationResponse.request).ok) {
+      return failure("upstream_response_invalid", "image vectorization response does not match the request", 502, "upstream_protocol_error");
+    }
     await finalizeAudit();
     finish();
     return new Response(responseBody, { status: upstream.status, headers: responseHeaders });

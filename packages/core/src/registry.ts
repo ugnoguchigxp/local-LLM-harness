@@ -126,6 +126,7 @@ export function parseRegistryDocuments(input: {
       if (runtime.protocol === "larm.system-one.v1") {
         return capability === "decision.system-one" || capability === "decision.game";
       }
+      if (runtime.protocol === "larm.image-vectorization.v1") return capability === "image.vectorize";
       return capability.startsWith("speech.tts");
     });
     if (!compatible) {

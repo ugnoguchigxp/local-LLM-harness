@@ -1,6 +1,28 @@
 # Model binaries live under /srv/ai/models and are deliberately not part of this repository.
 # Pin the source revision here; record a checksum after each deliberate model replacement.
 models:
+  unlimited-svg-q8:
+    kind: file
+    role: on-demand-image-vectorization
+    source: https://huggingface.co/Pragmaticl/Unlimited-SVG-GGUF
+    revision: 98c99f44e7022b88b13a04e0658592c85e73f9b2
+    filename: Unlimited-SVG-Q8_0.gguf
+    path: /srv/ai/models/Pragmaticl/Unlimited-SVG-GGUF/Unlimited-SVG-Q8_0.gguf
+    bytes: 3125988640
+    sha256: a47f8708d3c2c3a1f66a028143d87d03d3a0a518e0c79516fe7ed31e66553843
+    quantization: Q8_0
+    runtime: llama.cpp-rocm-unlimited-svg
+  unlimited-svg-projector-bf16:
+    kind: file
+    role: vision-projector
+    source: https://huggingface.co/Pragmaticl/Unlimited-SVG-GGUF
+    revision: 98c99f44e7022b88b13a04e0658592c85e73f9b2
+    filename: mmproj-Unlimited-SVG-BF16.gguf
+    path: /srv/ai/models/Pragmaticl/Unlimited-SVG-GGUF/mmproj-Unlimited-SVG-BF16.gguf
+    bytes: 867582080
+    sha256: b2dbddb377e0da59512e471fa47851b0da8a4e684be088a2079146b2527831d8
+    quantization: BF16
+    runtime: llama.cpp-rocm-unlimited-svg
   lfm3-vl-2b-qad-q4-0:
     kind: file
     role: on-demand-vision-llm

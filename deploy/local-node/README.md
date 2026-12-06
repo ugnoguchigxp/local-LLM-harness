@@ -489,3 +489,7 @@ reviewed port and an IPv4 `/24`–`/32` only; first restore that Provider's oper
 verify its network listener, then use `rollback-plan` and its separate confirmation digest. If a
 multi-rule apply or its post-check fails, the tool restores every rule it already removed and reports
 explicitly if that compensation is incomplete.
+
+## Unlimited-SVG
+
+`bun run deploy/local-node/scripts/prepare-unlimited-svg.ts --install` prepares the pinned Q8_0 model, BF16 projector, HIP engine with separate encoder/decoder attention settings, and a static user systemd unit outside the source tree. It does not enable a resident worker. LARM starts it only for `imageVectorization` / `vectorization` and stops it after release or idle timeout. Use the claimed `/v1/images/vectorize` endpoint and Provider bearer. The typed request, SVG restrictions, benchmark evidence, and live smoke command are documented in [the Spec HTML](../../specs/unlimited-svg-on-demand-api-2026-12-06.html).

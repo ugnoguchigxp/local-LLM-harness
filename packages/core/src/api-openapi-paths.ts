@@ -25,6 +25,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       if (operationId === "createSpeech") return "AudioSpeechRequest";
       if (operationId === "createEmbedding") return "EmbeddingRequest";
       if (operationId === "createSystemOneDecision") return "SystemOneRequest";
+      if (operationId === "createImageVectorization") return "ImageVectorizationRequest";
       if (operationId === "createMusicGeneration") return "MusicGenerationRequest";
       if (operationId === "createImageGeneration") return "ImageGenerationRequest";
       if (operationId === "claimAgentConnection") return "AgentConnectionClaimRequest";
@@ -60,7 +61,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       || operationId === "createTranscription"
       || operationId === "createSpeech"
       || operationId === "createContext";
-    const providerOnlyOperation = operationId === "countChatInputTokens" || operationId === "createEmbedding"
+    const providerOnlyOperation = operationId === "countChatInputTokens" || operationId === "createEmbedding" || operationId === "createImageVectorization"
       || operationId === "getPersonalStateCapability"
       || operationId === "provisionContextSource"
       || operationId === "getContextSourceOperation"

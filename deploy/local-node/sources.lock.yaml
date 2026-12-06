@@ -1,6 +1,17 @@
 # Source/release identities used to reconstruct binaries under /srv/ai/apps.
 # No artifact from these projects is vendored into this repository.
 sources:
+  unlimited-svg-engine:
+    repository: https://github.com/ggml-org/llama.cpp.git
+    revision: ce94c097bc2e6d8023728ce9f85de8247264d8b7
+    path: /srv/ai/runtimes/unlimited-svg-ce94c09
+    runtimePath: /srv/ai/runtimes/unlimited-svg-ce94c09/build-hip
+    patch: deploy/local-node/patches/llama-unlimited-svg-ce94c09.patch
+    patchSha256: 517be2c46e64cf9d17079ac3e31ef3a73b3d8d00f385bbb2d129c9d3ae682167
+    attentionPatch: deploy/local-node/patches/llama-unlimited-svg-split-attention.patch
+    attentionPatchSha256: f272832903ce7c07f0e5abde78b24eb313e5de78cc7545f7d9aeeb2e89ec669b
+    combinedDiffSha256: caae6f7870dc6c155fbc33373a83f41301a9272da5e430720aa00a3daf5e5189
+    prepareScript: deploy/local-node/scripts/prepare-unlimited-svg.ts
   lfm3-vl-chat-engine:
     repository: https://github.com/ggml-org/llama.cpp.git
     revision: 19cce6919992fdffd92e0ac152caaf1e2b8f254e
