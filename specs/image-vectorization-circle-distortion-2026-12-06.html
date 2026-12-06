@@ -17,7 +17,7 @@
     <p>
       確認日は2026年12月6日JST。source
       HEADは82579e2c71811ddd5a628a668731ecca48011cc6で、既存の未コミット変更を含む。
-      公開APIのhealthで確認した配備releaseは544161a336829dc27dc0656d048428233b678649、catalog
+      調査開始時に公開APIのhealthで確認した配備releaseは544161a336829dc27dc0656d048428233b678649、catalog
       revisionはa9de9891d8215bd7307747e4a551e1cff3b41a8e12b23f6e18f1a473dd39cd07。
       systemdの実効workerは/srv/ai/apps/unlimited-svg-host/9889babf1ea45244。contract.pyとserver.pyは調査時点のsourceとバイト一致した。
     </p>
@@ -247,13 +247,33 @@ bun run test:svg</code></pre>
       利用者から2026年12月6日に配備を明示依頼された。source commit
       347827e635ae8034d4fc5d44ae4465511839888fと稼働release
       544161a336829dc27dc0656d048428233b678649は分岐していた。
-      source単独では配備済みの動画APIとDoclingライブラリ管理を失うため、稼働releaseをsourceへ統合して保持する。
+      source単独では配備済みの動画APIとDoclingライブラリ管理を失うため、稼働releaseをsourceへ統合して保持した。
       実行時の差分は、画像ベクトル化の400エラーをinvalid_image_vectorization_requestへ訂正することと、起動確認用画像を専用定義へ移すこと。
       モデル重み・生成条件・SVG後処理・円の補正処理には変更がない。配備だけで円の変形が改善したとは扱わない。
-      既存Profile設定とllama-swap設定は稼働releaseから保持する。非特権の署名付きbuilderでinstall・audit・check・coverage・production
-      auditを通し、固定root activatorへ引き渡す。 配備後はhealthのreleaseとcatalog
-      revision、公開API契約、ベクトル化claimと推論、既存動画・Docling APIの保持を検証する。
-      配備結果と証跡は/srv/ai/experiments/larm-api-deploy-20261206へ保存する。配備完了の記録は実機検証後に追記する。
+      既存Profile設定とllama-swap設定は稼働releaseから保持した。非特権の署名付きbuilderでinstall・audit・check・coverage・production
+      auditが成功し、固定root activatorへ引き渡した。coverageは1195成功・11 skip・失敗0、critical
+      coverageは20ファイルで基準通過。
+      処理中要求0で受付をdrainし、2026年12月6日23時50分JSTに統合source／稼働release
+      ca608a47d8462fae8314b48109f4686f32981c81への切替と契約確認が成功した。 実効catalog
+      revisionはa9de9891d8215bd7307747e4a551e1cff3b41a8e12b23f6e18f1a473dd39cd07で不変。
+    </p>
+    <p>
+      配備後の公開APIでvectorizationをclaimし、補助PNGのSVG化が7.540秒で成功した。modelはunlimited-svg、modelRevisionは98c99f44e7022b88b13a04e0658592c85e73f9b2、usageは入力1060・出力137
+      tokens。
+      返却SVGのSHA-256は85e83a45cc2405f4a61ac0db86b507bfa24e541f63b1a25d4dae704d6d366921で、配備前の同じ補助PNGの応答とバイト一致した。
+      円の描画は351 ×
+      352、高さ/幅1.002849。元PNGの不具合修正が完了した証拠ではなく、生成処理を変更していないことの比較結果である。
+      不正入力で400
+      invalid_image_vectorization_requestを確認し、試験Connection解放後はworkerがinactive・MainPID
+      0、APIはready・activeWorkloads 0となった。
+    </p>
+    <p>
+      動画APIのOpenAPIと保存一覧、Doclingのcapabilitiesとライブラリ管理契約を確認した。Profile
+      catalogとmodel一覧は配備前後で一致し、28 Profile・59 Provider記載・17 model aliasを保持した。
+      追跡した既存3
+      processのPID・開始tick、およびllama-swap設定のSHA-256・inodeを保持した。daemonのみ通常のrelease切替で再起動した。
+      正本Pageの親子にもsource／配備releaseと円の補正が未実装・未配備であることを同期した。
+      配備結果と証跡は/srv/ai/experiments/larm-api-deploy-20261206に保存した。元の添付PNGによる推論再現は引き続き未完了。
     </p>
   </section>
 </article>

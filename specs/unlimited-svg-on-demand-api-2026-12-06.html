@@ -39,6 +39,20 @@
       mainのsource設定と既存の稼働モデル全体を一致させる変更は行っていない。
     </p>
   </section>
+  <section id="deployment-refresh">
+    <h2>統合sourceの再配備</h2>
+    <p>
+      2026年12月6日23時50分JST、利用者の明示依頼によりsource／稼働release
+      ca608a47d8462fae8314b48109f4686f32981c81へ更新した。
+      稼働版の動画API・Doclingライブラリ管理をsourceへ統合して保持し、署名付きbuilderの全gate、activatorのhealth・契約確認、公開APIの画像変換を受入した。
+      catalog revisionはa9de9891d8215bd7307747e4a551e1cff3b41a8e12b23f6e18f1a473dd39cd07で不変。
+      ベクトル化APIの変更は入力不正時の400コードの訂正と専用readiness画像。モデル重み・生成条件・SVG後処理は変わらず、円の形状補正は未実装・未配備である。
+      詳細と残る条件は<a
+        href="./image-vectorization-circle-distortion-2026-12-06.html#deployment-plan"
+        >円の変形調査と配備受入結果</a
+      >を参照。
+    </p>
+  </section>
   <section id="configuration">
     <h2>要求から実行までの対応</h2>
     <table>
