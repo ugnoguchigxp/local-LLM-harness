@@ -1,0 +1,406 @@
+<article lang="ja">
+  <h1>Higgs TTS 3 4BのAMD実機試験・音割れ修正と不採用判断</h1>
+  <section id="rejected">
+    <h2>最終判断：不採用、試用モデルを削除</h2>
+    <p>
+      2026-12-06
+      JST、利用者は修正版の試聴後も品質を受け入れられないと判断し、不採用とモデル削除を指示した。
+      公式codecとの数値一致やASRの成功、生成速度の達成は、利用者による音質の受入れを代替しない。
+      この構成の採用・常駐化・既定TTSへの切替は行わず、検証を終了する。
+    </p>
+    <p>
+      今回取得したQ4_KとFP32 codec版を含むGGUF保存先、公式TTS checkpoint、参照用standalone codec、
+      HiggsTTS.cppのsourceとbuildを削除した。対象は
+      <code>/srv/ai/models/higgs-tts-3-4b-gguf</code>、 <code>/srv/ai/models/higgs-tts-3-4b-official-239f63f</code>、
+      <code>/srv/ai/models/higgs-audio-v2-tokenizer-815a03f</code>、 <code>/srv/ai/runtimes/higgstts-cpp-trial-20261206</code>。
+      削除前にHiggsのCLI・serverが停止済みであることを確認した。
+      既存のVOICEVOX、他モデル、公開Profile・route・service設定は変更していない。
+    </p>
+    <p>
+      検証記録・試聴音声・再現script・修正patchは
+      <code>/srv/ai/results/larm/tts/2026-12-06-higgs3</code>に保持した。
+      削除対象・容量・削除後の不在確認は<code>rejection-and-cleanup.json</code>に記録した。
+      以下のモデルパスと設定は試験時点の履歴であり、資産を保持していることや実行可能な現在構成を示さない。
+      再現には削除した重みとエンジンの再取得が必要になる。
+    </p>
+  </section>
+  <p>
+    2026-12-06 JST、Ryzen AI MAX+ 395 / Radeon 8060SでHiggs TTS 3 4BのQ4_Kを取得し、
+    HiggsTTS.cppのVulkan版で日本語生成を確認した。初回CLI 1件と一時サーバー経由21件が成功した。
+    モデルを読み込んだ状態では通常生成のRTFが約0.38〜0.46、ストリーミング7件は約0.42〜0.50だった。
+    短文と挨拶文の最初のPCM受信は各3回の中央値で約0.72秒。
+    音声認識による点検では日本語の文と数字・地名を維持した一方、英単語混在文に差分が残った。
+    初回の男女音声は利用者の試聴で両方とも音割れが報告され、音質の受入れは不合格となった。
+    追試で公式デコーダーとの差分を修正し、公式重みのFP32 codecとtemperature 0.8へ切り替えた。
+    修正版の波形は公式FP32デコーダーと約65
+    dBのSNRで一致したが、利用者の再試聴後も受入れには至らず、不採用となった。
+  </p>
+  <section id="distortion-correction">
+    <h2>20時台の音割れ調査と適用した修正</h2>
+    <p>
+      利用者の「男女どちらも音割れする」という報告を受けて、公式model card、SGLang-OmniのHiggs
+      cookbook、 公式推奨stackが使用するTransformersのHiggsAudioV2TokenizerModelとC++版を照合した。
+      振幅が1を超えないことやASRの成功は、聴感上の歪みがないことの証明にはならない。
+      以下の初回測定は旧構成の履歴として保持し、修正構成の設定・音声・測定を別に保存する。
+    </p>
+    <table>
+      <caption>
+        初回構成と修正構成。モデル本体のQ4_Kは維持し、codecと波形処理を変更した。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">初回</th>
+          <th scope="col">修正後</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">sampling</th>
+          <td>temperature 0.9、top_k 50</td>
+          <td>
+            公式のvoice cloning例に合わせtemperature 0.8、top_k 50、seed
+            42。参照音声と正確な参照文も継続使用。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">音声codecの精度</th>
+          <td>project_outがQ4_0、fc2やencoderの行列がQ4_Kなど、codecにも量子化を適用。</td>
+          <td>
+            公式TTS checkpoint内のcodec全528
+            tensorをFP32で保持。SGLang-OmniはcodecにFP32を既定とし、BF16のConvTransposeの不安定性を明記している。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">末尾の活性化</th>
+          <td>C++のhiggs_decode.cppでtanhを適用。</td>
+          <td>
+            公式Higgs codecはDAC
+            decoderの末尾TanhをIdentityへ置換する。C++でもtanhを外して線形出力に修正。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">WAVへの変換</th>
+          <td>tanh処理後にPCM16化。peakが1未満でも波形は非線形に変形していた。</td>
+          <td>
+            波形全体へ単一の線形gainを掛け、peak上限を−3
+            dBFSとしてPCM16化。増幅、compressor、denoiseは追加しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">tokenizer・sample rate</th>
+          <td>配布GGUF付属tokenizer、24 kHz mono</td>
+          <td>付属tokenizerが公式tokenizer.jsonとbyte一致することを確認。24 kHz monoを維持。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      使用したSGLang-Omni source revisionは<code>a1af4a2eaf0bd24f1bd3aca5993ab95b28514262</code>。 公式model
+      cardのvoice cloning例はtemperature 0.8・top_k 50・max_new_tokens 1024。
+      これらをC++の対応する機能へ適用したが、NVIDIA向けSGLang
+      server自体をAMD上に配備したわけではない。 修正版streaming試験ではmax-actions
+      1024を設定した。C++の停止制御と公式APIのtoken上限は完全に同一の契約ではない。
+    </p>
+    <p>
+      公式TTS checkpointは<code>/srv/ai/models/higgs-tts-3-4b-official-239f63f</code>に取得した。
+      revisionは初回に照合した<code>239f63fb7b02b1aa085f98d9efae5e35cc5523e8</code>。
+      <code>tied.embedding.modality_embeddings.0.model.*</code
+      >からcodecを取り出して既存GGUFのcodecだけを置換した。
+      出力<code>higgs-v3-tts-q4_k-codec-fp32.gguf</code>は3,316,720,864 bytes、SHA-256は
+      <code>9f0b76ea6262e94132e7e46c518ca77170b3245c2f2e1eb5362a36ef5873717d</code>。 全528 codec tensorがFP32で、codec以外の401
+      tensorは元GGUFとtype・値が完全一致することを検証した。 公式checkpoint・修正版GGUF・C++
+      patchはいずれもrepository外に保持する。
+    </p>
+    <p>
+      同じ生成codeを、C++ Vulkan decoderと公式checkpointを読み込んだTransformers 5.12.1のCPU FP32
+      decoderで それぞれ波形に戻した。4音声でsample数が一致し、波形のSNRは64.55〜65.68
+      dB、相関係数は0.9999998以上。 旧Q4 codecの同code比較ではtanh前が約29
+      dB、tanhを掛けた波形は最適な線形gainを合わせても約21 dBだった。
+      codecの実装一致を確認する数値であり、MOS・声の自然さや音割れの聴取判定を表すscoreではない。
+    </p>
+    <p>
+      男女の挨拶文と参照にない新しい文の4件を生成し、すべての保存peakが約0.70792、clipping
+      sampleが0だった。
+      raw波形はpeak約1.24〜1.32であり、そのままPCM16に丸めるのではなくgainを下げて保存した。
+      女性挨拶は7.08秒の音声を参照符号化・AR・decode合計2.951秒、RTF
+      0.417で生成し、process全体は3.874秒。 男性挨拶は7.72秒に対して内部合計3.130秒、RTF
+      0.405、process全体4.172秒。
+      初回のserver常駐RTFと、今回の参照符号化込みCLIのRTFは条件が異なる。
+    </p>
+    <p>
+      修正後のserverでも通常4件、streaming 4件を逐次生成し、すべて完了した。各入力2回の中央値で、
+      通常の短文はRTF 0.373、挨拶文は0.400、streamingの短文はRTF 0.448・最初のPCM 0.700秒、
+      挨拶文はRTF 0.426・最初のPCM 0.714秒だった。streaming 4件の累積受信量にも再生不足はなかった。
+      保存音声は全体gainを適用してpeak −3 dBFS以下であり、raw
+      PCMの1超えsample数と保存後のclipping数を区別して記録した。
+      再現clientと全結果は<code>correction/benchmark_server_corrected.py</code>、
+      <code>correction/server-benchmark/benchmark.json</code>へ保存した。測定後に一時serverはすべて終了した。
+    </p>
+    <p>
+      Whisperの再認識では男女の挨拶と女性の新規文は句読点・空白を除いて入力と一致した。
+      男性の新規文では「設定」が「設計」になり、出力も14.08秒と長いため、このsampleは安定性の要確認例として保持する。
+      男女の<code>female-greeting-corrected.wav</code>、<code>male-greeting-corrected.wav</code>を再試聴対象としたが、最終的に利用者は不採用とした。
+    </p>
+    <p>
+      修正記録は初回結果の下の<code>correction/</code>へ保存した。
+      <code>generate_corrected.py</code
+      >が修正構成の再実行手順、<code>corrected.json</code>が設定・速度・波形検査、
+      <code>build_codec_fp32_gguf.py</code
+      >と<code>codec-fp32-gguf.json</code>が重みの復元と検証、
+      <code>compare_corrected_codec.py</code
+      >と<code>corrected-codec-comparison.json</code>が公式decoderとの数値比較、
+      <code>engine-corrected.patch</code
+      >がC++修正、<code>corrected-asr.json</code>が再認識結果である。
+      streamingのfloat32
+      PCMは1を超え得る。保存用の全体gainをchunkごとに再計算すると音量が揺れるため、
+      実際の逐次再生では全chunkに共通のgainを設計してからPCM16へ変換する必要がある。
+    </p>
+    <p>
+      参照した一次資料は公式model cardのUsageと、
+      <code>https://github.com/sgl-project/sglang-omni/blob/a1af4a2eaf0bd24f1bd3aca5993ab95b28514262/sglang_omni/models/higgs_tts/audio_codec.py</code>、 <code>https://github.com/huggingface/transformers/blob/main/src/transformers/models/higgs_audio_v2_tokenizer/modeling_higgs_audio_v2_tokenizer.py</code>。
+      使用したsourceをcorrection内に保存した。参照用standalone codecのrevision
+      <code>815a03f1b57dcb5ae918db415f22cd0c8a6f0f54</code
+      >も取得したが、最終検証とGGUF復元にはTTS本体に同梱のcodecを使用した。
+    </p>
+  </section>
+  <section id="scope">
+    <h2>試験範囲と固定資産</h2>
+    <dl>
+      <dt>実機</dt>
+      <dd>gnosis、Linux、Ryzen AI MAX+ 395、Radeon 8060S / gfx1151、RAM約121 GiB。</dd>
+      <dt>LARM source revision</dt>
+      <dd><code>82579e2c71811ddd5a628a668731ecca48011cc6</code>。既存の未コミット変更を維持した。</dd>
+      <dt>稼働releaseとcatalog</dt>
+      <dd>
+        current symlinkとrelease-manifest.jsonで確認したreleaseは
+        <code>24018eb1da71e05e645e51c124264d2438463004</code>。 実効catalog
+        revisionは本試験では取得していない。公開Profile・route・runtime登録、
+        daemon配備、既定VOICEVOXの切替は行っていない。Higgsの正式サービス登録・API受入れを示す結果ではない。
+      </dd>
+      <dt>原モデル</dt>
+      <dd>
+        <code>bosonai/higgs-tts-3-4b</code>、model
+        cardとLICENSEの確認revisionは<code>239f63fb7b02b1aa085f98d9efae5e35cc5523e8</code>。
+      </dd>
+      <dt>GGUF配布</dt>
+      <dd>
+        <code>NeemaShioSe/HiggsTTS3.gguf</code>、revision
+        <code>7c127e87a9376ac7893615792c57bb7aa15a3710</code>。
+      </dd>
+      <dt>Q4_K</dt>
+      <dd>
+        <code>higgs-v3-tts-q4_k.gguf</code>、2,807,141,728 bytes。
+        SHA-256は<code>4ab84b74f7584feba3dd4e68a1be83a770b19236519dfc52a35a5ab8e1ddca18</code>。
+      </dd>
+      <dt>tokenizer</dt>
+      <dd>
+        同じGGUF配布revisionの<code>higgs_tts_v3_tokenizer.json</code>、11,433,924 bytes。
+        SHA-256は<code>eb883de2de5adc5113f1f02b54830a0ea7cd6ef191cde65c41aceb3737d4d1c1</code>。 両ファイルのhashを配布元のLFS
+        metadataと照合した。
+      </dd>
+      <dt>エンジン</dt>
+      <dd>
+        <code>Rafa00127/HiggsTTS.cpp</code>、revision
+        <code>2faff73419e384b83c9ab91b876db945546cbd2d</code>。
+      </dd>
+    </dl>
+    <p>
+      重みは<code>/srv/ai/models/higgs-tts-3-4b-gguf</code>、エンジンとbuildは
+      <code>/srv/ai/runtimes/higgstts-cpp-trial-20261206</code>へ保存した。
+      推論はC++とggmlで行い、モデル推論にPyTorchを使用していない。
+      ベンチマークのTCPクライアント・記録処理にはPython標準ライブラリを使用した。
+    </p>
+  </section>
+  <section id="method">
+    <h2>実行条件と再現手順</h2>
+    <p>
+      CMake
+      Release、<code>-DGGML_VULKAN=ON</code>でbuildし、CLIとserverの両targetを使用した。
+      Linux用serverのlinkでWindows用<code>ws2_32</code>が指定されるため、外部checkoutのCMakeLists.txtを
+      <code>if(WIN32)</code
+      >時だけlinkするよう修正した。差分を<code>engine-local.patch</code>へ保存した。
+      GPUは<code>VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/radeon_icd.json</code>で選び、 logでRadeon 8060SのVulkan
+      backendが選択されたことを確認した。CPU backendは既定4 thread、
+      <code>OMP_NUM_THREADS=4</code>、同時要求は1、temperature 0.9、seed 42。
+    </p>
+    <p>
+      参照音声は<a href="./irodori-v41-small-mf-research-2026-12-05.html">前日のIrodori実機試験</a
+      >の
+      <code>audio-fixed/calm-female.wav</code
+      >と<code>calm-male.wav</code>という合成音声を使用した。
+      参照文は「こんにちは。今日はどんなことをお手伝いしましょうか。気軽に話しかけてください。」。
+      女性参照は6.4秒。エンジン内部で24 kHzへ変換し、参照音声の符号化結果をサーバーで再利用する。
+      出力は24 kHz mono、保存WAVは16 bit PCM。実在人物の録音は使用していない。
+    </p>
+    <p>
+      一時serverはloopbackの<code>127.0.0.1:19989</code>のみで待ち受ける。
+      通常生成は長さ付きfloat32 PCMをまとめて返し、streamingは独自のframe付きPCMを返す。
+      OpenAI互換HTTP
+      APIではない。streamingだけ<code>--max-actions 750</code>を指定し、
+      最長の出力9.36秒は上限に到達していない。
+      既存Providerは停止・再起動せず、要求は逐次送信した。LLMの能動生成との同時負荷試験は行っていない。
+    </p>
+    <p>
+      RTFはTCP要求開始から最終応答までの時間を、末尾無音処理後の受信PCM長で割った値。
+      全文生成・decode・loopback転送を含み、モデル読込と参照音声の初回符号化を除く。
+      最初のPCM受信時刻は可聴音の開始時刻ではなく、consumerの音声再生bufferも含まない。
+      同一seedの繰返しは速度のばらつきの確認であり、異なる生成候補の品質分布を表さない。
+      挨拶文は参照音声と同文なので、未知文の読みは短文・数字地名文・英語混在文で別に点検した。
+    </p>
+  </section>
+  <section id="performance">
+    <h2>生成速度とメモリー</h2>
+    <table>
+      <caption>
+        女性参照、各3要求の中央値。モデルと参照音声を読込済みで、各モードの最初の要求も含む。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">方式・入力</th>
+          <th scope="col">音声長</th>
+          <th scope="col">完了時間</th>
+          <th scope="col">RTF</th>
+          <th scope="col">再生速度比</th>
+          <th scope="col">最初のPCM</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">通常・短文</th>
+          <td>3.16秒</td>
+          <td>1.205秒</td>
+          <td>0.381</td>
+          <td>2.62倍</td>
+          <td>1.205秒</td>
+        </tr>
+        <tr>
+          <th scope="row">通常・挨拶文</th>
+          <td>7.76秒</td>
+          <td>3.243秒</td>
+          <td>0.418</td>
+          <td>2.39倍</td>
+          <td>3.243秒</td>
+        </tr>
+        <tr>
+          <th scope="row">streaming・短文</th>
+          <td>3.16秒</td>
+          <td>1.463秒</td>
+          <td>0.463</td>
+          <td>2.16倍</td>
+          <td>0.725秒</td>
+        </tr>
+        <tr>
+          <th scope="row">streaming・挨拶文</th>
+          <td>7.76秒</td>
+          <td>3.319秒</td>
+          <td>0.428</td>
+          <td>2.34倍</td>
+          <td>0.716秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      短文は「はい、わかりました。すぐに確認します。」。
+      女性の数字・地名文は9.36秒の音声を通常3.857秒、RTF 0.412で生成し、 streamingでは3.948秒、RTF
+      0.422、最初のPCM 0.721秒だった。 男性参照の短文・挨拶文・喜びtag付き文は各1回でRTF
+      0.431〜0.463だった。 streamingの最初の要求は最初のPCM 0.803秒、RTF
+      0.499で、後続の短文2回は約0.72秒、RTF約0.463。
+      7件すべてで、最初のchunk受信から即時再生した場合の累積受信音声長が後続chunkの到着待ちに追いつかれる区間はなかった。
+      実機の音声出力における途切れを聴取評価した結果ではない。
+    </p>
+    <p>
+      初回CLIのプロセス全体は2.80秒、参照符号化307 ms、AR生成1,358 ms、音声decode 51 ms。
+      3.16秒の音声に対する内部3段階のRTFは0.543だが、読込・保存まで含む全体のRTFは約0.886になる。
+      一時serverの読込と参照準備は1.10〜1.21秒。OSのfile cacheを消去したcold disk試験ではない。
+    </p>
+    <p>
+      一時serverのprocess peak RSSは約2.73 GiB。女性の最終要求後のDRM fdinfoは、同じclient IDの1件で
+      GTT 2,977,740 KiBとVRAM約267,700 KiB、合計約3.10 GiBを報告した。
+      同じclientを示す複数fdを重複加算していない。これは測定時点のdriver表示であり、 peak
+      GPU割当量やシステム全体のpeakメモリーではない。UMAのためRSSと単純に加算しない。
+    </p>
+  </section>
+  <section id="quality">
+    <h2>読みの補助確認と未評価事項</h2>
+    <p>
+      全生成が終わりHiggsの一時processを終了してから、代表13音声を既存のWhisper
+      large-v3-turboへ渡した。 日本語指定、temperature
+      0、同時処理1。速度測定とは別の工程で、ASR処理時間はTTS測定に含めない。
+      22音声すべてが有限値で生成され、server保存21件に振幅のclippingはなかった。
+    </p>
+    <table>
+      <caption>
+        代表音声のWhisper認識。文字表記の違いと実際の誤読の可能性を区別する。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">入力</th>
+          <th scope="col">結果</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">短文・挨拶文、女性／男性</th>
+          <td>句読点・空白を除いて入力と一致。streamingの短文と挨拶文も同様。</td>
+        </tr>
+        <tr>
+          <th scope="row">数字・地名</th>
+          <td>
+            「十二月六日」「午後三時」「東京駅」「丸の内北口」「二十五ページ」を認識。ASRは12月6日、午後3時、25ページと数字表記にした。通常とstreamingで同じ認識。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">英単語混在</th>
+          <td>
+            Saveが「セット」、READMEが「Redmi」になり、APIは維持した。TTSの誤読とASRの誤認識は未分離。試聴と読み補正の比較が必要。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">喜び・ささやきtag</th>
+          <td>
+            日本語本文を維持。tagが文字列として認識結果に混入しなかった。感情・声質の制御効果は未採点。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">ため息tag</th>
+          <td>「はぁ」が「はあ」と認識され、続く本文を維持。ため息としての自然さは未評価。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      公式model cardの日本語品質区分は今回のGGUF・独自C++実装の品質保証ではない。
+      今回はCERやMOS、accent、声の同一性のscoreを算出していない。
+      同じ文・同じ声での現行VOICEVOXやQwenとの厳密な比較、長文安定性、複数seed、
+      LLM同時生成時のGPU競合、LARM経由とEumenes実機器での遅延・再生の受入れは未評価のまま検証を終了した。
+      速度目標RTF 0.5以下は満たしたが、修正後も音質が利用者の受入れに達せず、不採用となった。
+    </p>
+  </section>
+  <section id="artifacts">
+    <h2>保存物・後処理・出典</h2>
+    <p>
+      結果は<code>/srv/ai/results/larm/tts/2026-12-06-higgs3</code>に保存した。
+      <code>manifest.json</code
+      >がrevision・hash・環境・終了確認、<code>benchmark.py</code>が再実行用client、
+      <code>benchmark.json</code
+      >が全要求とchunk到着時刻・メモリー、<code>validate.py</code>と
+      <code>validation.json</code
+      >がASR点検、<code>audio/</code>が試聴WAVとASR生出力である。 build
+      log、一時server log、初回CLIのlogとtime、Linux用CMake patchも保存した。
+      重み・build成果物・生成音声はsource repositoryへ追加していない。
+    </p>
+    <p>
+      測定後は全3一時serverとCLIの終了を確認し、20:19 JSTにGPU使用率0%を確認した。
+      永続serviceは作成していない。公開capability、model/runtime mapping、API契約、lifecycle
+      policyの変更がないため、 canonical Pageの能力一覧も変更していない。
+    </p>
+    <p>
+      上流の公開情報は次のURLを上記revisionで確認した。
+      <code>https://github.com/Rafa00127/HiggsTTS.cpp</code>、 <code>https://huggingface.co/NeemaShioSe/HiggsTTS3.gguf</code>、
+      <code>https://huggingface.co/bosonai/higgs-tts-3-4b</code>。
+      元モデルのLICENSEとPROMPTING.mdをモデル保存先へ保持した。 license名はBoson Higgs TTS 3
+      Research and Non-Commercial Licenseで、Apache/MITモデルとして扱わない。
+      今回はローカルの評価試験であり、製品運用の許諾判定は行っていない。
+    </p>
+    <p>Built with Higgs TTS 3 licensed from Boson AI USA, Inc.</p>
+  </section>
+</article>

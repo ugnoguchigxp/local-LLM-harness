@@ -22,6 +22,116 @@
         </tr>
       </thead>
       <tbody>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="image-vectorization-circle-distortion"
+        >
+          <th scope="row">
+            <a href="./image-vectorization-circle-distortion-2026-12-06.html"
+              >画像ベクトル化で真円が縦長になる出力の調査</a
+            >
+          </th>
+          <td>
+            円弧の幾何、前後処理、補助推論と回帰試験。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>image-vectorization-circle-distortion</code></small
+            >
+          </td>
+          <td>
+            2026-12-06。提示パスの変形を再現。元PNGによる推論再現は入力未取得のため未完了。修正案は未配備。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="eumenes-image-vectorization">
+          <th scope="row">
+            <a href="./eumenes-unlimited-svg-domain-handoff-2026-12-06.html"
+              >Eumenes向けUnlimited-SVGドメイン連携プロンプト</a
+            >
+          </th>
+          <td>
+            既存LARM設定、専用Providerの接続・claim、画像入力とSVG成果物、期限・取消・受入条件。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>eumenes-image-vectorization</code></small
+            >
+          </td>
+          <td>
+            2026-12-06。配備済みAPIを使うEumenes側への実装依頼。Eumenes実装・画面受入は依頼先の対象。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="higgs3-q4-vulkan-trial">
+          <th scope="row">
+            <a href="./higgs3-q4-vulkan-trial-2026-12-06.html"
+              >Higgs TTS 3のAMD実機試験・音割れ修正と不採用判断</a
+            >
+          </th>
+          <td>
+            日本語生成速度、音割れ調査、公式codecとの照合、試聴後の不採用判断と試用資産の削除記録。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>higgs3-q4-vulkan-trial</code></small
+            >
+          </td>
+          <td>
+            2026-12-06、修正版も試聴で不採用。取得モデルと試用エンジンを削除し、検証記録を保持。正式登録・既定TTS変更なし。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="unlimited-svg-on-demand">
+          <th scope="row">
+            <a href="./unlimited-svg-on-demand-api-2026-12-06.html"
+              >Unlimited-SVGのオンデマンドAPIとAMD実行設定</a
+            >
+          </th>
+          <td>
+            専用Profile・API・起動停止・静的SVG検証・画像GPU化とattention設定の実測。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>unlimited-svg-on-demand</code></small
+            >
+          </td>
+          <td>
+            2026-12-06。mainへ実装。本番APIで起動・推論・解放・再起動・idle停止を受入。約7〜11秒へ短縮。配備release
+            544161a33682。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="unlimited-svg-local-trial">
+          <th scope="row">
+            <a href="./unlimited-svg-local-trial-2026-12-06.html"
+              >Unlimited-SVGの取得とAMD実機試験</a
+            >
+          </th>
+          <td>
+            Q8_0と対応projector、固定revisionの推論エンジン、CPU・HIPによる3画像のSVG生成と再現手順。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>unlimited-svg-local-trial</code></small
+            >
+          </td>
+          <td>
+            2026-12-06試験。図形・数値入りグラフ・日本語図解の3/3が有効なSVG。HIP構成で約39〜40秒。正式サービス登録なし。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="larm-mac-connectivity-health">
+          <th scope="row">
+            <a href="./larm-mac-connectivity-health-2026-12-01.html"
+              >Mac接続不調時のLARM API健康調査</a
+            >
+          </th>
+          <td>
+            入口・制御API、LAN通信、定期監視失敗とMac側の未確認事項。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>larm-mac-connectivity-health</code></small
+            >
+          </td>
+          <td>
+            2026-12-01調査。APIとEumenes名義のLLM・TTS要求の成功を確認。監視のmodel指定が古く、Mac側の原因・復旧は未確認。
+          </td>
+        </tr>
         <tr data-kind="evidence" data-state="current" data-domain="lingsante-pulse-on-demand-trial">
           <th scope="row">
             <a href="./lingsante-pulse-on-demand-trial-2026-11-29.html"
@@ -58,6 +168,89 @@
           </td>
           <td>
             2026-11-29初回ソース調査。同日追加の実機試験でCPU／GPU推論成功。需要発生までAPI実装・登録は保留。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="ruri-embedding-standardization">
+          <th scope="row">
+            <a href="./ruri-embedding-standardization-2026-11-21.html"
+              >Ruri v3 130m Embedding APIとツールチェーンの統一</a
+            >
+          </th>
+          <td>
+            512次元の意味空間、ONNX変換、再取得・固定化、ProfileとAPI受入。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-embedding-standardization</code></small
+            >
+          </td>
+          <td>2026-11-21本番配備・公開API受入済み。全7 Profileを統一、旧E5は停止。</td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="ace-step15-adoption-assessment">
+          <th scope="row">
+            <a href="./ace-step15-adoption-assessment-2026-11-15.html"
+              >ACE-Step 1.5の導入状況と追加導入の検討</a
+            >
+          </th>
+          <td>
+            通常版の配備・実効catalog、ROCm生成実績、XL・補助LM・音源編集の追加範囲。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ace-step15-adoption-assessment</code></small
+            >
+          </td>
+          <td>
+            2026-11-15読み取り調査。通常版は導入・過去生成済み。今回の起動・生成・配備変更なし。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="sophon-realtime-amd-trial">
+          <th scope="row">
+            <a href="./sophon-realtime-amd-trial-2026-11-15.html"
+              >Sophon-RealtimeのAMD試用と日本語会話品質</a
+            >
+          </th>
+          <td>
+            ROCmでの起動、Mac接続、実測、利用者評価とforkでの改善範囲。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>sophon-realtime-amd-trial</code></small
+            >
+          </td>
+          <td>
+            2026-11-15、音声入出力は成功。モデル能力を理由に採用見送り。試用リソースは削除済み。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="sophon-realtime-amd-feasibility">
+          <th scope="row">
+            <a href="./sophon-realtime-amd-feasibility-2026-11-15.html"
+              >Sophon-RealtimeのAMD実行可能性</a
+            >
+          </th>
+          <td>
+            Flash-4bit、gfx1151対応、メモリ予算、日本語ターン制御と段階的な試験方針。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>sophon-realtime-amd-feasibility</code></small
+            >
+          </td>
+          <td>2026-11-15の初回調査。同日の試用後に採用見送り・リソース削除済み。LARM統合なし。</td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="haru4b-amd-local-trial">
+          <th scope="row">
+            <a href="./haru4b-amd-local-trial-2026-11-15.html">Haru-4BのAMD音声対話試用</a>
+          </th>
+          <td>
+            公式構成、BF16取得、Ryzen AI MAX+ 395での音声生成と処理速度。<small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>haru4b-amd-local-trial</code></small
+            >
+          </td>
+          <td>
+            2026-11-15、標準PyTorchで日本語音声入出力に成功。定常中央値115.36ms、GPU peak
+            10.293GiB。利用者試用後に終了し、リソースを削除。調査記録を保持。
           </td>
         </tr>
         <tr data-kind="research" data-state="current" data-domain="llama-cpp-upgrade-assessment">
@@ -172,6 +365,44 @@
           <td>
             2026-11-13調査。6ファイルのヘッダーを照合。HyperFlow
             Q8とQ5を第一比較候補とし、動画生成は未実施。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="h3-image-quality-production">
+          <th scope="row">
+            <a href="./h3-image-quality-production-2026-11-15.html"
+              >H3画像生成の入力整形と内部高解像度化</a
+            >
+          </th>
+          <td>
+            CPUによる英語化、引用文字の保持、内部最大2048px、出力上限2048pxと生成履歴。
+            <small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>h3-image-quality-production</code></small
+            >
+          </td>
+          <td>
+            2026-11-15 19:27
+            JST、本番0b89a00331f2へ反映。日本語512角・詳細UI2048×1536・Qwenの3件を受入。常駐7
+            process保持。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="h3-image-quality-audit">
+          <th scope="row">
+            <a href="./image-quality-audit-2026-11-15.html"
+              >悟空とセルの画像生成不良とH3生成条件の調査</a
+            >
+          </th>
+          <td>
+            元画像の再現、英語caption・生成解像度の比較、重みとエンジンの更新確認。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>h3-image-quality-audit</code></small
+            >
+          </td>
+          <td>
+            2026-11-15確認。入力整備で場面と不要文字は改善。顔・動作の品質は未解決で、静止・戦闘の追加4件を比較。本番変更なし。
           </td>
         </tr>
         <tr data-kind="contract" data-state="current" data-domain="h3-primary-image-service">
@@ -4449,6 +4680,22 @@
             <code>current</code> · 正本領域:
             <code>media-on-demand-delivery</code>。2026-10-06の配備・検証結果。
           </td>
+        </tr>
+        <tr data-kind="evidence" data-state="implemented" data-domain="visionpsy2-vlm-comparison">
+          <th scope="row">
+            <a href="./visionpsy2-vlm-comparison-2026-12-06.html"
+              >VisionPsy2と既存LFM3-VLの実機比較</a
+            >
+          </th>
+          <td>
+            固定sampleの認識・日本語画面読み取りとCPU/Vulkan測定
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>implemented</code> · 正本領域:
+              <code>visionpsy2-vlm-comparison</code></small
+            >
+          </td>
+          <td>2026-12-06の探索評価。取得と単体測定の記録。</td>
         </tr>
         <tr data-kind="evidence" data-state="implemented" data-domain="mirage-poc-evaluation">
           <th scope="row">

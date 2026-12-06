@@ -1,0 +1,360 @@
+<article lang="ja">
+  <h1>Haru-4Bの公式資料調査とRyzen AI MAX+ 395での音声対話試用</h1>
+  <aside>
+    <p>
+      2026-11-15、利用者の指示で試用を終了した。サービスを停止し、モデル・生成音声・試用ソースを削除済み。
+      専用Python環境も、これを借用していた別のSophon取得処理の完了を待ち、同日16:00 JSTに削除した。
+      試用サービスの消滅、8998番の待受停止、3か所の試用ディレクトリの不存在を確認した。
+      以下の数値と保存先は試験実施時の記録である。
+    </p>
+  </aside>
+  <p>
+    2026-11-15 JST検証。Haru-4BのBF16重みをダウンロードし、Radeon 8060SのROCm環境で
+    日本語音声入力から音声・テキスト出力まで実行できた。標準PyTorch版の24秒試験では、
+    ウォームアップ後のフレーム処理中央値115.36ms、p95は116.34msで、133.33msの処理予算を下回った。
+    このPCで試用可能と判断する。ただし他のGPU推論との同時使用、実マイクの遅延、割り込み品質、長時間安定性は別途評価が必要である。
+  </p>
+  <section id="model">
+    <h2>モデルの性質と記事の確認</h2>
+    <p>
+      公式公開日は2026-11-13。Qwen3.5-4Bを基盤に、音声を受けながら同時に音声を出す研究用の
+      事前学習済みモデルである。ASR・会話LLM・TTSを順番に呼び出す方式とは異なり、相づちや発話の重なりを
+      同一モデルで扱う。コードと重みはApache-2.0で公開され、日本語を含む主要9言語に対応する。
+      一般的な指示追従アシスタントではなく、事実の正確さや指示への厳密な追従は期待しすぎない。
+    </p>
+    <table>
+      <caption>
+        公式構成とチェックポイントの実物確認
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">確認内容</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">時間軸</th>
+          <td>
+            24kHz、3200サンプルを1フレームとし、7.5Hzで音声入力・音声出力・テキストを同期する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">音声表現</th>
+          <td>VibeVoice系の連続64次元潜在表現。MeanFlowの4層MLPヘッドで1ステップ生成する。</td>
+        </tr>
+        <tr>
+          <th scope="row">言語モデル</th>
+          <td>32層、hidden size 2560。全注意8層と線形注意24層からなる。</td>
+        </tr>
+        <tr>
+          <th scope="row">実際の総規模</th>
+          <td>
+            重みヘッダーで合計5,270,000,899要素。LM約4.206B、codec約0.687B、head約0.363Bに音声投影などが加わる。「4B」は全構成の合計ではない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">重み容量</th>
+          <td>10,540,113,510 bytes、約10.54GB / 9.82GiB。BF16、safetensors形式。</td>
+        </tr>
+        <tr>
+          <th scope="row">人物・声</th>
+          <td>所定形式の人物カードと3秒〜3分の参照音声を使う。公式配布に声は同梱されない。</td>
+        </tr>
+        <tr>
+          <th scope="row">推論実装</th>
+          <td>
+            Linux向けPyTorchとWebデモ、Apple Silicon向けMLX、vLLM-Omniプラグイン。公式Quick
+            startはNVIDIA GPU約12GBを案内する。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      公称65.2msはM1 Maxのint8実装・有線音声入出力での処理遅延で、フレーム化による最大133msを除く。
+      B300での約15msも異なるハードウェアの開発元測定であり、このAMD機の応答開始時間を示す値ではない。
+      4000万時間以上の音声と1300万時間以上の全二重対話、256基のB200で約8日の学習は開発元公表値である。
+      学習には分離・復元した対話音声を用い、音声が重なる部分の分離誤差が残ること、詳細技術報告と学習コードの追加公開予定が説明されている。
+    </p>
+  </section>
+  <section id="host">
+    <h2>このPCの適合性</h2>
+    <p>
+      AMD Ryzen AI MAX+ 395、16コア32スレッド、Radeon 8060S Graphics、OSから見た物理メモリ121GiB。
+      調査開始時のMemAvailableは約91GiB、ディスク空きは487GiBで、モデル容量には十分な余裕があった。
+      ROCm PyTorchはGPUを認識し、HIP側の利用可能総容量は100GiBと報告した。
+      統合GPUでrocm-smiが表示する固定VRAM 2GiBだけをモデル容量の上限には扱わない。
+    </p>
+    <p>
+      既存のOrnith、Whisper、Graniteなどは既存の要求経路が管理する実行状態であり、Haruに合わせて
+      停止・置換していない。試験開始前のGPU使用率は0%。本測定はそれらの本格的な推論との
+      同時負荷試験ではない。メモリに収まることと、音声の締切に間に合うことを分けて評価した。
+    </p>
+  </section>
+  <section id="reproduction">
+    <h2>取得物と再現条件</h2>
+    <table>
+      <caption>
+        2026-11-15に確認したリビジョンと保存先
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">LARM調査source</th>
+          <td><code>35ac977283a29e84cc806c8d0172c3fd53715456</code></td>
+        </tr>
+        <tr>
+          <th scope="row">既存LARM配備先</th>
+          <td><code>/srv/ai/apps/larm-releases/759be202322a</code>。試用によるrelease変更なし。</td>
+        </tr>
+        <tr>
+          <th scope="row">Haru source</th>
+          <td><code>7fe6b7665f8bf035998f401f8cb779fbe53f2751</code></td>
+        </tr>
+        <tr>
+          <th scope="row">モデルrevision</th>
+          <td><code>8d6e83bcd3701a76fc27a764965665da1df7da78</code></td>
+        </tr>
+        <tr>
+          <th scope="row">モデルSHA-256</th>
+          <td><code>ad2c3534ef6bd88525e22e5da3ac4fb739368406bf3b1c852cbafbade647c0fa</code>。Hub metadataと実ファイルが一致。</td>
+        </tr>
+        <tr>
+          <th scope="row">実行環境</th>
+          <td>
+            Python 3.13.15、torch 2.11.0+rocm7.13.0、HIP 7.13.99004、transformers
+            5.23.0、haru-speech 0.1.1。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">実行用ディレクトリ</th>
+          <td>
+            <code>/srv/ai/apps/haru-trial-20261115</code
+            >。既存の検証済みROCm環境を複製し、依存をこの複製内で更新。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">重み</th>
+          <td><code>/srv/ai/models/higurashi-ai/Haru-4B</code></td>
+        </tr>
+        <tr>
+          <th scope="row">結果・音声・依存一覧</th>
+          <td>
+            <code>/srv/ai/data/haru-trial-20261115</code
+            >。生成メディアと実行ログはリポジトリ外に保存。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">計算条件</th>
+          <td>
+            GPU_MAX_HW_QUEUES=1、OMP/MKL
+            threads=8、TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1、標準torch
+            codec、BF16、1セッション。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      既存TTS環境のtorchと依存は変更していない。試用はLARMのProvider・Profile・model catalogへ
+      登録しない独立プロセスである。catalog revisionの取得・棚卸しは本試用の対象外で、
+      既存Profileのモデル対応や公開APIは変更していないため、コンセプトPageとモデル一覧Pageの更新対象はない。
+    </p>
+  </section>
+  <section id="measurements">
+    <h2>実測結果と限界</h2>
+    <p>
+      日本語の既定人物カード、seed 42を使用。参照音声とユーザー側の試験入力は
+      <strong>VOICEVOX:春日部つむぎ</strong>で生成した。人間の録音による品質試験ではない。
+      入力は名前と日本語会話の可否を尋ねる音声と無音。Haruは日本語テキストと音声波形を生成し、
+      「こんにちは」「もちろんですよ」などに続いて人物カード由来の趣味や年齢を話した。
+      名前への正確な回答や質問全体への追従まで合格したとは判断しない。
+    </p>
+    <table>
+      <caption>
+        標準PyTorch経路、180出力フレーム・24秒の試験
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">測定</th>
+          <th scope="col">結果</th>
+          <th scope="col">意味</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">初回モデル読込</th>
+          <td>4.85秒</td>
+          <td>重みのロード時間。会話の応答開始時間とは別。</td>
+        </tr>
+        <tr>
+          <th scope="row">最初のprompt処理</th>
+          <td>7.61秒、321 positions</td>
+          <td>参照音声の処理と初回の演算準備を含む。</td>
+        </tr>
+        <tr>
+          <th scope="row">最初のstep</th>
+          <td>約1361ms</td>
+          <td>初回はリアルタイム予算を超える。Webサーバーでは事前warm-upを行う。</td>
+        </tr>
+        <tr>
+          <th scope="row">定常step中央値</th>
+          <td>115.36ms</td>
+          <td>179 stepの先頭15件を除く164件。音声encode・LM・decode・CPUへの出力までを含む。</td>
+        </tr>
+        <tr>
+          <th scope="row">定常step p95</th>
+          <td>116.34ms</td>
+          <td>同じ164件。マイク・ネットワーク・ブラウザ再生遅延は含まない。</td>
+        </tr>
+        <tr>
+          <th scope="row">RTF</th>
+          <td>0.866</td>
+          <td>定常処理時間÷音声長。1未満でリアルタイム処理に追従するが余裕は小さい。</td>
+        </tr>
+        <tr>
+          <th scope="row">PyTorch GPU確保peak</th>
+          <td>10.293GiB</td>
+          <td>このプロセスのallocated最大値。システム全体や長時間cacheの上限ではない。</td>
+        </tr>
+        <tr>
+          <th scope="row">出力</th>
+          <td>24kHzの音声と日本語テキスト</td>
+          <td>NaN/Infなし、音声RMS 0.0678。自然さ・声の再現性は聴感評価を要する。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      公式Triton codecも指定して試したが、実装がtorch.version.cudaの存在を必要条件とし、
+      ROCmでは利用不可としてセッション作成時に終了した。AMD上でTritonカーネル自体が
+      実行不能と検証したわけではない。今回は条件判定の改変やAMDへの移植は行わず、動作したtorch経路を採用した。
+      Transformersのcausal_conv1dとGated DeltaNetには標準PyTorchへのフォールバック警告が出るが、
+      音声入出力は成立した。これらの最適化には改善の余地がある。
+    </p>
+    <p>
+      残る評価は、実マイクと有線ヘッドホンでの会話、相づちと明示的な割り込みの違い、
+      ネットワーク越しの音切れ、他Provider推論との同時実行、10〜30分の継続とcache増加である。
+      この短い試験をもって長時間・複数セッション・本番採用の合格とは扱わない。
+    </p>
+  </section>
+  <section id="websocket">
+    <h2>Webデモの実通信試験</h2>
+    <p>
+      15:41〜15:43 JSTに起動済みサーバーで日本語config取得、既定参照音声、人物カードからの
+      セッション作成、Opus/WebSocketの音声送受信を実行した。450フレーム・60秒分を
+      実時間に合わせて送り、受信音声は60.12秒、送信開始から終了待ちを含む経過時間は62.09秒。
+      音声は全サンプル有限値で、サーバーのエラー通知なし。会話ログも450フレーム完了を示し、終了後のGPU使用率は0%だった。
+    </p>
+    <p>
+      人物カードと参照音声の準備はwarm-up後の0.41秒。準備済みフレームの最初の音声packetは
+      WebSocket試験開始の約5ms後に届いたが、これは返答を考える時間や実マイクから耳までの遅延ではない。
+      テキストには自己紹介と日本語応答が出る一方、無音区間には独り言のような継続も見られた。
+      マイク、クライアントPCからのSSH接続、音質の聴感、長時間安定性はこの試験では確認していない。
+      試験結果は<code>result-websocket.json</code>、音声は<code>reply-websocket.wav</code>に保存した。
+    </p>
+  </section>
+  <section id="try">
+    <h2>終了した試用の接続方法の記録</h2>
+    <p>
+      Linuxホストの127.0.0.1:8998で日本語Webデモを起動した。
+      一時サービス名は<code>haru-trial-20261115.service</code>、開始は2026-11-15 15:40:34 JST、
+      最大稼働時間は2時間で17:40:34 JSTに自動停止する予定だったが、利用者の指示で先に停止した。
+      自動起動は設定していない。試用時は1セッション、会話上限30分。
+      日本語の既定参照には試験用のVOICEVOX音声を用意した。利用者自身の3秒以上の参照音声にも変更できる。
+    </p>
+    <p>
+      試用時は手元のMacのターミナルまたはWindowsのPowerShellで次を実行し、そのウィンドウを開いたまま
+      ブラウザで<code>http://localhost:8998</code>を開く方法を案内した。サービス停止後は接続できない。
+      マイクの使用を許可し、日本語の人物設定と声を確認して会話を開始する。
+      SSHによる転送先が手元のlocalhostになるため、ブラウザのマイク利用条件を満たす。
+    </p>
+    <pre><code>ssh -N -L 8998:127.0.0.1:8998 ugnoguchi@192.168.0.130</code></pre>
+    <p>
+      利用者から実際に試用できたとの報告を受けた。終了時はホストで
+      <code>systemctl --user stop haru-trial-20261115.service</code>を実行した。
+      重みと音声結果も削除しており、再試用には取得と環境準備からやり直す必要がある。調査文書は保持する。
+    </p>
+  </section>
+  <section id="integration">
+    <h2>LARMへの採用判断</h2>
+    <p>
+      現段階では独立した音声対話の比較試験に適する。既存会話LLMの置換や、LLM出力文を忠実に発声する
+      TTSの置換は未検証で、公開DuplexSessionはテキスト回答を音声化するだけのAPIではない。
+      LARMに導入するなら、音声入出力を双方向に運ぶ契約、セッション単位のcache・終了処理、
+      warm-upとidle停止、会話優先度、GPU競合時の扱いを新たに設計する必要がある。
+      現行Profileやモデルfamilyを優遇して自動的にHaruへ切り替えることはしない。
+    </p>
+  </section>
+  <section id="user-evaluation-and-learning">
+    <h2>利用者の試用評価と会話蓄積による改善の範囲</h2>
+    <p>
+      2026-11-15、利用者は実際に試用し、MCPについて似た聞き返しを繰り返す会話を報告した。
+      利用者の評価は、現状の会話内容では実用が難しく、MCP接続後の有用性にも期待しにくいというものだった。
+      本試用デモにはMCPクライアントを組み込んでおらず、モデルが「MCPは使える」と発話しても実際の接続能力の証拠にはならない。
+      この報告だけでは、略語の聞き取り、知識不足、応答生成の反復、音声の回り込みのいずれが主因かは確定できない。
+    </p>
+    <table>
+      <caption>
+        蓄積と学習の区別
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">方法</th>
+          <th scope="col">期待できることと制約</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">同じセッションで話し続ける</th>
+          <td>
+            過去の会話を状態として参照するが重みは更新されない。公開実装は推論専用で、自動的な追加学習は行わない。新たなstartでは会話cacheを作り直す。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">履歴・要約・用語説明を渡す</th>
+          <td>
+            個別の知識や会話の前提を補う余地はあるが、検索・長期記憶の仕組みは別途必要。推論や指示追従の改善は保証されない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">訂正した会話で追加学習する</th>
+          <td>
+            特定の受け答えを改善する研究の余地はある。未修正の誤答ログを蓄積するだけでは正解を教えられない。音声対話も訓練するなら話者別の音声・発話タイミング・対応する文字情報の設計が必要。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      開発元はファインチューニング用の基盤として公開し、自らも2チャンネル録音で追加学習を進めている。
+      ただし2026-11-15時点の公式説明では学習コードは今後公開予定で、このチェックアウトにも標準の学習手順はない。
+      このPCで推論できたことから追加学習の所要時間や実行可否を推定せず、未検証とする。
+      現段階ではMCPの操作判断を担わせる採用は見送り、追加学習を検討する場合もまず正解付きの小さな評価セットで
+      用語説明や人物カードの変更による改善と、音声入力経路の失敗を分けて測ることを推奨する。
+    </p>
+  </section>
+  <section id="sources">
+    <h2>一次資料</h2>
+    <ul>
+      <li>
+        <a href="https://github.com/higurashi-ai/Haru">公式コードとREADME</a
+        >：起動方法、音声参照、API、PyTorch/MLX/vLLM構成。
+      </li>
+      <li>
+        <a href="https://huggingface.co/higurashi-ai/Haru-4B">公式モデルカード</a
+        >：用途、構成、制約、Apache-2.0。
+      </li>
+      <li>
+        <a href="https://blog.higurashi.ai/melte/haru4b-ja/">開発元の日本語技術解説</a
+        >：公開日、学習、遅延の測定条件。
+      </li>
+      <li>
+        <a href="https://blog.higurashi.ai/melte/haru4b/">開発元の英語技術解説</a
+        >：フレーム化遅延と今後の研究。
+      </li>
+    </ul>
+  </section>
+</article>

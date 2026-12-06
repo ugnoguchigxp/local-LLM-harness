@@ -1,0 +1,244 @@
+<article lang="ja">
+  <h1>画像ベクトル化で真円が縦長になる出力の調査</h1>
+  <p>
+    提示されたSVGパスの縦長変形は再現した。直接原因は、半径177に対して端点間距離351が直径354より短く、2本とも大円弧を選んでいることである。
+    輪郭の理論外接矩形は354 × 399.989で、縦横比は1.129913となる。
+    同じ半径の円弧でも、互いに異なる中心を持つため、組み合わせた輪郭は真円ではない。
+  </p>
+  <aside>
+    <p>
+      元の添付PNGと元応答JSONはこのチャットの実行環境では取得できていない。同じPNGによる推論再現は未完了であり、以下の実推論は補助画像による検証である。
+      元PNGのSHA-256、元claim、元応答のmodelRevision・生成条件は未確認。現在のclaimや設定を元要求の値として扱わない。
+      元画像の保存先またはEumenesの元画像参照を照会中。
+    </p>
+  </aside>
+  <section id="scope">
+    <h2>検証対象と証跡</h2>
+    <p>
+      確認日は2026年12月6日JST。source
+      HEADは82579e2c71811ddd5a628a668731ecca48011cc6で、既存の未コミット変更を含む。
+      公開APIのhealthで確認した配備releaseは544161a336829dc27dc0656d048428233b678649、catalog
+      revisionはa9de9891d8215bd7307747e4a551e1cff3b41a8e12b23f6e18f1a473dd39cd07。
+      systemdの実効workerは/srv/ai/apps/unlimited-svg-host/9889babf1ea45244。contract.pyとserver.pyは調査時点のsourceとバイト一致した。
+    </p>
+    <p>
+      証跡はリポジトリ外の/srv/ai/experiments/svg-circle-distortion-20261206に保存した。
+      health、discovery、資格を伏せたclaim、入力PNG、前処理PNG、要求、公開応答2件、モデル生出力、再生応答、描画PNG、寸法測定JSONを含む。
+      本番workerの変更・配備・手動再起動は行わず、明示的な画像ベクトル化Connectionを作成して検証後に解放した。
+      生出力の再生は、そのConnectionでruntimeを確保した間に同じ子エンジンへ同じ要求を送った別の推論である。公開要求そのものを途中で傍受した記録ではない。
+    </p>
+  </section>
+  <section id="conditions">
+    <h2>要求、モデル、生成条件</h2>
+    <p>
+      解決経路はselector imageVectorization → Agent Profile image-vectorization → Provider
+      vectorization / image.vectorize → route image-vectorization-unlimited-svg → runtime
+      unlimited-svg → user systemd larm-unlimited-svg.service。 補助試験のclaim
+      modelはunlimited-svg。応答modelRevisionは98c99f44e7022b88b13a04e0658592c85e73f9b2。
+      重みはUnlimited-SVG-Q8_0.gguf、projectorはmmproj-Unlimited-SVG-BF16.gguf。
+      modelRevisionはモデルの識別値で、workerやエンジンのrevisionを表さない。
+    </p>
+    <table>
+      <caption>
+        補助試験で実際に使った条件
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">入力</th>
+          <td>白背景240 × 160、青い円82 × 82、赤い四角。元の添付画像とは別に生成した補助画像。</td>
+        </tr>
+        <tr>
+          <th scope="row">入力SHA-256</th>
+          <td>997c2b92b443c6600548ea5250c4132938a3568d4b829adeec086a624e8584bc</td>
+        </tr>
+        <tr>
+          <th scope="row">公開パラメータ</th>
+          <td>temperature 0、maxNewTokens 8192。</td>
+        </tr>
+        <tr>
+          <th scope="row">engineパラメータ</th>
+          <td>
+            seed 42、top_p 1、top_k 0、min_p 0、repeat_penalty 1、stream false、cache_prompt false。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">prompt</th>
+          <td>user contentに前処理済みPNGのimage_url、続いて先頭に空白を含むテキスト「 SVG:」。</td>
+        </tr>
+        <tr>
+          <th scope="row">実行</th>
+          <td>
+            llama.cpp
+            ce94c097bc2e6d8023728ce9f85de8247264d8b7に既存Unlimited-SVG対応patchとsplit-attention
+            patch。言語・画像ともROCm0。言語Flash Attention有効、画像側無効。context 32768、parallel
+            1。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">量子化</th>
+          <td>
+            言語Q8_0、projector BF16。モデルSHA-256
+            a47f8708d3c2c3a1f66a028143d87d03d3a0a518e0c79516fe7ed31e66553843、projector SHA-256
+            b2dbddb377e0da59512e471fa47851b0da8a4e684be088a2079146b2527831d8。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">usage</th>
+          <td>公開2回と生出力再生のすべてで入力1060、出力137 tokens。finish_reason stop。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+  <section id="pipeline">
+    <h2>どの段階で変形するか</h2>
+    <table>
+      <caption>
+        入力、生成、後処理の照合
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">段階</th>
+          <th scope="col">確認結果</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">LARM前処理</th>
+          <td>
+            EXIF正規化、RGBAを白へ合成、BICUBICで縦横比を維持して2048 ×
+            2048へpad。補助画像の青い円は82 × 82から703 × 703、縦横比1.000。240 × 160は2048 ×
+            1365へ拡大され、上下にpaddingが付く。非等方拡大ではない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">エンジン画像処理</th>
+          <td>
+            mtmd-image.cppのdeepseekocr preprocessingは単一global viewをaspect-preserving
+            fit-and-pad。2048角の入力を同じ2048角へ渡す。max_tiles
+            0によりtilingを行わない。コード確認による結論であり、画像埋め込みからの逆復元はしていない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">モデル出力</th>
+          <td>
+            提示された出力には半径177・端点距離351の円弧が含まれ、この時点のパスだけで縦長になる。補助推論は半径171を生成し、元のパスと一致しなかった。モデル生出力の再生と公開応答2回はバイト一致。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">worker後処理</th>
+          <td>
+            extract_svgはcode
+            fence・前後の空白を外し、XMLと静的安全性を検証して同じSVG文字列を返す。座標・円弧半径・viewBox・transformを書き換えない。提示パスも変形したまま検証を通る。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">gatewayとclient</th>
+          <td>
+            gatewayは応答JSONと要求の整合性を検証し、元応答のバイト列を返す。clientは応答を検証する。幾何を修正しない。利用者から、Eumenes保存SVGはLARM応答とバイト一致し、previewは縦横比を保持すると報告されている。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      提示パスの直接原因はSVGの生成値にある。現行実装では前処理の非等方拡大や後処理の座標変換を示す証拠はなく、幾何品質を保証しない生成パスがそのまま通過する。
+      元PNGと元要求・生出力が未取得のため、元要求における生成段階の確定、量子化・画像条件・エンジンによる差の切り分けは未完了。Q8_0が原因と断定しない。
+    </p>
+  </section>
+  <section id="geometry">
+    <h2>円弧の幾何と再現結果</h2>
+    <pre><code>M491 504A177 177 0 1 1 140 504 177 177 0 1 1 491 504Z</code></pre>
+    <p>
+      端点は(491,504)と(140,504)。中点は(315.5,504)、端点間距離は351、半径は177。
+      large-arc-flagが1の2本の円弧の中心は、中点から上下に√(177² − 175.5²) = 22.994565ずれる。
+      大円弧を選ぶため輪郭の横幅は354、高さは2 × (177 + 22.994565) = 399.989129。
+      半径と半弦長の差がわずか1.5でも、半円付近では中心位置のずれが大きくなる。
+    </p>
+    <table>
+      <caption>
+        1024 × 1024での独立描画。alpha 128以上の青領域を測定。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">幅 × 高さ</th>
+          <th scope="col">高さ / 幅</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">利用者の計測</th>
+          <td>353 × 400</td>
+          <td>約1.133</td>
+        </tr>
+        <tr>
+          <th scope="row">提示パスのCairoSVG描画</th>
+          <td>354 × 400</td>
+          <td>1.129944</td>
+        </tr>
+        <tr>
+          <th scope="row">補助PNGの公開API応答</th>
+          <td>351 × 352</td>
+          <td>1.002849</td>
+        </tr>
+        <tr>
+          <th scope="row">提示パスの半径のみ175.5へ修正した例</th>
+          <td>351 × 350</td>
+          <td>0.997151</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      描画の1 px差は境界の閾値・ラスタライザの影響を含む。13%の変形を説明する差ではない。
+      補助応答のパスはM491 503A171 171 0 1 1 140 503 171 171 0 1 1 491 503Z。
+      半径171は半弦長175.5より小さいため、SVG規則が半径を175.5へ引き上げ、2本の半円になる。一方、177は規則による補正を受けず大円弧となる。
+      補助応答・生出力の共通SHA-256は85e83a45cc2405f4a61ac0db86b507bfa24e541f63b1a25d4dae704d6d366921。
+    </p>
+    <p>
+      計算根拠はSVG仕様の円弧フラグと半径補正規則。参考URL:
+      https://www.w3.org/TR/SVG/paths.html#PathDataEllipticalArcCommands 。
+      元画像と一致しない補助画像の結果を、元の不具合が解消した証拠として扱わない。
+    </p>
+  </section>
+  <section id="regression">
+    <h2>修正案と回帰試験</h2>
+    <p>
+      修正案は、前処理済み画像の対応輪郭を照合し、円である根拠が高い単純図形に限って円プリミティブへ再フィットすること。
+      このパスだけなら中心(315.5,504)、半径175.5のcircle、または同じ半径の2本の半円にすれば真円になる。
+      ただし実入力との大きさ・中心・色・重なりも比較して採否を決める。全SVGの縦横方向のscaleやviewBoxを変える方法は、四角など他の図形まで変形させる。
+      等しいrxとryだけでcircleに置き換えると意図したレンズ形なども壊すため、元画像の輪郭検証を必須とする。
+      prompt変更や量子化変更だけでは形状保証とせず、同じ受入試験で比較する。
+    </p>
+    <p>
+      benchmarks/vision/unlimited-svg/check_circle.pyに、元PNGと返却SVGまたは応答JSONを取り込み、1024角へ描画して青い図形を測る受入checkerを追加した。
+      入力と出力の高さ/幅がともに1から±2%以内であることを要求する。
+      test_circle.pyは提示された不良パスの不合格、修正例の合格、円でない入力の不合格、前処理の縦横比保持、後処理がパスを保存することを検査する。
+      補助fixtureはソース内で生成し、生成メディアをrepositoryに保存しない。これは診断・回帰検査の追加であり、Providerの幾何補正は未実装・未配備。
+    </p>
+    <pre><code>uv run --no-project --python 3.14 --with-requirements benchmarks/vision/unlimited-svg/requirements.lock python -B -m unittest discover -s benchmarks/vision/unlimited-svg -p 'test_*.py'
+uv run --no-project --python 3.14 --with-requirements benchmarks/vision/unlimited-svg/requirements.lock python -B benchmarks/vision/unlimited-svg/check_circle.py --png /absolute/path/original.png --svg /absolute/path/response.json --report /absolute/path/geometry.json
+bun run test:svg</code></pre>
+    <p>
+      元PNG入手後はSHA-256を固定し、入力82 ×
+      82を確認する。元のclaim・modelRevision・生成条件を採取し、同条件の公開APIを複数回、可能ならcold/warmで実行する。
+      提示された不良出力がcheckerで落ち、修正後の同一PNG応答が±2%で通ることを受入条件とする。
+      前処理PNG・モデル生出力・返却SVGの差も保存する。さらに実際の楕円、レンズ形、回転・transform・stroke・重なりを持つ図形が意図せず円へ変えられないことを検証する。
+    </p>
+  </section>
+  <section id="buddha-reference">
+    <h2>大仏PNGの変換について</h2>
+    <p>
+      利用者が変換中と伝えた時刻に、23:17:36〜23:18:36 JSTの推論をsystemd journalで確認した。prompt
+      6.451秒、生成53.130秒、合計約59.582秒、出力8192 tokens。
+      時刻上の候補であり、journalは画像内容・本文を保持しないので大仏PNGとの同一性は未確認。
+      現行gatewayのfull-required本文監査はopenai.chat-completions.v1のみを対象にする。image.vectorizeの元PNGとSVGはこの監査から回収できない。
+      8192
+      tokens到達だけではfinish_reasonも成功応答も判定できない。四角と円だけのSVGが大仏入力に対応したかも、クライアント側の入力・応答の参照を取得して確認する必要がある。
+    </p>
+  </section>
+</article>

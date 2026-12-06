@@ -1,0 +1,286 @@
+<article lang="ja">
+  <h1>Sophon-RealtimeのAMD実機試用と日本語会話品質の評価</h1>
+  <p>
+    <time>2026-11-15</time> JST確認。Ryzen AI MAX+
+    395上でFlash-4bitを動かし、Macのブラウザから日本語の音声入出力に成功した。
+    ただし利用者の実会話評価は「頭が悪すぎる感じ」「中国語も出た」であり、
+    <strong
+      >動作確認は成功したが、モデルの理解力・応答能力を理由に採用を見送り、試用リソースは削除済み</strong
+    >。 初回の自己紹介だけで理解力、言語維持、長時間会話の品質を合格と判断しない。
+  </p>
+  <p>
+    <a href="./sophon-realtime-amd-feasibility-2026-11-15.html">初回の実行可能性調査</a
+    >に続く実測記録である。 LARMのProfile、route、runtime登録、配備、lifecycle
+    policyは変更していない。独立試用のためcanonical Pagesの公開機能一覧は変更対象外。
+  </p>
+  <section id="environment">
+    <h2>確認対象と再現情報</h2>
+    <table>
+      <caption>
+        固定した版と試用環境
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">確認値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">ハードウェア</th>
+          <td>
+            AMD Ryzen AI MAX+ 395、Radeon 8060S /
+            gfx1151、RAM約121GiB。GPUと主記憶は共有であり、別容量として加算しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">OS</th>
+          <td>Ubuntu 26.04.1 LTS、kernel 7.0.0-38-generic。</td>
+        </tr>
+        <tr>
+          <th scope="row">LARM source / deployed release</th>
+          <td>
+            <code>35ac977283a29e84cc806c8d0172c3fd53715456</code> /
+            <code>759be202322a</code>。実効catalog
+            revisionは今回の対象外。LARM経由の推論受付は確認していない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Sophon source</th>
+          <td>
+            <code>9252ce515d00b3abe50a48163437221ded6f646f</code>、Flash plugin 1.3.0に下記の試用修正を追加。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Flash-4bit weights</th>
+          <td>
+            <code>7d287f628abaf83ce24177ce8916d67d33feab15</code
+            >、55ファイル、合計25.76GB。取得後に一覧のサイズと照合。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">推論環境</th>
+          <td>
+            Python 3.12、vLLM 0.30.0+rocm723、vLLM-Omni 0.30.0、torch 2.12.0+git6bbd260、HIP
+            7.2.53211、Triton 3.7.1+gitf0b55c07、transformers 5.14.1、duplexjev-vllm 0.3.0。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">依存の例外</th>
+          <td>
+            ホストのAMD SMIライブラリに合わせてamdsmi 27.0.0+6b0e43f3を使用。vLLM
+            wheelの指定26.2.2とは一致しない。指定版ではundefined
+            symbolとなったための明示的な例外であり、依存メタデータが全面的に整合しているとは扱わない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      試用時の配置先は以下のとおり。いずれも採用見送り後に削除済み。
+      ソース・仮想環境は<code>/srv/ai/apps/sophon-trial-20261115</code>、
+      重みは<code>/srv/ai/models/adventists-ai/Sophon-Realtime-32B-Flash-4bit</code>、
+      証跡は<code>/srv/ai/data/sophon-trial-20261115</code>、
+      キャッシュは<code>/srv/ai/cache/sophon-trial-20261115</code>に配置した。
+      必要なOpenMPI等の共有ライブラリも試用ディレクトリへ展開し、OS全体のパッケージを変更していない。
+      重み、エンジン、ログ、生成音声はLARMのソースリポジトリに含めない。
+    </p>
+  </section>
+  <section id="changes">
+    <h2>起動のために変更した範囲</h2>
+    <ul>
+      <li>
+        Thinker、Talker、Code2Wavの3段を同じAMD GPUで起動。1セッション、context
+        4096、画像入力無効、eager実行。KV cacheをThinker 1.5GiB、Talker 0.75GiBへ明示固定した。
+      </li>
+      <li>
+        自動KV予算では後段の確保に失敗したため固定値に変更。各段のGPU利用率指定を足しただけで実使用量を推測しない。
+      </li>
+      <li>
+        prefix cacheとmultimodal processor
+        cacheを両方無効にした試用設定では、HTTPとRealtimeのrenderer間で音声IDが衝突し、古い埋め込みを再利用して停止した。Thinkerの<code>mm_processor_cache_gb: 0.25</code>により内容ハッシュを使う構成へ戻し、両経路の成功を確認した。
+      </li>
+      <li>
+        日本語system
+        promptを追加。Realtimeのターン判定辞書は英中だけなので、音声出力のjaと判定用質問のenを分離した。モデルの重みやネットワーク構造は変更していない。
+      </li>
+      <li>
+        <code>GPU_MAX_HW_QUEUES=1</code
+        >、<code>VLLM_ROCM_USE_AITER=0</code>。試用では先行生成<code>SOPHON_SPEC_AT=0</code>、自動warmupも無効。公式の低遅延設定やNVIDIAでの値を再現した試験ではない。
+      </li>
+      <li>
+        Mac向けに日本語の試用画面とloopback
+        proxyを作成。自動会話と録音送信、16kHz入力、24kHz音声再生、speech_started時の再生停止を実装。公式Macクライアントそのものの評価ではない。
+      </li>
+    </ul>
+  </section>
+  <section id="measurements">
+    <h2>実測と利用者評価</h2>
+    <table>
+      <caption>
+        単発測定。中央値・上位分位ではない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">試験</th>
+          <th scope="col">結果</th>
+          <th scope="col">解釈</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">HTTP初回</th>
+          <td>最初の音声34.02秒、全体39.28秒、出力9.20秒。</td>
+          <td>初回のコンパイル・準備を含む。旧cache設定での成功記録。</td>
+        </tr>
+        <tr>
+          <th scope="row">HTTP準備後</th>
+          <td>最初の音声1.55秒、全体11.25秒、出力9.36秒。</td>
+          <td>初音声の速さと連続再生を分ける。チャンク間隔は不均等で、途切れなしを証明しない。</td>
+        </tr>
+        <tr>
+          <th scope="row">現構成のブラウザ初回</th>
+          <td>speech_stoppedから最初の音声まで12.79秒。</td>
+          <td>再起動後、Realtime経路で初めて推論した際の待ち時間。</td>
+        </tr>
+        <tr>
+          <th scope="row">現構成のブラウザ準備後</th>
+          <td>
+            speech_stoppedから最初の音声まで1.85秒。8チャンク、再生予約8.88秒。ページ例外なし。
+          </td>
+          <td>
+            Chromiumの模擬マイク入力による試験。発話末尾そのものやMacで実際に聞こえる時点からの測定ではない。再生開始の呼び出し成功は音切れなしの保証ではない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Mac実機</th>
+          <td>
+            利用者が「日本語で音声会話できた」と確認。その後、理解・返答の質が低く、中国語も出ると報告。
+          </td>
+          <td>接続・音声入出力は成立。日本語のLive会話品質は不合格として改善対象を再検討する。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      模擬入力は「こんにちは。日本語で短く自己紹介してください。」の約3.79秒の音声。
+      入力音声のクレジットはVOICEVOX:春日部つむぎ。
+      日本語の出力音声を独立したWhisperでも文字起こししたが、短い自己紹介の確認であり、対話理解力の評価ではない。
+      試験JSONは<code>http-ja-first.json</code>、<code>http-ja-warm.json</code>、<code>http-ja-final.json</code>、
+      <code>browser-first-result.json</code
+      >、<code>browser-result.json</code>へ保存して確認した。採用見送り後、試験JSONと音声・画像を含む証跡ディレクトリも削除した。本書の測定値は削除前に転記した記録である。
+      利用者の会話内容を再現する音声・逐語記録は今回取得していないため、中国語混入や誤答の原因を断定しない。
+    </p>
+  </section>
+  <section id="improvement">
+    <h2>forkで改善できる範囲とTransformerの扱い</h2>
+    <p>
+      既存のThinkerとTalkerは学習済みのTransformerを含む。公開コードと重みを利用して改修する際、
+      新しいTransformerネットワークの作成や最初からの再学習を前提にする必要はない。
+      一方、周辺コードの修正だけでモデルの理解力が十分に向上するとはいえない。
+    </p>
+    <table>
+      <caption>
+        実会話の問題に対する切り分け順序
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">問題</th>
+          <th scope="col">先に調べること</th>
+          <th scope="col">重みの変更</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">中国語が出る</th>
+          <td>
+            日本語のsession
+            instructionsと出力言語が維持されるか、文字の返答から中国語か、文字は日本語なのに音声だけ中国語風かを分ける。既定SYSはzh/enのみで、指示未指定時はjaもzhへfallbackする。ただし今回のUIは日本語instructionsを送信し、ソース上はそれが既定SYSより優先するため、fallbackが実際の原因とはまだいえない。
+          </td>
+          <td>最初は不要。言語設定・履歴・発音用の声とプロンプトを比較してから判断。</td>
+        </tr>
+        <tr>
+          <th scope="row">話が通じない・返答が浅い</th>
+          <td>
+            同じ質問を音声と文字で比較。音声認識・入力分割の問題か、日本語での推論・対話能力の問題かを分ける。試用promptの「一、二文」や短い出力上限も回答の詳しさを制限する。
+          </td>
+          <td>
+            設定で解決しなければ、まず別モデルや外部LLMとの比較。forkだけでは学習済み能力は増えない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">高度な推論が必要</th>
+          <td>
+            公式Live
+            gatewayには既存の別LLMへ依頼する仕組みがある。ただしSophon自身が依頼の判断と結果の発声を担い、内部Thinkerは残る。今回その経路は未導入・未評価。
+          </td>
+          <td>
+            外部LLMの利用なら再学習不要。内部Thinkerの任意モデルへの交換は単純な設定変更とは限らない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">遅延・音切れ・割り込み</th>
+          <td>
+            段ごとの生成時間、音声生成速度、再生待ち、VAD、履歴、先行生成を測定。自作試用UIとROCm側も修正候補に含む。
+          </td>
+          <td>
+            通常はまず推論実装と会話制御を改善。再生バッファを増やすだけでは恒常的な生成速度不足を解決できない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      以下は採用見送り前に整理した改善候補であり、追加開発は実施しない。
+      改善する場合は、利用者が質に不満を感じた質問を少数の評価例にし、言語設定の修正前後と別モデルを比較する。
+      日本語能力そのものが不足するなら、Sophonを大きく再学習するより、
+      日本語に強い既存LLMへ応答を委ねる構成、または音声認識・LLM・音声合成を組み合わせる構成の費用対効果を先に評価する。
+      後者では自然な割り込みや同時に聞く機能を別途実装する必要がある。
+      GitHub上のfork作成、追加学習、モデル置換はまだ実施していない。
+    </p>
+  </section>
+  <section id="operation">
+    <h2>採用見送りとリソース削除</h2>
+    <p>
+      2026-11-15 JST、利用者が学習済みモデルの能力不足を理由に採用見送りと全リソース削除を指示した。
+      推論エンジンと試用UIを停止し、両transient user serviceの消滅を確認した。
+      試用に使った18999、19000、19700番ポートに待受がないことを確認した。
+      8時間の自動停止を待たずに撤去しており、再起動用スクリプトも削除済み。
+    </p>
+    <ul>
+      <li>
+        ソースclone、Python仮想環境、展開したネイティブライブラリ、モデル重み、専用キャッシュ、ログ・生成音声・画像・manifest・差分を削除。
+      </li>
+      <li>
+        調査用の一時clone・metadata、当該試用で取得した178件のパッケージキャッシュと対応リンク、試用固有の一時通信・ロックファイルを削除。
+      </li>
+      <li>
+        ディスク空き容量は削除直前約481.64GBから削除後約521.46GBへ増加し、差分は約39.82GB。共有hardlinkがあるため環境とキャッシュの表示サイズを単純加算しない。
+      </li>
+      <li>
+        LARMのソースにある調査文書のみ保持。他のモデル・実行環境・共有ブラウザは削除対象にしない。
+      </li>
+    </ul>
+    <p>
+      MacではSSHによるlocalhost転送とブラウザから接続していた。Macへのモデルや専用アプリのインストールは行っていない。
+      手元のSSH転送が残る場合はMacの接続用ターミナルでCtrl+Cを押せば終了する。
+    </p>
+    <p>
+      長時間の速度・履歴維持、複数セッション、他Providerとの併用は未合格。
+      cgroupのメモリ計数だけでは共有GPUを含む総使用量を示さないため、総GPUピークとして報告しない。
+    </p>
+  </section>
+  <section id="sources">
+    <h2>一次資料と証跡</h2>
+    <ul>
+      <li>
+        <code>https://github.com/adventists-ai/sophon-realtime/tree/9252ce515d00b3abe50a48163437221ded6f646f/flash</code>：3段構成、モデルとAPI、元の日本語辞書の範囲。
+      </li>
+      <li>
+        <code>https://github.com/adventists-ai/sophon-realtime/blob/9252ce515d00b3abe50a48163437221ded6f646f/live/README.md</code
+        >：外部LLMへの委譲とその制約。今回の試用はこのgateway経由ではない。
+      </li>
+      <li>
+        <code>/srv/ai/data/sophon-trial-20261115/trial-manifest.json</code
+        >：削除前に版・試用ファイルのハッシュを確認。<code>sophon-trial.patch</code>には元ソースへの差分を保存していた。いずれも今回の撤去で削除済み。
+      </li>
+    </ul>
+  </section>
+</article>

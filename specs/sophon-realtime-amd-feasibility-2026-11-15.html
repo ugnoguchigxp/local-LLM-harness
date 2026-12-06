@@ -1,0 +1,444 @@
+<article lang="ja">
+  <h1>Sophon-Realtimeの実装調査とRyzen AI MAX+ 395での実行可能性</h1>
+  <p>
+    <time>2026-11-15</time> JST調査。
+    初回調査の結論は、<strong>このPCではFlash-4bitをROCmで試す技術的根拠があるが、この段階ではリアルタイム動作は未確認</strong>。
+    メモリ容量より、vLLMの対応ビルド、Sophon固有の3段パイプライン、日本語ターン制御、同時負荷が判断点になる。
+    添付調査の「AMD向け推論実装がないため全段階の移植が必要」という結論は強すぎる。
+    vLLMのgfx1151対応とvLLM-OmniのROCm実装を再利用する経路を先に評価する。
+  </p>
+  <aside>
+    <p>
+      同日追加の試用で、AMD実機での起動とMacからの日本語音声入出力に成功した。ただし利用者はモデルの理解力・応答能力と中国語混入を問題とし、採用を見送った。試用サービス・重み・環境・キャッシュ・試験データは削除済み。
+      実測と改善範囲は<a href="./sophon-realtime-amd-trial-2026-11-15.html"
+        >AMD実機試用と日本語会話品質の評価</a
+      >を参照する。
+      以下は初回調査時点の記録である。当初行ったのは公式ソース、依存パッケージのソース、モデル設定・サイズの取得と実機の読み取り確認である。
+      Sophonの重み取得、依存のインストール、推論、既存サービスの停止・再起動は実施していない。
+      以下の起動設定と合格条件は提案であり、実測結果ではない。
+    </p>
+  </aside>
+  <section id="provenance">
+    <h2>調査対象と確認範囲</h2>
+    <table>
+      <caption>
+        確認したリビジョンと実行環境
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">確認値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">LARM source</th>
+          <td><code>35ac977283a29e84cc806c8d0172c3fd53715456</code></td>
+        </tr>
+        <tr>
+          <th scope="row">LARM配備先</th>
+          <td>
+            <code>/srv/ai/apps/larm-releases/759be202322a</code>。current symlinkの読み取り。effective
+            catalog revisionは今回取得対象外。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Sophon source</th>
+          <td>
+            <code>9252ce515d00b3abe50a48163437221ded6f646f</code>。2026-11-15のMac WebSocket対応マージ。Flash
+            pluginの版は1.3.0。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Sophon指定依存</th>
+          <td>
+            <code>vllm==0.30.0</code
+            >、<code>vllm-omni==0.30.0</code>、<code>duplexjev-vllm==0.3.0</code>。指定版のコードを確認。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Flash-4bit重みrevision</th>
+          <td>
+            <code>7d287f628abaf83ce24177ce8916d67d33feab15</code>。Hubのファイルサイズ・JSON設定のみ取得。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Flash重みrevision</th>
+          <td><code>13b33529d07c506687e4cb91e61ac503f6b83c86</code></td>
+        </tr>
+        <tr>
+          <th scope="row">E2E重みrevision</th>
+          <td><code>43ecc2148d69af26cda1aaa6527ba8e637152e1f</code></td>
+        </tr>
+        <tr>
+          <th scope="row">ソース確認用取得先</th>
+          <td>
+            <code>/tmp/sophon-realtime-research-20261115</code>。依存ソースとHub
+            metadataも/tmp内の別ディレクトリに取得。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      LARMの公開機能、Profile、runtime対応、登録、API、lifecycle policyは変更していないため、
+      コンセプトPageとモデル一覧Pageの同期対象はない。配備先の確認をSophonの登録・推論受付の証拠として扱わない。
+      既存の未コミットのTTS調査文書は本調査の変更対象にしない。
+    </p>
+  </section>
+  <section id="architecture">
+    <h2>何を動かすプロジェクトか</h2>
+    <p>
+      音声入力を直接理解する32BのThinkerが、応答内容、話し終わり、割り込みを扱う音声対話システムである。
+      Qwen3-VL-32B系の言語部分とQwen3-ASR由来の音声エンコーダをDuplexJev経由で統合する。
+      FlashはThinker、Qwen3-TTS-12Hz-1.7B由来のTalker、Code2Wavの3段で動作する。
+      文字起こしを別LLMへ渡すだけの構成ではないが、単一ネットワークが全処理を行う意味での一枚岩でもない。
+    </p>
+    <p>
+      VADや無音のチェックポイントは依然として存在する。その際に音声と履歴を使って会話の区切りを判断し、
+      無音開始から既定50msで応答候補を先行生成する。既定のターン判定時点は0.2、0.35、0.5、0.8、1.3、2.0秒。
+      この時点列はGPU処理の完了時刻や応答遅延の保証ではない。
+      話者が続けた場合の候補破棄、割り込み停止、聞こえた範囲に合わせた会話履歴の維持まで含む点が技術的な価値である。
+    </p>
+    <table>
+      <caption>
+        ビルドの違いとこのPCでの優先度
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">ビルド</th>
+          <th scope="col">構成・公式測定</th>
+          <th scope="col">判断</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Flash-4bit</th>
+          <td>
+            ThinkerをINT4化。公開総容量25.76GB、公式GPU使用量約30GB。32GB設定はcontext
+            4096、画像無効、1〜2会話向け。
+          </td>
+          <td>第一候補。日本語音声とROCmの量子化処理の接点がある。</td>
+        </tr>
+        <tr>
+          <th scope="row">Flash</th>
+          <td>ThinkerはFP8、音声段はFlash-4bitと共通。公開総容量40.89GB、公式GPU使用量約55GB。</td>
+          <td>
+            後回し。FP8のGPU別対応や速度を追加検証する必要があり、容量があるだけでは有利といえない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Tag</th>
+          <td>
+            CosyVoice3系の表現力を重視。公式GPU使用量約65GB。TensorRTを使うNVIDIA向け最適化が推奨される。
+          </td>
+          <td>初回候補から外す。代替実装と性能の検討が増える。</td>
+        </tr>
+        <tr>
+          <th scope="row">E2E</th>
+          <td>
+            約350M
+            Talkerと音声デコーダ。H100で独自エンジン約0.25秒、Omni版約0.35秒とする。主に英中。
+          </td>
+          <td>日本語用途の初回候補から外す。独自最適化も多い。</td>
+        </tr>
+        <tr>
+          <th scope="row">Mac版</th>
+          <td>Flash-4bitをMLXに再配置。M4 Max 36GBで発話終了から0.9〜1.1秒とする。</td>
+          <td>Apple向けの実装。Linux AMD上の直接の実行経路には使わない。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      GBは公開ファイルの十進バイト換算、GiBは実機の二進単位である。
+      E2EのHub全体は108.29GBだが、独自エンジン用baseとOmni用thinkerなどを併載するためで、
+      全ファイルの合計を一つの実行モードの必要量とみなさない。
+      公式の0.24〜0.31秒や同時接続数はH100等での自己測定であり、このPCへ外挿しない。
+    </p>
+  </section>
+  <section id="hardware">
+    <h2>このPCで確認できた条件</h2>
+    <table>
+      <caption>
+        2026-11-15の読み取り確認
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">実測・取得結果</th>
+          <th scope="col">含意</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">CPU・GPU</th>
+          <td>AMD Ryzen AI MAX+ 395、16 core / 32 thread、Radeon 8060S、gfx1151。</td>
+          <td>NVIDIA GPUを前提にしない。</td>
+        </tr>
+        <tr>
+          <th scope="row">OS</th>
+          <td>Ubuntu 26.04.1 LTS、Linux 7.0.0-38-generic。</td>
+          <td>Linux向けROCm環境。公開済みwheelの対応Python・ABIと合わせる必要がある。</td>
+        </tr>
+        <tr>
+          <th scope="row">システムメモリ</th>
+          <td>121GiB、MemAvailable約76GiB。128GB級の機体。</td>
+          <td>Flash-4bitの容量は収容可能性がある。瞬間値であり確保成功の保証ではない。</td>
+        </tr>
+        <tr>
+          <th scope="row">GPUメモリ表示</th>
+          <td>PyTorchは100GiBを報告。sysfsはVRAM 2GiB、GTT上限100GiB、GTT使用量約35.7GiB。</td>
+          <td>2GiB専用VRAMだけで実行可否を判断しない。GTT上限は追加の独立物理メモリでもない。</td>
+        </tr>
+        <tr>
+          <th scope="row">空きディスク</th>
+          <td>/srvと/homeがある同一filesystemに約471GiB。</td>
+          <td>25.76GBのモデルと隔離環境を置く空間はある。</td>
+        </tr>
+        <tr>
+          <th scope="row">GPUアクセス</th>
+          <td>/dev/kfd、renderD128が存在。実行ユーザーはrender groupに所属。</td>
+          <td>GPUを認識可能。</td>
+        </tr>
+        <tr>
+          <th scope="row">既存PyTorch</th>
+          <td>
+            Haru試用環境でtorch 2.11.0+rocm7.13.0、HIP 7.13.99004、GPU認識成功。Triton
+            3.6.0+rocm7.13.0、transformers 5.23.0。
+          </td>
+          <td>ROCm基盤が動く根拠。Sophon指定依存と一致する環境ではない。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      調査時にはHaru試用プロセス、llama-server、Whisper等が存在した。
+      現在のプロセスはその時点の実行状態であり、LARMのモデル選択の誤りや恒久的な常駐方針を意味しない。
+      MemAvailableとGTT使用量は共有メモリを別側面から見た値なので、独立した消費として二重に差し引かない。
+      既存の会話・推論が実際に動く条件での競合は別試験とする。
+    </p>
+  </section>
+  <section id="rocm">
+    <h2>全面移植と断定できない実装上の根拠</h2>
+    <ol>
+      <li>
+        vLLMの公式GPU要件はRyzen AI MAX / AI 300、gfx1151 / gfx1150を含み、ROCm 7.0.2以上とする。
+        最新の一般要件だけで判断せず、Sophonが指定するvLLM 0.30.0の実装も確認した。
+      </li>
+      <li>
+        Flash-4bitのThinkerはGGUFやNVIDIA専用FP4ではなく、compressed-tensorsのpack-quantized形式。
+        INT4、対称、group size 128、BF16活性値である。 vLLM
+        0.30.0にはRDNAHybridW4A16LinearKernelがあり、gfx11/gfx12、FP16/BF16、group size
+        32/64/128を扱う。 gfx1151向けの分岐があり、compressed-tensorsの重み配置も処理する。
+        主要入力次元5120、8192、25600は128と16で割り切れる。
+        これは静的な適合性の根拠であり、全層のロードとGPU kernel実行に合格した意味ではない。
+      </li>
+      <li>
+        duplexjev-vllm
+        0.3.0の音声エンコーダは標準PyTorchのConvとscaled_dot_product_attentionを使い、
+        モデル側はvLLMのQwen3-VL・Ultravoxの実装を再利用する。音声エンコーダ全体の書き直しが必須とは読めない。
+      </li>
+      <li>
+        FlashのTalkerはvLLM-OmniのQwen3TTSTalkerForConditionalGenerationを継承し、
+        Code2WavもQwen3-TTS実装を使う。Omni 0.30.0にはRocmOmniPlatformが存在する。
+        同版のqwen3_tts.yamlには、ROCmでV1 runnerを使い、MIOpen Conv1dの外側graph
+        captureを避けるeager設定がある。
+        ただし、その共通モデルの対応はSophon独自のテキスト逐次投入・3段処理の保証ではない。
+      </li>
+      <li>
+        PyTorchのROCm版はdevice名cudaやtorch.cuda APIを再利用する。
+        ソース中の文字列cudaだけでNVIDIA専用と判定しない。 start.shのCUDA
+        MPSはコマンドが存在する場合だけ起動し、MPS=0でも実行する分岐があるため、
+        MPSが存在しないこと自体は全面移植の根拠にならない。
+      </li>
+    </ol>
+    <p>
+      残る不確実性は、gfx1151を含むvLLM 0.30のビルド、対応PyTorchとのABI、
+      4bitの重み再配置と実際のkernel選択、mRoPEを含む音声・言語処理、TalkerとCode2Wavの同時進行、
+      graphとMIOpen、共有メモリ接続、先行生成・中断時の負荷である。
+      MI300等でのROCm対応をそのままRadeon 8060Sの動作証明とみなさない。
+    </p>
+  </section>
+  <section id="pitfalls">
+    <h2>そのまま起動できない具体的な箇所</h2>
+    <p>
+      <strong>公式install.shを実行するだけでは、検証済みのAMD環境にならない。</strong>
+      FlashのinstallerはPyPIのvLLM 0.30とOmni 0.30を取得する。 PyPIのvLLMメタデータにはtorch
+      2.13.0、NVIDIAのFlashInferやCUDA向け依存が含まれ、
+      TORCH_BACKENDだけ変更してもvLLM本体のビルドがROCm対応になる保証はない。 Omniにはtransformers
+      5.13以上5.15未満の制約もあり、手元のHaru環境の5.23.0をそのまま共用するべきではない。
+      ROCmビルドのメタデータとABIに合わせた隔離環境が必要になる。
+    </p>
+    <p>
+      <strong>32GB用の設定を100GiB GPU表示へそのまま適用しない。</strong>
+      stage 0/1/2のgpu_memory_utilizationは0.75/0.15/0.05、合計0.95である。
+      100GiBを母数にすると設定予算は合計約95GiBになる。 これは実際の使用量を断定する値ではないが、KV
+      cacheの事前確保や他サービスとの競合を招く。
+      「4bitだから30GBのまま」という読み替えは誤りで、実機用に各段の予算を下げる。
+    </p>
+    <p>
+      最初は1セッション、context 4096、画像無効、eager実行を出発点に、
+      全段合計40〜50GiB程度の予算を仮置きして各段の必要量を測る。
+      この数値は計画上の余裕を含む目安であり、AMDでの実測でも公式要件でもない。
+      stageごとに必要量が異なるため、一律の比率で縮小せずロード結果・KV容量・ピークを確認する。
+      PyTorchが100GiBを表示してもOSや既存プロセスが使えるメモリを消費することは変わらない。
+    </p>
+  </section>
+  <section id="japanese">
+    <h2>日本語はモデル対応と周辺実装を分ける</h2>
+    <p>
+      公式READMEは日本語をFlash対応とし、Talkerにはjaからjapaneseへの対応と日本語のcodec language
+      IDがある。
+      一方、Flash付属client_example.pyはSYS[A.lang]を参照し、system_prompt.jsonはzh/enだけなので、
+      単純に--lang jaを付けるとKeyErrorになる。
+      またduplex.pyのturn_questionはTURN_Q[lang]とTPL[lang]を参照し、辞書にはzh/enしかない。
+      language=jaを直接渡すだけでは、Realtime側のターン判定経路も修正・切り分けが必要になる。
+    </p>
+    <p>
+      まずHTTPの音声入力・音声出力で、日本語のsystem
+      promptとlanguage=jaを使った専用リクエストを作る。
+      次にRealtimeで、音声合成の言語jaと、学習済みの英語または中国語の判定質問を使う内部言語を分離するか、
+      日本語判定質問を追加して精度を測る。日本語の質問への置換だけで学習済み判定性能が保たれるとは限らない。
+      日本語の発音、数詞・固有名詞、相づち、言い直し、文中の間、割り込み、英語混在を別々に評価する。
+      公式カードの主な定量評価は英中であり、日本語の同等品質は確認できない。
+    </p>
+  </section>
+  <section id="evaluation">
+    <h2>実行試験を行う場合の順序と判断基準</h2>
+    <ol>
+      <li>
+        リポジトリ外の独立環境で、Sophon指定版に合うROCm版vLLM・Omniを用意する。
+        import、GPU認識、W4A16 kernel選択を確認する。既存のASR・TTS・Haruの依存は更新しない。
+        一般的な最新版への置換はSophon側の内部API互換性を確認してから行う。
+      </li>
+      <li>
+        Flash-4bitの上記revision約25.76GBを外部モデルstoreへ固定取得する。
+        1セッション、短いcontext、画像無効、明示的なメモリ予算で各段を起動し、英語の短い録音で全段を確認する。
+        起動失敗時は量子化、音声エンコーダ、Talker、Code2Wavを分けて原因を絞る。
+      </li>
+      <li>
+        HTTP経路で日本語音声から日本語音声が出ることを確認する。
+        その後、周辺の言語辞書の問題を直してRealtimeのターン判定、候補破棄、割り込み、履歴切り詰めを確認する。
+      </li>
+      <li>
+        発話末尾から最初の再生可能な音声までのp50/p95、60秒以上の応答での途切れ、
+        Talkerの12.5Hz処理、ピークメモリ、GPU使用率、割り込みの停止時間を測る。
+        80msのフレーム周期は出力仕様であり、このPCで80ms以内に生成できる実測値ではない。
+      </li>
+      <li>
+        単独時の合格後に、実際に使うAgent ProfileとProvider subsetを指定し、
+        profileからroute、runtime、backendへの解決結果を確認して競合試験を行う。
+        現在動いているモデルをそのProfileの要求モデルと推測しない。
+      </li>
+    </ol>
+    <table>
+      <caption>
+        個人向け日本語対話としての暫定的な採用基準
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">観点</th>
+          <th scope="col">暫定基準</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">機能</th>
+          <td>日本語の音声入力・音声出力、明確なターン終了、割り込み後の継続が成立する。</td>
+        </tr>
+        <tr>
+          <th scope="row">速度</th>
+          <td>ウォームアップ後の最初の音声p50が2秒以内を目標にする。公式値の再現要件ではない。</td>
+        </tr>
+        <tr>
+          <th scope="row">連続性</th>
+          <td>長い応答でも生成が再生に追いつき、待ち時間が累積しない。</td>
+        </tr>
+        <tr>
+          <th scope="row">共有運用</th>
+          <td>想定Profileの併用でも音切れ・過度な遅延・メモリ不足が発生しない。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      素のvLLMビルドやkernelの段階で止まるなら、即時導入の対象から外す。
+      音声が生成できても再生速度に追いつかなければ、オフライン実験としての成功とし、リアルタイム対話への採用は保留する。
+      この段階で全面的なROCm移植や独自形式への変換に進むかは別の開発判断になる。
+    </p>
+  </section>
+  <section id="integration">
+    <h2>LARM・既存会話システムへの適用</h2>
+    <p>
+      Sophonは、既存LLMの前に置くだけの軽いマイク入力アダプターではない。 Live
+      Gatewayを使って検索や複雑な推論を既存のOpenAI互換バックエンドへ委譲しても、 音声対話を担う32B
+      Thinkerは残る。Gatewayには文字起こし用のQwen3-ASR-0.6Bも追加され、公式ではGPU約2GBを使う。
+      外部LLMへの委譲は内部Thinkerを任意のLLMへ置換する仕組みではない。
+    </p>
+    <p>
+      初回試験にGatewayや既存UIの統合を含めず、Flash単体の日本語・速度を先に判断する。
+      LARMへ将来組み込む場合は、音声用ProfileからSophonの対応runtimeを明示的に選び、
+      メモリ・優先度・swap-group・起動時間を評価する。
+      公式の起動時間は初回約10分、後続約5〜8分とされ、単純な要求ごとのcold起動は会話開始を遅らせる。
+      セッション開始前のprewarmやleaseに沿った保持を検討するが、今回の調査でlifecycle
+      policyは変更しない。
+    </p>
+    <p>
+      このPCには別途Haru-4Bの試用結果もある。
+      <a href="./haru4b-amd-local-trial-2026-11-15.html">Haru-4BのAMD音声対話試用</a>は、
+      Sophonが起動しない証拠にも、同じ速度で動く証拠にもならない。
+      日本語会話の実装負荷と速度を比較する際の既存候補として扱う。
+    </p>
+  </section>
+  <section id="license">
+    <h2>公開条件と評価の限界</h2>
+    <p>
+      コードとSophon重みはApache-2.0を掲げる。 ただしIssue #3にはDuplexJev研究版のCC BY-NC
+      4.0表記との関係について質問があり、
+      開発元はSophon重みにはApache-2.0が適用されると回答する一方、全学習データ構成は公開していない。
+      この回答だけで第三者由来の権利関係が独立検証されたとはいえない。
+      個人の動作評価と、対外的な商用採用の確認を分ける。
+    </p>
+    <p>
+      READMEの高いベンチマーク値、遅延、同時接続数は基本的に開発元の測定である。
+      全二重対応の設計、モデルの日本語発声能力、特定クライアントの日本語対応、
+      実際のマイク・スピーカー環境のエコー耐性はそれぞれ別に確認する必要がある。
+    </p>
+  </section>
+  <section id="sources">
+    <h2>一次資料と照合箇所</h2>
+    <p>
+      外部URLは出典識別子である。コード参照は上記固定revisionまたは明示したv0.30.0を基準とする。
+    </p>
+    <ul>
+      <li>
+        <code>https://github.com/adventists-ai/sophon-realtime</code
+        >：README、NOTICE、CHANGELOG、flash/README.md、flash/install.sh、flash/start.sh。
+      </li>
+      <li>
+        <code>https://github.com/adventists-ai/sophon-realtime/tree/9252ce515d00b3abe50a48163437221ded6f646f/flash</code
+        >：config/sophon_realtime_flash_32g.yaml、plugin/sophon_realtime/{pipeline,talker,duplex,proc}.py、client_example.py、config/system_prompt.json。
+      </li>
+      <li>
+        <code>https://huggingface.co/adventists-ai/Sophon-Realtime-32B-Flash-4bit</code
+        >：モデルカード、thinker/config.json、talker/config.json、Hub APIのblobs付き一覧。
+      </li>
+      <li>
+        <code>https://pypi.org/pypi/duplexjev-vllm/0.3.0/json</code
+        >：wheel内のmodel.py、vision_model.py、modeling_qwen3_asr_encoder.py。
+      </li>
+      <li>
+        <code>https://pypi.org/pypi/vllm-omni/0.30.0/json</code
+        >：wheel内のplatforms/rocm/platform.py、deploy/qwen3_tts.yaml、model_executor/models/qwen3_tts/。
+      </li>
+      <li><code>https://pypi.org/pypi/vllm/0.30.0/json</code>：PyPI版依存メタデータ。</li>
+      <li>
+        <code>https://github.com/vllm-project/vllm/blob/v0.30.0/vllm/model_executor/kernels/linear/mixed_precision/rdna_hybrid_w4a16.py</code>：gfx1151、group size、活性値型、重み再配置。
+      </li>
+      <li><code>https://github.com/vllm-project/vllm/blob/v0.30.0/vllm/model_executor/layers/quantization/compressed_tensors/schemes/compressed_tensors_wNa16.py</code>：4bit対称形式からkernel選択への接続。</li>
+      <li>
+        <code>https://docs.vllm.ai/en/latest/getting_started/installation/gpu/</code>：Ryzen AI MAX /
+        gfx1151の一般要件。latestの手順はSophon固定版の互換性保証ではない。
+      </li>
+      <li><code>https://docs.pytorch.org/docs/2.15/notes/hip.html</code>：ROCmでのtorch.cuda APIの扱い。</li>
+      <li><code>https://github.com/adventists-ai/sophon-realtime/issues/3</code>：ライセンス表記への質問と開発元回答。</li>
+    </ul>
+  </section>
+</article>

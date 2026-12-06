@@ -1,0 +1,332 @@
+<article lang="ja">
+  <h1>ACE-Step 1.5の導入状況と追加導入の検討</h1>
+  <p>
+    <time>2026-11-15</time>
+    JST確認。結論は、<strong>このPCでは導入可能であり、通常版TurboはすでにLARMに配備され、過去の実機生成にも成功している</strong>。
+    新規インストールより、既存の音楽生成サービスを利用するのが妥当である。
+    XL、補助LMによる自動作詞、参照音源編集などは、通常版の導入済みという事実とは分けて判断する。
+  </p>
+  <aside>
+    <p>
+      今回は公式ソース取得、既存ファイル・配備設定・公開catalogの読み取り調査である。
+      重みや依存パッケージの追加取得、モデル起動、新しい音声生成、サービス再起動、配備変更は行っていない。
+      以下の生成時間は2026-09-24／2026-10-20の記録であり、今回の再測定ではない。
+    </p>
+  </aside>
+
+  <section id="provenance">
+    <h2>確認した版と実体</h2>
+    <table>
+      <caption>
+        ソース、配備、実効catalogを分離した確認値
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">確認値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">確認日・ホスト</th>
+          <td>2026-11-15 JST、gnosis</td>
+        </tr>
+        <tr>
+          <th scope="row">LARM source</th>
+          <td>
+            <code>35ac977283a29e84cc806c8d0172c3fd53715456</code>。調査開始前から存在する未コミット文書あり。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">LARM deployed release</th>
+          <td>
+            <code>759be202322a7332a1c41a4d9b24df6b6dbaec93</code>。current symlink、release
+            manifest、実行中の<code>GET /health</code>で確認。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">実効catalog revision</th>
+          <td>
+            <code>6f721e4832059f45ef62fbad768d42df9f810c0d1996d4bb0b4e255c24b97738</code
+            >。<code>GET /v3/agent-profiles?profile=SAAA-w-music</code>の応答で確認。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">上流mainと設置済みACE-Step source</th>
+          <td>
+            ともに<code>ca1e85fe9430179831e6bc6be790c332190a3866</code>。上流を別の一時ディレクトリへcloneし、remote
+            mainも照合。設置済みcheckoutはclean。ソース更新が必要という根拠はない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">設置済み推論環境</th>
+          <td>
+            <code>/srv/ai/apps/larm-trials/20260924-ace-step15</code>。Python 3.11.16、torch／torchaudio
+            2.11.0+rocm7.13.0、torchvision 0.26.0+rocm7.13.0、transformers 4.57.6、diffusers
+            0.37.0。パッケージmetadataのみ参照。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">重み</th>
+          <td>
+            <code>/srv/ai/models/ace-step-1.5</code>、ディレクトリ全体28 GiB。通常版Turbo、XL
+            Turbo、VAE、text encoder、補助LMを含む。すべてを同時ロードする量ではない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">通常版の重みrevision</th>
+          <td>
+            ローカルHub download
+            metadata上は<code>19671f406d603126926c1b7e2adc169acbcade22</code>。通常版Turbo・VAE・text
+            encoderで確認。今回ファイル全体の再ハッシュやHub最新重みとの照合は実施していない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">ライブ状態</th>
+          <td>
+            LARM daemonはactive、ACE-Step workerはinactive／MainPID
+            0。要求時起動・終了時停止という構成に整合する。登録とファイル存在は、現時点の推論成功の証明ではない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      sourceとdeployedの音楽adapter・振り分けロジックは一致した。一方、全体のagent-connectionsとruntime-variantsは一致しないため、
+      配備状態は実効catalogと配備先の設定を直接確認した。今回の差分から音楽Providerの異常を推定しない。
+      認証なしの<code>GET /v1/music/providers</code>と<code>GET /v1/release-convergence</code>は401であり、
+      それらを通したhealth・release convergenceの再確認は未実施である。
+    </p>
+  </section>
+
+  <section id="routing">
+    <h2>要求から実行先まで</h2>
+    <p>
+      現行の<code>SAAA-w-music</code>は<code>saaa-conversation-gemma4-26b-voice</code>を参照し、
+      音楽サービスを<code>media.music.generate</code>／<code>larm.music-generation.v1</code>、
+      endpoint <code>/v1/music/generations</code>、model
+      <code>auto</code>として広告する。
+      通常会話用LLMと楽曲を生成するモデルは別である。API実装では要求内容から次の実行先を解決する。
+    </p>
+    <table>
+      <caption>
+        公開要求と選択されるバックエンド
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">要求</th>
+          <th scope="col">実モデル</th>
+          <th scope="col">実行先</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">instrumental: false、または歌詞付き</th>
+          <td>acestep-v15-turbo（通常版）</td>
+          <td>music variant → larm-music-ace-step.service → 127.0.0.1:8090</td>
+        </tr>
+        <tr>
+          <th scope="row">instrumental: true</th>
+          <td>Stable Audio 3 Small Music</td>
+          <td>stable-audio variant → larm-audio-stable.service</td>
+        </tr>
+        <tr>
+          <th scope="row">task: sound-effect</th>
+          <td>Stable Audio 3 Small SFX</td>
+          <td>stable-audio variant → larm-audio-stable.service</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      <code>ace-step-1.5</code
+      >と<code>acestep-v15-turbo</code>は公開APIでは自動選択の互換名であり、
+      instrumental: trueと併用してもACE-Stepを強制選択しない。ACE-Step自体は歌なしも生成できるが、
+      現行LARMでは歌なしをStable Audioへ送る設計である。
+      完了後の<code>result.model</code>と<code>metadata.runtime</code>で実行先を確認する。
+    </p>
+    <p>
+      ACE-Step側は<code>ACESTEP_CONFIG_PATH=acestep-v15-turbo</code>、
+      <code>ACESTEP_INIT_LLM=false</code
+      >、<code>ACESTEP_NO_INIT=false</code>、<code>ACESTEP_LM_BACKEND=pt</code>。
+      adapterはthinking: false、batch_size:
+      1を送り、上流の非同期release_task／query_resultを共通ジョブAPIに変換する。
+      完成音声の保存・取得、Opus／MP3／WAV／FLAC、検索、お気に入り、取消の実装も既存にある。
+    </p>
+  </section>
+
+  <section id="evidence">
+    <h2>このPCでの生成実績</h2>
+    <table>
+      <caption>
+        過去の実測。単体生成と公開API全体の時間を区別する
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">試験日・構成</th>
+          <th scope="col">生成条件</th>
+          <th scope="col">結果</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">2026-09-24 通常版Turbo</th>
+          <td>instrumental 30秒、8 steps、LMなし</td>
+          <td>
+            内部生成30.52秒、API全体36.18秒。48 kHz
+            stereoのWAV生成成功。別の画像生成プロセスによる競合あり。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">2026-10-20 通常版Turbo F32</th>
+          <td>電子音30秒、ジャズ60秒、日本語歌唱45秒、8 steps、LMなし</td>
+          <td>
+            生成時間は電子音15.95秒／同process再実行12.08秒、ジャズ24.30秒、日本語歌唱17.56秒。ロード8.40秒は別計測。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">2026-10-20 XL Turbo F32</th>
+          <td>同じ比較条件</td>
+          <td>
+            電子音28.64秒／再実行21.48秒、ジャズ42.07秒、日本語歌唱31.22秒。通常版の約1.7〜1.8倍。公開APIへの採用は見送られている。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">2026-10-20 本番公開API</th>
+          <td>通常版Turbo、歌詞付き10秒、Opus</td>
+          <td>受付から完了17.438秒。保存、取得、Range再生、お気に入り操作を確認した記録あり。</td>
+        </tr>
+        <tr>
+          <th scope="row">2026-10-20 Stable Audio Music</th>
+          <td>電子音30秒、8 steps、Q8／HIP</td>
+          <td>単体生成1.28秒／再実行1.07秒。歌なし用途に別モデルを採用した根拠の一つ。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      本番公開API試験の<code>live-api-smoke.json</code>、<code>live-job-latencies.json</code>と音声は
+      <code>/srv/ai/outputs/stable-audio-provider-20261020</code>に残っており、今回読み取り確認した。
+      実測の成功は指定条件のものに限る。数分の日本語歌唱の品質、600秒生成、同時負荷中の性能を保証しない。
+      上流READMEのA100／RTX 3090での時間や「4 GB未満」をこのPCの通常運用値として流用しない。
+    </p>
+  </section>
+
+  <section id="resources">
+    <h2>計算資源と導入時の注意点</h2>
+    <p>
+      ホストはRyzen AI MAX+ 395、Radeon 8060S／gfx1151、物理メモリ約121 GiBのunified memory構成。
+      調査時のMemAvailableは約54 GiB、ディスク空きは約449
+      GiBだった。これはその時点の残量であり予約ではない。
+      2026-10-20の試験全体のGPU割当最大は通常版21.89 GiB、XL 31.57 GiB。 GPU割当とprocess
+      RSSは重複し得るため、足して消費量としない。
+    </p>
+    <p>
+      現行は画像・音楽・3D等の重いメディア処理を同じ排他グループで制御し、最低16
+      GiBの空きメモリを要求する。 ACE-Stepの起動時予約見積もり18 GiBは、測定ピーク21.89
+      GiBを包含する上限保証ではない。
+      長い曲、XL、補助LMを追加するなら、その構成での実測ピークと起動時の余裕を再評価する。
+      会話との併用評価も、要求されたProfile・Provider subsetから解決するruntime、context、slot、KV
+      cache、他Providerを含めて行う。 調査時に別のLLMが動いていることだけで構成不整合と判断しない。
+    </p>
+    <p>
+      公式にLinux／ROCm経路があり、Python
+      3.11〜3.12に対応する。既定のuv依存解決はLinux向けCUDA版PyTorchを指定するため、
+      AMDで再構築するときは既存ROCm環境を保護し、ROCm用の独立環境を使う。
+      上流のROCm起動スクリプトはRX
+      7000等を前提に<code>HSA_OVERRIDE_GFX_VERSION=11.0.0</code>を既定設定するため、
+      gfx1151へそのまま適用しない。設置済みunitはこの上書きを設定していない。 上流のhandlerもStrix
+      Halo等を考慮し、ROCm時はfloat32を既定とする。BF16化による省メモリ・高速化は別試験とする。
+    </p>
+  </section>
+
+  <section id="extensions">
+    <h2>追加したい機能ごとの判断</h2>
+    <table>
+      <caption>
+        既存機能の利用と追加実装の境界
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">用途</th>
+          <th scope="col">判断</th>
+          <th scope="col">必要な次の作業</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">歌詞を渡して歌を作る</th>
+          <td>通常版Turboを利用するのが第一候補</td>
+          <td>
+            既存APIで短い日本語歌唱を再確認し、歌詞の追従、発音、破綻、保存と終了後の停止を評価する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">歌なしBGM・効果音</th>
+          <td>既存のStable Audio経路を維持</td>
+          <td>
+            ACE-Stepも比較したい場合は、既存の互換model名で強制できると誤解せず、独立試験または明示選択の仕様を用意する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">XLによる音質追求</th>
+          <td>実機実行の実績あり。公開APIは未対応</td>
+          <td>
+            独立した選択肢として公開する仕様、約32
+            GiB以上を起点にした余裕の評価、同じ歌詞・seedでの試聴比較が必要。通常版を暗黙置換しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">簡単な説明から自動作詞・曲構成</th>
+          <td>上流補助LMは存在するが現行運用では無効</td>
+          <td>
+            0.6B／1.7B等の明示選択、ROCmでのpt
+            backend、遅延とメモリ、API契約を別途検討する。重みの存在だけで有効扱いしない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">参照曲、cover、repaint、stem分離、LoRA</th>
+          <td>上流側の機能とモデル差を確認して追加設計</td>
+          <td>
+            現行LARM
+            adapterのreferenceAudio／cover／repaint／stemSeparationはfalse。入力音源の取込・保存、モデル別対応、ジョブ管理が必要。Gradioを別途起動する場合もLARMの排他制御に参加させる。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      公開上限はACE-Step 600秒、Stable Audio 120秒だが、通常版Turboの安定性確認はまず30〜60秒、batch
+      1、8 steps、LMなしから行う。
+      その後に必要な長さへ延ばし、API受付から完成までの時間、実音声長、ピークメモリ、会話への影響を測る。
+      現行highは12 stepsであり、標準8 stepsより音質が良くなる保証はない。
+      新規配備や重みの再取得は、既存実体の利用確認で問題が出た場合に範囲を絞って判断する。
+    </p>
+  </section>
+
+  <section id="sources">
+    <h2>参照先と保守範囲</h2>
+    <ul>
+      <li><a href="./ace-step-music-trial-2026-09-24.html">初回のROCm実機生成記録</a></li>
+      <li>
+        <a href="./music-sfx-model-comparison-2026-10-20.html"
+          >通常版・XL・Stable Audioの比較と採用判断</a
+        >
+      </li>
+      <li>
+        <a href="./audio-provider-routing-2026-10-20.html"
+          >現在の音楽・ボーカル・効果音振り分け契約</a
+        >
+      </li>
+      <li><a href="./music-generation-provider.html">音楽API・保存・出力形式の仕様</a></li>
+      <li>上流コード・MIT LICENSE：<code>https://github.com/ace-step/ACE-Step-1.5/tree/ca1e85fe9430179831e6bc6be790c332190a3866</code></li>
+      <li>
+        公式導入・ROCm案内：<code>docs/en/INSTALL.md</code>、<code>docs/en/ACE-Step1.5-Rocm-Manual-Linux.md</code>。API契約：<code>docs/en/API.md</code>。いずれも上記revisionで確認。
+      </li>
+      <li>ROCm精度の実装：上記revisionの<code>acestep/core/generation/handler/init_service_orchestrator.py</code>。</li>
+      <li>調査用取得先：<code>/tmp/larm-ace-step-feasibility-20261115</code>。ソースのみ、モデル未取得。</li>
+    </ul>
+    <p>
+      今回は調査記録と索引のみの更新で、公開機能、Profile、モデル対応、登録、API、lifecycle
+      policyを変更しない。
+      コンセプトPageとモデル一覧Pageの同期対象となる変更はない。SAAA実装は参照していない。
+      今後XL等を公開する場合は対応するSpecと両Pageを合わせて更新する。
+    </p>
+  </section>
+</article>

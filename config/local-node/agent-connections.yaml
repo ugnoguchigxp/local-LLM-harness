@@ -8,6 +8,22 @@ audiences:
     network: host-private
     baseUrl: request-origin
 agentProfiles:
+  image-vectorization:
+    description: Unlimited-SVGによる画像から編集可能なSVGへの変換。明示要求で起動し、解放後に停止します。
+    schedulingPriority: 1500
+    idleRelease:
+      enabled: true
+      idleSeconds: 60
+      activityProtocols:
+        - larm.image-vectorization.v1
+    providers:
+      - name: vectorization
+        capability: image.vectorize
+        route: image-vectorization-unlimited-svg
+        publicModel: unlimited-svg
+        publishModel: false
+        readiness: image-vectorization
+        description: PNG/JPEG/WebPを1枚受け取り、検証済みの静的SVGを返します。画像の文字や形状の完全な再現は保証しません。
   ruri-user-intent:
     description: Ruri会話・依頼意図5分類の試用。表情判定とCPU Encoderを共有し、Warm常駐します。
     providers:
@@ -109,9 +125,9 @@ agentProfiles:
         publishModel: false
         readiness: tts-speech
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
       - name: tts-english
@@ -165,9 +181,9 @@ agentProfiles:
         publishModel: false
         readiness: tts-speech
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
       - name: tts-english
@@ -252,9 +268,9 @@ agentProfiles:
         publishModel: false
         readiness: system-one
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
   contextstill-background-64k:
@@ -361,13 +377,13 @@ agentProfiles:
         publicModel: qwen3-tts-expressive
         readiness: tts-speech
   contextstill-embedding:
-    description: Dynamic multilingual E5 query and passage embedding provider
+    description: Ruri v3 130m FP32 query and passage embedding provider (512 dimensions)
     schedulingPriority: 1500
     providers:
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         readiness: embedding
   asr-granite:
     description: Granite Speech 4.1 2B Q8 Vulkan provider for Japanese and English short voice dialogue
@@ -417,9 +433,9 @@ agentProfiles:
         publishModel: false
         readiness: tts-speech
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
       - name: tts-english
@@ -482,9 +498,9 @@ agentProfiles:
         publishModel: false
         readiness: tts-speech
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
       - name: tts-english
@@ -538,9 +554,9 @@ agentProfiles:
         publishModel: false
         readiness: tts-speech
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
       - name: tts-english
@@ -566,6 +582,8 @@ agentProfiles:
         readiness: system-one
         description: larm.system-one.v1。stateはtext先頭2000字・previous_agentとprevious_user末尾1000字以内。choiceは名前→説明のcriteriaを1〜128件、名前96字ASCII英数字と.:_-・説明300字まで。全候補のprobabilities（合計1）と独立scores、head_revision・calibration_revisionを返す。extractは400 unsupported_question_type。超過入力は400、空きなしは503 resource_exhausted。model・endpoint・credentialはclaimから取得する。 現在は未校正の試用版（calibration_status=provisional-unfitted）。
 profileSelectors:
+  imageVectorization:
+    agentProfile: image-vectorization
   ruri-user-intent:
     agentProfile: ruri-user-intent
   ruri-context:
@@ -605,7 +623,7 @@ profileSelectors:
         protocol: larm.image-generation.v1
         endpoint: /v1/images/generations
         model: minimax-h3-image
-        description: プライマリはMiniMax H3 Image Q8_0（model=minimax-h3-image、6 steps）、セカンダリはQwen-Image 2.1 Turbo AD-Q4_K（model=qwen-image-2.1-turbo、8 steps）。同じPOST /v1/images/generationsでmodelを選択し、省略時はH3を起動します。指定モデルが未準備なら503 image_model_unavailableを返します。FLUXは廃止しました。width/heightは各100〜1280の整数（省略時512）、内部ではH3は64、Qwenは32の倍数へ切り上げて生成し、指定寸法に縮小します。stepsは省略推奨、指定時は選択モデルの固定値のみ。seedは任意（既定0）、formatはwebpまたはpng（既定webp）。画像と生成文章・設定を保存し、モデル停止後に応答します。artifacts[0].contentUrlをControlのURLに解決して画像を取得し、GET /v1/image-artifacts/{id}/generationで生成履歴を取得できます。いずれもControl認証が必要です。参照画像による編集は未対応。
+        description: プライマリはMiniMax H3 Image Q8_0（model=minimax-h3-image、6 steps）、セカンダリはQwen-Image 2.1 Turbo AD-Q4_K（model=qwen-image-2.1-turbo、8 steps）。同じPOST /v1/images/generationsでmodelを選択し、省略時はH3を起動します。指定モデルが未準備なら503 image_model_unavailableを返します。FLUXは廃止しました。width/heightは各100〜2048の整数（省略時512）。H3は日本語等の依頼をCPUで英語描写へ整え、指定された引用文字やコードを保持します。詳細な英語描写はそのまま使用します。内部は約4MPを目標に拡大し、最大辺2048・64刻みに制限して指定寸法へ縮小します。Qwenは32刻みの整列のみ。元の依頼と実効prompt・内部寸法は生成履歴で確認できます。内部高解像度化により生成時間が増え、顔や文字の正確性は保証しません。stepsは省略推奨、指定時は選択モデルの固定値のみ。seedは任意（既定0）、formatはwebpまたはpng（既定webp）。画像と生成文章・設定を保存し、モデル停止後に応答します。artifacts[0].contentUrlをControlのURLに解決して画像を取得し、GET /v1/image-artifacts/{id}/generationで生成履歴を取得できます。いずれもControl認証が必要です。参照画像による編集は未対応。
         startupPolicy:
           minWarmInstances: 0
           idleTtlSeconds: 0

@@ -319,8 +319,8 @@ test("invalid Turbo requests including dimension bounds are rejected before star
   });
   const app = new Hono(); registerImageGenerationRoutes(app, provider);
   try {
-    for (const invalid of [{ model: "qwen-image-2.1" }, { model: "flux-3-image-klein" }, { steps: 8 }, { model: "qwen-image-2.1-turbo", steps: 6 }, { steps: 40 }, { width: 99 }, { width: 1281 },
-      { height: 99 }, { height: 1281 }, { width: 100.5 }, { height: true }]) {
+    for (const invalid of [{ model: "qwen-image-2.1" }, { model: "flux-3-image-klein" }, { steps: 8 }, { model: "qwen-image-2.1-turbo", steps: 6 }, { steps: 40 }, { width: 99 }, { width: 2049 },
+      { height: 99 }, { height: 2049 }, { width: 100.5 }, { height: true }]) {
       const result = await app.request("/v1/images/generations", { method: "POST",
         headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "A portrait", ...invalid }) });
       expect(result.status).toBe(400);

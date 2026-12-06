@@ -1,0 +1,89 @@
+<article lang="ja">
+  <h1>Eumenes向けUnlimited-SVGドメイン連携プロンプト</h1>
+  <p>
+    2026年12月6日。配備済みLARMの画像ベクトル化Providerを、Eumenesの既存ドメイン・Tool・画像Artifactへ接続する実装依頼。契約はsourceと本番受入記録に基づく。Eumenes側の連携は実装担当の受入対象とする。
+  </p>
+  <p>
+    提供側の契約と検証は<a href="./unlimited-svg-on-demand-api-2026-12-06.html"
+      >Unlimited-SVGのオンデマンドAPIとAMD実行設定</a
+    >を参照する。
+  </p>
+  <section id="prompt">
+    <h2>実装担当へ渡すプロンプト</h2>
+    <pre>Eumenesに「画像をSVGへ変換する」ドメインを追加してください。既存のドメイン登録、Tool実行、settings、LARM接続、画像Artifact、成果物表示の実装を確認し、その設計に合わせて実装・検証してください。画像添付や既存画像から変換を依頼し、生成されたSVGをプレビュー・保存・ダウンロードできる状態を目標にします。作業はmainへ入れてください。別の専用ブランチは作らないでください。既存の未コミット変更は保持してください。
+
+【既存機能を使う範囲】
+LARM側にはUnlimited-SVGを配備済みです。Eumenesのbackendから既存のLARM接続設定と認証情報を取得して使ってください。利用者に同じURLやキーを再入力させず、長期Control Bearerと短期Provider Bearerはbackend内で扱います。会話LLMのProfile選択とは独立した専用接続を取得してください。
+
+これはLARMのAgent Connectionで利用する専用Providerです。画像生成用のPOST /v1/images/generationsやLocal Service leaseとは契約が異なります。SVG変換にOpenAI Chat Completionsを流用しないでください。ドメイン一覧や設定画面を表示しただけでモデルを起動せず、明示的な変換操作・Tool実行を契機にします。
+
+【公開契約】
+- 公開selector: imageVectorization
+- 解決先Agent Profile: image-vectorization
+- Provider: vectorization
+- capability: image.vectorize
+- protocol: larm.image-vectorization.v1
+- apiStyle: larm-image-vectorization
+- 公開model: 現在はunlimited-svg。実際の要求にはclaimのmodelを使用
+- API: POST /v1/images/vectorize
+- Provider configuration.kind: larm-image-vectorization-provider-v1
+
+GET /v1/modelsにはこのモデルを公開していません。GET /v3/agent-profiles?profile=imageVectorizationで発見・対応判定を行ってください。ドメインから呼べるToolは、認可済みの入力画像Artifact参照と必要な生成オプションを受け取り、backendで画像のdata URIを組み立てます。Base64本体やcredentialをLLMの引数・会話・ログへ露出させないでください。
+
+【接続と呼出順序】
+1. 既存LARM設定のControl APIからdiscoveryを取得し、上記Provider契約を確認する。
+2. POST /v1/agent-connectionsへ次の内容で作成する。
+   {&quot;profile&quot;:&quot;imageVectorization&quot;,&quot;providers&quot;:[&quot;vectorization&quot;],&quot;audience&quot;:&quot;saaa-desktop&quot;,&quot;ttlSeconds&quot;:600,&quot;allowFallback&quot;:false,&quot;deploymentPolicy&quot;:&quot;existing-only&quot;}
+3. GET /v1/agent-connections/{id}、またはSDKのwaitForAgentConnectionでreadyを待つ。起動待ちは120秒程度を確保し、失敗・取消・期限切れで終了する。接続を無制限に作り直さない。
+4. POST /v1/agent-connections/{id}/claimで取得し、apiStyle=larm-image-vectorizationのProviderを選ぶ。SDKならclaimAgentConnection(id)を使う。raw HTTPのclaim bodyは既存formatの {&quot;format&quot;:&quot;openai-provider-v1&quot;,&quot;providers&quot;:[&quot;vectorization&quot;]}。返却descriptorは独自apiStyleになるため、claim formatを独自名へ変更しない。claimにIdempotency-Keyを付けない。
+5. claimのendpointにAuthorization: Bearer &lt;provider.credential.token&gt;を付けて変換を実行する。Control Bearerを推論に使わない。
+6. 応答を取得してEumenes側の成果物へ保存し、finallyで自分が取得したConnectionだけをDELETE /v1/agent-connections/{id}して解放する。取消用AbortSignalとは独立した通信で後始末する。
+
+別端末のEumenesではaudience=saaa-desktop（host-private／request-origin）を使います。gnosisと同一ホストで動くbackendに限ってsame-hostを使います。接続先のoriginは既存の到達可能なLARM設定から取得し、endpoint/model/credentialはclaimを正としてください。127.0.0.1をMac側へそのまま渡したり、worker内部port 8104や子engine port 18104へ直接接続したりしないでください。Eumenesの実行環境からclaim先へ到達できることを実通信で確認してください。
+
+【変換要求】
+Content-Type: application/json
+{&quot;model&quot;:&quot;&lt;claimのmodel&gt;&quot;,&quot;image&quot;:&quot;data:image/png;base64,&lt;base64&gt;&quot;,&quot;maxNewTokens&quot;:8192,&quot;temperature&quot;:0}
+
+PNG／JPEG／WebPの静止画1枚だけを受け付けます。復号後4 MiB、4,194,304 pixels、各辺8192px以下、data URI文字列は最大5,600,000文字です。maxNewTokensは16〜30000、既定8192、temperatureは0〜1、既定0です。図解はまず既定値を使用してください。URL・ファイルパス・任意prompt・未知field・動画やアニメーションは送れません。上限超過は送信前に案内し、縮小する場合は元画像を保持して変換に使った画像を区別してください。EXIF回転、透明部分の白合成、2048角への比率維持paddingはLARMが担当します。
+
+SDKにはLarmClient.vectorize(claimedProvider, request, signal)とImageVectorizationAgentProviderがあります。Eumenesが保持しているLARM SDK、Provider union、apiStyle判定、protocol検証、ドメインroutingがこの契約を受理できるか確認し、必要な箇所を更新してください。HTTPの重複実装を作る前に既存adapterを利用してください。
+
+【応答と成果物】
+成功応答のcontractVersionはlarm.image-vectorization.v1です。svg文字列、model、modelRevision、image={width,height,orientation:&quot;exif-normalized&quot;}、truncated:false、usage={inputTokens,outputTokens}、timings、executionを返します。
+
+svgをUTF-8のimage/svg+xml成果物として保存し、元画像参照・使用model/revision・生成オプション・usage・timingsと関連付けてください。timingsにはpreprocessMs、inferenceMs、promptMs、generationMs、tokensPerSecond、totalMsがあり、Connectionのcold起動時間は含みません。image.width/heightはEXIF正規化後の入力寸法です。SVGはpadding後のcanvasを表すため、その寸法でSVGの座標やviewBoxを上書きしないでください。
+
+プレビューとSVG原本のダウンロードを提供してください。既存のSVG対応viewer・Artifact認可・保存方法を利用し、SVG文字列をアプリ本体のDOMへそのままinnerHTMLで挿入しないでください。返却SVGは最大2 MiB、要素10000、深さ64の静的subsetです。LARMはscript、foreignObject、埋込image、event属性、外部参照、DTD等を拒否します。Eumenes側でも保存・配信・表示の既存制約を適用してください。モデルによる変換結果なので、文字や細部を必ず完全再現するUI説明にはしないでください。
+
+【起動停止・期限・失敗時】
+- 接続時起動、warm=0。最後のConnectionを解放するとworkerと子engineが停止する。無通信60秒でも接続回収されるが、実行中要求はidle回収されない。HTTPのConnection TTLとidle回収は別物である。
+- 明示releaseは取消として働く。正常系では応答を受け取る前にreleaseしない。長く接続を保持する必要がある場合はPOST /v1/agent-connections/{id}/renewを使い、再claimして更新された短期credentialを使用する。
+- 推論期限240秒。SDKは最大305秒の期限を持つ。Eumenes側のbackend／proxy／Tool runnerの短いtimeoutで途中切断しないよう確認する。
+- 2026-12-06のgnosis実測は、cold準備約12秒、起動後の3試料で7.4〜10.7秒。進捗率APIはないため、起動待ち・変換中・完了などの状態を表示し、架空の進捗率を作らない。
+- 並列capacityは1、queueは0。Eumenes側で同時変換を制限し、他の処理との競合やLARMのadmission失敗も表示する。
+- 400／413: 入力不正・上限超過。422 generation_truncated: 出力打切り。429 provider_busy: 使用中。502: SVGまたは上流応答の異常。504 generation_timeout: 推論期限超過。明示release後の資格は401、idle回収後は409 connection_idle_released。
+- エラー応答のcode/messageを使い分け、不完全SVGを完成品として保存しない。422での出力上限拡大や、期限切れ後の再接続は利用者が明示的に再実行できる形にする。
+- 推論POSTにはjob照会・保存済み成果物取得・冪等再実行の契約がない。通信断やtimeoutで結果が不明になった場合に自動再送して二重生成しない。必要ならEumenes側に操作IDと未完了状態を保持する。LARM workerは入力画像・生成SVGを永続保存しない。
+
+【受入条件】
+1. ドメインを有効化すると認可された画像から変換Toolを利用でき、一覧・設定表示だけではモデルを起動しない。
+2. Eumenesの実行環境から保存済みLARM設定でdiscovery→作成→ready→claim→変換→成果物保存→解放が通る。
+3. 簡単な図形・グラフ・日本語図解で、入力画像と生成SVGのプレビュー、原本ダウンロード、文字・形状を確認する。
+4. 上限超過、使用中、出力打切り、期限切れcredential、通信断、利用者による取消を確認し、接続漏れと自動二重生成を防ぐ。
+5. cold起動・解放・idle回収・次回再起動を確認する。LARM側は既に受入済みだが、Eumenes画面や別端末からの到達性は今回の受入対象である。
+6. 既存ドメイン、通常会話のモデル選択、画像生成、他Providerの接続処理を壊していないことを確認する。
+
+必要な実装と適切なテストまで進め、変更箇所・実際に確認できた範囲・残る条件を報告してください。
+
+参照:
+- https://github.com/ugnoguchigxp/local-LLM-harness/blob/main/specs/unlimited-svg-on-demand-api-2026-12-06.html
+- https://github.com/ugnoguchigxp/local-LLM-harness/blob/main/packages/core/src/image-vectorization.ts
+- https://github.com/ugnoguchigxp/local-LLM-harness/blob/main/packages/client/src/client-provider-protocols.ts
+- LARMの実装source: 7b2492e6628290a689c0a16cbccae195d7b9d006
+- 2026-12-06の稼働release: 544161a336829dc27dc0656d048428233b678649
+- 同日のcatalog revision: a9de9891d8215bd7307747e4a551e1cff3b41a8e12b23f6e18f1a473dd39cd07
+実装開始時は実際のdiscovery／healthと照合し、GitHub mainの状態だけから稼働配備を推定しないでください。
+</pre>
+  </section>
+</article>

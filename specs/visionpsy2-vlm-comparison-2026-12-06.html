@@ -1,0 +1,528 @@
+<article lang="ja">
+  <h1>VisionPsy2と既存LFM3-VLの実機比較：2026-12-06</h1>
+  <p>
+    VisionPsy2-850M Q8_0、490M Q8_0、850M Q4_K_M imatrixを取得し、既存のLFM3-VL-2B
+    QAD-Q4_0およびQ8_0と比較する探索評価。モデル、画像、ログ、原応答はrepository外に保存し、再実行用sourceだけをbenchmarks/vision/visionpsy2に置く。
+  </p>
+  <section id="deployment">
+    <h2>比較対象と配備状態</h2>
+    <p>
+      確認日は2026-12-06 JST。source
+      revisionは82579e2c71811ddd5a628a668731ecca48011cc6で、既存の未commit変更を含む作業木。稼働releaseは24018eb1da71e05e645e51c124264d2438463004、healthのconfig
+      revisionは204f78fff55ca91b147b730759545aec6464bf4ece241c53078842103b6e9b46。これらは同一のrevisionではない。
+    </p>
+    <p>
+      配備済み設定でselector visualPerception、profile visual-perception、route
+      vision-lfm3-vl、runtime lfm3-vl-perception、systemd user unit
+      lfm3-vl-perception.serviceへ解決する。実効unitが起動するCPUのLFM3-VL-2B QAD-Q4_0とF16
+      projectorを基準にする。Chat用profile
+      lfm3-vl-2bも同じ重みを使用する。試験は独立したllama-serverへの直接HTTPであり、LARMのlease、待ち行列、画像説明gatewayを含むE2Eではない。
+    </p>
+    <p>
+      VisionPsy2は取得・単体推論試験の段階。公開Profile、route、runtime登録、API、lifecycleの改訂は行わないため、正本Pagesの公開機能一覧は変更対象としない。登録済みという事実から推論成功を推定せず、本書の原応答で試験の完了を確認する。
+    </p>
+  </section>
+  <section id="artifacts">
+    <h2>固定したartifactと実行環境</h2>
+    <p>
+      850M GGUF
+      revisionは3a168bfe746bed171d34199423356138ca6a761c、490Mはd0297c2326354ebd044c1c6e0339bd5efedd7f56。取得した各GGUFとprojectorは配布元のLFS
+      SHA-256と照合する。保存先は/srv/ai/models/qvac配下のrevision別directory。manifestには正確なbytes、SHA-256、revisionを保存する。
+    </p>
+    <p>
+      ホストはgnosis、AMD Ryzen AI MAX+ 395、Radeon
+      8060S、128GB共有メモリ。最終比較は公式が固定するllama.cpp tag b11938、commit
+      19cce6919992fdffd92e0ac152caaf1e2b8f254eの無改変sourceをrepository外でRelease
+      buildする。shallow cloneのためversion表示のbuild
+      countは1だが、commitはb11938のもの。VulkanとCPUを同じbinaryから明示選択する。ROCmの速度は測定対象に含めない。
+    </p>
+    <p>
+      Web
+      UIの先行buildは取得assetの不整合で失敗した。LLAMA_BUILD_UI=OFFとLLAMA_USE_PREBUILT_UI=OFFを設定し、失敗時のbuild
+      directory内assetを別名に保存した上で再buildした。上流sourceへのpatchはない。依存はPython
+      3.12.14とPillow 13.0.0。
+    </p>
+    <p>
+      全モデルをcontext 8192、slot 1、threadsとthreads-batch各8、batch 512、ubatch
+      256に固定。CPUはdevice none、GPU offload
+      0、projectorもCPU。VulkanはVulkan0、全layerとprojectorをGPUに載せ、flash
+      attentionを有効化する。LFM3はF16 projector、VisionPsy2はQ8
+      projectorを使用するため、LMがQ8同士でも全構成が同じ精度ではない。
+    </p>
+  </section>
+  <section id="method">
+    <h2>課題、採点、測定範囲</h2>
+    <table>
+      <caption>
+        試験課題の内訳
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">課題</th>
+          <th scope="col">件数</th>
+          <th scope="col">目的と制限</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">RealWorldQA</th>
+          <td>64</td>
+          <td>
+            765問からseed 20261206で事前選択。選択式33、短答31。dataset revision
+            17e7f75e092e47169732462ea3cdfebe911105dd。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">既存の場面画像</th>
+          <td>10</td>
+          <td>写真8枚と以前の試験で生成した画像2枚。10ラベルから1つだけを返す形式も評価する。</td>
+        </tr>
+        <tr>
+          <th scope="row">日本語の画面・帳票</th>
+          <td>8</td>
+          <td>
+            ローカルで描画したUIと請求書の文字、数字、表、電話番号の有無。一般的な日本語OCRの代表標本ではない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">JSON抽出</th>
+          <td>1</td>
+          <td>画面から状態と成功・失敗件数を抽出する。正しいJSONと全fieldの一致を要求。</td>
+        </tr>
+        <tr>
+          <th scope="row">2画像の差分</th>
+          <td>1</td>
+          <td>実行中から完了への画面変化について失敗件数の増加を数字だけで回答。</td>
+        </tr>
+        <tr>
+          <th scope="row">日本語画像説明</th>
+          <td>2</td>
+          <td>
+            こぼれた飲み物の清掃と玩具の車の修理。原文を手動確認し、自動正解率には合算しない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      画像はEXIF正規化してRGBに変換し、長辺最大1024の同一PNGを各モデルへ送る。image-min-tokens
+      64、image-max-tokens
+      2048とし、各モデル固有のencoder処理は維持する。全画像を先に置き、続けて質問を置く公式clientと同じ順序に統一する。期待ラベル、生成prompt、採点結果は推論入力に渡さない。
+    </p>
+    <p>
+      temperature 0、seed 20261206、thinking
+      off、最大96出力token。日本語説明だけ最大192。NFKC、大文字小文字、空白、一部の前後句読点を正規化した完全一致で採点する。長い説明から都合のよい答えを抽出しない。打切りは不正解。内容が合っていても数字だけ・ラベルだけという指定を破る場合があり、本指標は認識と指示追従を併せた成功率である。公式のLLM
+      judgeによる再採点と同じ指標ではない。
+    </p>
+    <p>
+      起動後のwarmupを別保存し、各要求ではprompt
+      cacheを無効化する。TTFTは画像のhash検査、PNG化、Base64、HTTP、画像encoder、prompt処理、最初のcontent受信まで。E2Eは応答全体の受信まで。生成token数とengineのtokens/secを併記し、長い説明と短い回答のE2Eを同じ仕事量とは見なさない。起動時間はOS
+      page cacheを排除したcold disk測定ではない。
+    </p>
+    <p>
+      速度は日本語JSON抽出と日本語画像説明の2課題を、長辺512・1024で各3回ずつ測定する。CPUとVulkanは別表にする。RSSはserver
+      processを0.2秒間隔で観測した最大値であり、GPU配置分を含む総共有メモリ使用量ではない。host全体のGPU使用量はresources.jsonに保存するが、試験process単独の値と扱わない。
+    </p>
+    <aside>
+      <p>
+        共有ホストでは他の試験processと常駐サービスが稼働している。各runの開始時のprocess一覧、load
+        averageと継続resource
+        sampleを保持する。専有環境の上限速度、消費電力、実運用の同時処理容量を証明する測定ではない。64問の95%
+        Wilson区間も併記し、小さな順位差を一般的な優劣と断定しない。
+      </p>
+    </aside>
+  </section>
+  <section id="results">
+    <h2>実測結果</h2>
+    <table>
+      <caption>
+        Vulkanでの同一86課題の結果。説明2件は採点しない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">モデル</th>
+          <th scope="col">本体＋projector MB</th>
+          <th scope="col">RealWorldQA 64問</th>
+          <th scope="col">選択式33問</th>
+          <th scope="col">短答31問</th>
+          <th scope="col">日本語8問</th>
+          <th scope="col">JSON 1問</th>
+          <th scope="col">2画像 1問</th>
+          <th scope="col">場面ラベル10問</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">VisionPsy2-850M Q8</th>
+          <td>925.4</td>
+          <td>40/64、62.50%</td>
+          <td>19/33</td>
+          <td>21/31</td>
+          <td>7/8</td>
+          <td>1/1</td>
+          <td>0/1</td>
+          <td>3/10</td>
+        </tr>
+        <tr>
+          <th scope="row">VisionPsy2-850M Q4 imatrix</th>
+          <td>577.3</td>
+          <td>42/64、65.63%</td>
+          <td>21/33</td>
+          <td>21/31</td>
+          <td>7/8</td>
+          <td>1/1</td>
+          <td>0/1</td>
+          <td>1/10</td>
+        </tr>
+        <tr>
+          <th scope="row">VisionPsy2-490M Q8</th>
+          <td>542.4</td>
+          <td>43/64、67.19%</td>
+          <td>21/33</td>
+          <td>22/31</td>
+          <td>2/8</td>
+          <td>0/1</td>
+          <td>0/1</td>
+          <td>6/10</td>
+        </tr>
+        <tr>
+          <th scope="row">既存LFM3-VL-2B QAD-Q4_0</th>
+          <td>1428.6</td>
+          <td>43/64、67.19%</td>
+          <td>21/33</td>
+          <td>22/31</td>
+          <td>8/8</td>
+          <td>1/1</td>
+          <td>1/1</td>
+          <td>1/10</td>
+        </tr>
+        <tr>
+          <th scope="row">LFM3-VL-2B Q8</th>
+          <td>2225.2</td>
+          <td>42/64、65.63%</td>
+          <td>21/33</td>
+          <td>21/31</td>
+          <td>8/8</td>
+          <td>1/1</td>
+          <td>1/1</td>
+          <td>0/10</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      MBは10の6乗bytes。これはfile容量であり実行時メモリではない。全モデルの全86課題で、送信したPNGのhashが一致することを検査した。HTTP失敗は0件。RealWorldQAでは全モデルが64件とも完了し、出力token上限への到達はなかった。最大96tokenによる打切りは主に長い説明を返した場面ラベル課題で発生している。
+    </p>
+    <p>
+      RealWorldQAの95% Wilson区間は、850M Q8が50.3〜73.3%、850M Q4とLFM3 Q8が53.4〜76.1%、490M
+      Q8と既存LFM3 Q4が55.0〜77.4%。既存LFM3 Q4との同一問比較では、850M
+      Q8だけ正解が6問、既存だけ正解が9問。850M Q4では7問対8問、490M
+      Q8では7問対7問。1〜3問の総得点差から一般的な優劣を結論しない。
+    </p>
+    <p>
+      850Mの日本語課題の唯一の失点は、数字のみを求めた合計金額に8600円と答えたこと。金額の読み取り自体は合っている。2画像の失敗件数も0から3へ増えたと正しく説明しているが、数字3だけを返す契約には違反した。一方490Mでは失敗件数3を142と取り違え、請求総額8600を2500と答えるなど、形式違反に加えて値の誤りがある。
+    </p>
+    <p>
+      場面ラベル課題は全モデルがラベルを含む長い説明を返しやすく、厳密な形式成功率が低い。これを物体や場面が見えていない率と解釈しない。日本語説明では850MとLFM3の双方が、こぼれた液体を手と布で拭くこと、車を修理する人と説明書を見る人を記述した。850Mには桌、laptopなど表現の混在も見られ、流暢さや画像説明の網羅性は定量採点していない。
+    </p>
+    <div id="latency-results">
+      <h3>反復測定：日本語画面からJSONを抽出</h3>
+      <p>
+        各cellの時間は3回の中央値で単位ms。正解数は512と1024の各3回、計6回。RSSはそのrunの全12要求と起動を通じた観測最大。JSON自体に失敗した490Mの速さを、正しい抽出の達成速度として評価しない。
+      </p>
+      <table>
+        <caption>
+          CPU 8 threads：同じ画面・質問の反復測定
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">モデル</th>
+            <th scope="col">512 TTFT</th>
+            <th scope="col">512 E2E</th>
+            <th scope="col">1024 TTFT</th>
+            <th scope="col">1024 E2E</th>
+            <th scope="col">1024 tokens/sec</th>
+            <th scope="col">JSON正解/6</th>
+            <th scope="col">server最大RSS MiB</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">VisionPsy2-850M Q8</th>
+            <td>457</td>
+            <td>901</td>
+            <td>1753</td>
+            <td>2281</td>
+            <td>62.2</td>
+            <td>6/6</td>
+            <td>1507.3</td>
+          </tr>
+          <tr>
+            <th scope="row">VisionPsy2-850M Q4 imatrix</th>
+            <td>350</td>
+            <td>649</td>
+            <td>1375</td>
+            <td>1578</td>
+            <td>98.4</td>
+            <td>6/6</td>
+            <td>1525.8</td>
+          </tr>
+          <tr>
+            <th scope="row">VisionPsy2-490M Q8</th>
+            <td>359</td>
+            <td>647</td>
+            <td>1322</td>
+            <td>1620</td>
+            <td>114.3</td>
+            <td>0/6</td>
+            <td>1104.3</td>
+          </tr>
+          <tr>
+            <th scope="row">既存LFM3 QAD-Q4_0</th>
+            <td>611</td>
+            <td>1082</td>
+            <td>2106</td>
+            <td>2630</td>
+            <td>50.1</td>
+            <td>6/6</td>
+            <td>2952.7</td>
+          </tr>
+          <tr>
+            <th scope="row">LFM3 Q8</th>
+            <td>905</td>
+            <td>1680</td>
+            <td>3006</td>
+            <td>3789</td>
+            <td>30.7</td>
+            <td>6/6</td>
+            <td>2935.5</td>
+          </tr>
+        </tbody>
+      </table>
+      <table>
+        <caption>
+          Vulkan0：同じ画面・質問の反復測定
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">モデル</th>
+            <th scope="col">512 TTFT</th>
+            <th scope="col">512 E2E</th>
+            <th scope="col">1024 TTFT</th>
+            <th scope="col">1024 E2E</th>
+            <th scope="col">1024 tokens/sec</th>
+            <th scope="col">JSON正解/6</th>
+            <th scope="col">server最大RSS MiB</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">VisionPsy2-850M Q8</th>
+            <td>112</td>
+            <td>278</td>
+            <td>257</td>
+            <td>425</td>
+            <td>166.5</td>
+            <td>6/6</td>
+            <td>479.2</td>
+          </tr>
+          <tr>
+            <th scope="row">VisionPsy2-850M Q4 imatrix</th>
+            <td>107</td>
+            <td>235</td>
+            <td>255</td>
+            <td>384</td>
+            <td>215.2</td>
+            <td>6/6</td>
+            <td>479.1</td>
+          </tr>
+          <tr>
+            <th scope="row">VisionPsy2-490M Q8</th>
+            <td>75</td>
+            <td>187</td>
+            <td>179</td>
+            <td>301</td>
+            <td>278.5</td>
+            <td>0/6</td>
+            <td>421.7</td>
+          </tr>
+          <tr>
+            <th scope="row">既存LFM3 QAD-Q4_0</th>
+            <td>157</td>
+            <td>352</td>
+            <td>362</td>
+            <td>555</td>
+            <td>123.5</td>
+            <td>6/6</td>
+            <td>435.0</td>
+          </tr>
+          <tr>
+            <th scope="row">LFM3 Q8</th>
+            <td>175</td>
+            <td>458</td>
+            <td>389</td>
+            <td>672</td>
+            <td>83.7</td>
+            <td>6/6</td>
+            <td>435.3</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>
+        CPUで850M Q4の1024入力のE2Eは1578ms、既存LFM3
+        Q4は2630ms。観測RSSは1525.8MiB対2952.7MiBで、file容量の577.3MB対1428.6MBとは区別する。Vulkanでは同じ課題が384ms対555ms。共有ホスト上の3回中央値であり、厳密な上限性能や別の長文課題にも同率の改善があるとは言えない。
+      </p>
+      <details>
+        <summary>日本語画像説明のE2Eと出力長</summary>
+        <p>
+          内容や文章の長さが異なるため、短い誤答や反復を速い正答と見なさない。各画像は同じだが、512と1024でも生成文が変わる。
+        </p>
+        <table>
+          <caption>
+            画像説明の3回中央値。時間はms、token数は各回の実測
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">モデル</th>
+              <th scope="col">backend</th>
+              <th scope="col">512 E2E</th>
+              <th scope="col">512出力token</th>
+              <th scope="col">1024 E2E</th>
+              <th scope="col">1024出力token</th>
+              <th scope="col">打切り/6</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">VisionPsy2-850M Q8</th>
+              <td>cpu</td>
+              <td>2206</td>
+              <td>[101, 101, 101]</td>
+              <td>3305</td>
+              <td>[77, 77, 77]</td>
+              <td>0/6</td>
+            </tr>
+            <tr>
+              <th scope="row">VisionPsy2-850M Q4 imatrix</th>
+              <td>cpu</td>
+              <td>2233</td>
+              <td>[170, 170, 170]</td>
+              <td>3103</td>
+              <td>[133, 133, 133]</td>
+              <td>0/6</td>
+            </tr>
+            <tr>
+              <th scope="row">VisionPsy2-490M Q8</th>
+              <td>cpu</td>
+              <td>528</td>
+              <td>[8, 8, 8]</td>
+              <td>1708</td>
+              <td>[8, 8, 8]</td>
+              <td>0/6</td>
+            </tr>
+            <tr>
+              <th scope="row">既存LFM3 QAD-Q4_0</th>
+              <td>cpu</td>
+              <td>2383</td>
+              <td>[85, 85, 85]</td>
+              <td>3729</td>
+              <td>[67, 67, 67]</td>
+              <td>0/6</td>
+            </tr>
+            <tr>
+              <th scope="row">LFM3 Q8</th>
+              <td>cpu</td>
+              <td>3454</td>
+              <td>[74, 74, 74]</td>
+              <td>5759</td>
+              <td>[75, 75, 75]</td>
+              <td>0/6</td>
+            </tr>
+            <tr>
+              <th scope="row">VisionPsy2-850M Q8</th>
+              <td>vulkan</td>
+              <td>644</td>
+              <td>[75, 75, 75]</td>
+              <td>1121</td>
+              <td>[96, 96, 96]</td>
+              <td>0/6</td>
+            </tr>
+            <tr>
+              <th scope="row">VisionPsy2-850M Q4 imatrix</th>
+              <td>vulkan</td>
+              <td>523</td>
+              <td>[72, 72, 72]</td>
+              <td>1118</td>
+              <td>[137, 124, 124]</td>
+              <td>0/6</td>
+            </tr>
+            <tr>
+              <th scope="row">VisionPsy2-490M Q8</th>
+              <td>vulkan</td>
+              <td>202</td>
+              <td>[8, 8, 8]</td>
+              <td>524</td>
+              <td>[8, 8, 8]</td>
+              <td>0/6</td>
+            </tr>
+            <tr>
+              <th scope="row">既存LFM3 QAD-Q4_0</th>
+              <td>vulkan</td>
+              <td>925</td>
+              <td>[79, 85, 85]</td>
+              <td>1216</td>
+              <td>[69, 71, 67]</td>
+              <td>0/6</td>
+            </tr>
+            <tr>
+              <th scope="row">LFM3 Q8</th>
+              <td>vulkan</td>
+              <td>1134</td>
+              <td>[74, 74, 74]</td>
+              <td>1615</td>
+              <td>[80, 83, 83]</td>
+              <td>0/6</td>
+            </tr>
+          </tbody>
+        </table>
+      </details>
+      <p>
+        最終試験は精度430要求、反復速度120要求、除外したwarmup
+        15要求で計565要求。全550本試験でHTTP失敗0、prompt
+        cache_n=0を確認し、現行の厳密JSON型検査でも得点は同じ。監査結果はaudit.json。試験用serverは全て終了し、稼働LARMのhealth、release
+        commit、config revision、boot epochは開始時と一致した。
+      </p>
+    </div>
+    <p>
+      現段階では、850Mは小さい容量で既存モデルに近い認識結果を得る候補。490Mの英語課題は良好だが、日本語入力・出力をそのまま任せる用途では既存LFM3を維持する。490Mの公式cardも主に英語向けで他言語は正式対応対象外としている。今回の少数標本だけで既存Providerを置換する根拠とはしない。
+    </p>
+    <p>
+      公式の26
+      benchmark総合値、DocVQA、OCRBench、消費電力、動画、camera、GUI座標精度、実運用の多重session、LARM経由での接続・lease動作は未測定。公式総合69.30等と、本書のRealWorldQA
+      64問の成功率を直接比較しない。
+    </p>
+  </section>
+  <section id="reproduction">
+    <h2>再実行と原記録</h2>
+    <p>
+      結果directoryは/srv/ai/experiments/visionpsy2-20261206。dataset.jsonに画像hash、質問、期待値、固定sample
+      indexを保持する。各runのresults.jsonに全SSE
+      event、原応答、token数、timings、起動command、重みhashを保存し、server.logとresources.jsonを併設する。summary.jsonとreport.htmlは原応答から再作成できる。
+    </p>
+    <pre><code>uv venv --python 3.12 /srv/ai/experiments/visionpsy2-reproduction/venv
+uv pip install --python /srv/ai/experiments/visionpsy2-reproduction/venv/bin/python -r benchmarks/vision/visionpsy2/requirements.lock
+PYTHONDONTWRITEBYTECODE=1 /srv/ai/experiments/visionpsy2-reproduction/venv/bin/python benchmarks/vision/visionpsy2/provision.py --work /srv/ai/experiments/visionpsy2-reproduction --models /srv/ai/models/qvac
+PYTHONDONTWRITEBYTECODE=1 /srv/ai/experiments/visionpsy2-reproduction/venv/bin/python benchmarks/vision/visionpsy2/benchmark.py --work /srv/ai/experiments/visionpsy2-reproduction --server /srv/ai/experiments/visionpsy2-20261206/llama.cpp/build-vulkan/bin/llama-server --backend vulkan --phase quality
+PYTHONDONTWRITEBYTECODE=1 /srv/ai/experiments/visionpsy2-reproduction/venv/bin/python benchmarks/vision/visionpsy2/benchmark.py --work /srv/ai/experiments/visionpsy2-reproduction --server /srv/ai/experiments/visionpsy2-20261206/llama.cpp/build-vulkan/bin/llama-server --backend cpu --phase latency
+PYTHONDONTWRITEBYTECODE=1 /srv/ai/experiments/visionpsy2-reproduction/venv/bin/python benchmarks/vision/visionpsy2/benchmark.py --work /srv/ai/experiments/visionpsy2-reproduction --server /srv/ai/experiments/visionpsy2-20261206/llama.cpp/build-vulkan/bin/llama-server --backend vulkan --phase latency
+PYTHONDONTWRITEBYTECODE=1 /srv/ai/experiments/visionpsy2-reproduction/venv/bin/python benchmarks/vision/visionpsy2/summarize.py --work /srv/ai/experiments/visionpsy2-reproduction</code></pre>
+    <p>
+      先行の質問→画像の試験はpreliminary-text-firstに隔離保存し、最終比較から除外する。先行CPU試験には同時build負荷もあった。最終精度試験sourceの完全なsnapshotはbenchmark-quality-source.pyに保存する。現行の採点codeはJSON
+      fieldの整数型も検査するが、最終精度試験の整数fieldは元から整数であり、その変更による得点差はない。
+    </p>
+    <p>
+      関連記録は<a href="./mirage-poc-evaluation-2026-11-09.html">既存VLMとのMirage比較</a>、<a
+        href="./lfm3-vl-provider-2026-10-29.html"
+        >LFM3-VLのProvider構成</a
+      >を参照する。公式sourceはhttps://github.com/tether-ai-research/qvac-visionpsy2、モデルはhttps://huggingface.co/qvac/VisionPsy2-850M-GGUFとhttps://huggingface.co/qvac/VisionPsy2-490M-GGUF、datasetはhttps://huggingface.co/datasets/xai-org/RealworldQA。
+    </p>
+  </section>
+</article>

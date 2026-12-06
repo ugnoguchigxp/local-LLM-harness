@@ -32,7 +32,7 @@ test("OpenAPI advertises the integer dimension range and exact output behavior",
   };
   for (const axis of ["width", "height"]) {
     expect(document.components.schemas.ImageGenerationRequest.properties[axis])
-      .toMatchObject({ type: "integer", minimum: 100, maximum: 1280,
+      .toMatchObject({ type: "integer", minimum: 100, maximum: 2048,
         description: expect.stringContaining("exact") });
   }
 });
@@ -47,12 +47,12 @@ test("image service advertises independent Control authentication and bounded fa
   for (const status of ["409", "503", "504"]) expect(operation.responses[status]).toBeDefined();
 });
 
-test("image dimensions independently accept integer pixels from 100 through 1280", () => {
+test("image dimensions independently accept integer pixels from 100 through 2048", () => {
   for (const axis of ["width", "height"]) {
-    for (const value of [100, 101, 127, 256, 512, 777, 1200, 1279, 1280]) {
+    for (const value of [100, 101, 127, 256, 512, 777, 1200, 1279, 1280, 1536, 2048]) {
       expect(imageGenerationRequestSchema.safeParse({ prompt: "A photo", [axis]: value }).success).toBe(true);
     }
-    for (const value of [99, 1281, 2048, 100.5, true, "1200", null]) {
+    for (const value of [99, 2049, 4096, 100.5, true, "1200", null]) {
       expect(imageGenerationRequestSchema.safeParse({ prompt: "A photo", [axis]: value }).success).toBe(false);
     }
   }

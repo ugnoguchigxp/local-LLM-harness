@@ -1,0 +1,16 @@
+--- a/tools/mtmd/mtmd.cpp
++++ b/tools/mtmd/mtmd.cpp
+@@ -969,7 +969,12 @@
+             /* warmup            */ ctx_params.warmup,
+         };
+         if (models.v) {
+-            ctx_v = std::make_unique<mtmd_subcontext>(*models.v, *backends, sctx_params);
++            auto vision_params = sctx_params;
++            if (models.v->proj_type == PROJECTOR_TYPE_DEEPSEEKOCR && models.v->hparams.preproc_max_tiles == 0) {
++                // Preserve the SVG encoder's non-flash attention while allowing decoder flash attention.
++                vision_params.flash_attn_type = MTMD_FLASH_ATTN_TYPE_DISABLED;
++            }
++            ctx_v = std::make_unique<mtmd_subcontext>(*models.v, *backends, vision_params);
+         }
+         if (models.a) {
+             ctx_a = std::make_unique<mtmd_subcontext>(*models.a, *backends, sctx_params);

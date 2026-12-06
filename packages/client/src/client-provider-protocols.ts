@@ -6,6 +6,11 @@ import {
   inspectSystemOneResponse,
   systemOneAgentProviderDescriptorSchema,
   systemOneRequestSchema,
+  imageVectorizationAgentProviderDescriptorSchema,
+  imageVectorizationRequestSchema,
+  inspectImageVectorizationResponse,
+  type ImageVectorizationRequest,
+  type ImageVectorizationResponse,
   visualPerceptionAgentProviderDescriptorSchema,
   visualPerceptionRequestSchema,
   inspectVisualPerceptionResponse,
@@ -28,6 +33,8 @@ export type SystemOneAgentProvider = Extract<
   AgentConnectionClaim["providers"][number],
   { apiStyle: "larm-system-one" }
 >;
+
+export type ImageVectorizationAgentProvider = Extract<AgentConnectionClaim["providers"][number], { apiStyle: "larm-image-vectorization" }>;
 
 export type VisualPerceptionAgentProvider = Extract<AgentConnectionClaim["providers"][number], { apiStyle: "larm-visual-perception" }>;
 
@@ -182,6 +189,40 @@ export async function perceiveWithClaimedProvider(input: {
   const inspected = inspectVisualPerceptionResponse(value, request);
   if (response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json" || !inspected.ok) {
     throw new LarmApiError(502, "visual_perception_response_invalid", "visual perception response does not match the request");
+  }
+  return inspected.response;
+}
+
+export async function vectorizeWithClaimedProvider(input: {
+  fetch: ProviderFetch; claimedProvider: ImageVectorizationAgentProvider;
+  requestInput: ImageVectorizationRequest; signal?: AbortSignal;
+}): Promise<ImageVectorizationResponse> {
+  const provider = imageVectorizationAgentProviderDescriptorSchema.parse(input.claimedProvider);
+  const request = imageVectorizationRequestSchema.parse(input.requestInput);
+  if (request.model !== provider.model) throw new LarmApiError(400, "model_mismatch", "model must match the claimed provider");
+  const deadline = AbortSignal.timeout(305_000);
+  const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
+  const response = await input.fetch(provider.endpoint, {
+    method: "POST", headers: { authorization: `Bearer ${provider.credential.token}`,
+      "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(request), redirect: "manual", signal,
+  });
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new LarmApiError(502, "provider_redirect_forbidden", "image vectorization provider returned a redirect");
+  }
+  const bytes = await readResponseLimited(response, 8 * 1024 * 1024, "image_vectorization");
+  let value: unknown;
+  try { value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+  catch { throw new LarmApiError(502, "image_vectorization_response_invalid", "invalid image vectorization JSON"); }
+  if (!response.ok) {
+    const parsed = errorResponseSchema.safeParse(value);
+    throw new LarmApiError(response.status, parsed.success ? parsed.data.error.code : "image_vectorization_http_error",
+      parsed.success ? parsed.data.error.message : "image vectorization request failed");
+  }
+  const inspected = inspectImageVectorizationResponse(value, request);
+  if (response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json" || !inspected.ok) {
+    throw new LarmApiError(502, "image_vectorization_response_invalid", "image vectorization response does not match the request");
   }
   return inspected.response;
 }

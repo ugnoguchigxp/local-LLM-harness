@@ -1,0 +1,23 @@
+[Unit]
+Description=Unlimited-SVG on-demand image vectorization (ROCm)
+
+[Service]
+Type=simple
+WorkingDirectory=@RELEASE@
+ExecStart=@PYTHON@ -B @RELEASE@/server.py
+Environment=UNLIMITED_SVG_CONFIG=@RELEASE@/config.json
+Environment=PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=8 OPENBLAS_NUM_THREADS=1
+Restart=no
+TimeoutStartSec=100
+TimeoutStopSec=15
+KillMode=control-group
+MemoryMax=20G
+CPUQuota=800%
+TasksMax=512
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+UMask=0077
+StandardOutput=journal
+StandardError=journal

@@ -88,6 +88,8 @@ export function createGatewayHandler(input: {
       embeddingRequestBytes,
       visualPerceptionRequest,
       visualPerceptionRequestBytes,
+      imageVectorizationRequest,
+      imageVectorizationRequestBytes,
       systemOneRequest,
       systemOneRequestBytes,
     } = prepared;
@@ -216,10 +218,10 @@ export function createGatewayHandler(input: {
     try {
       return await proxyGateway({
         request: c.req.raw,
-        ...((visualPerceptionRequestBytes ?? systemOneRequestBytes ?? embeddingRequestBytes ?? chatRequestBytes ?? speechRequestBytes)
+        ...((imageVectorizationRequestBytes ?? visualPerceptionRequestBytes ?? systemOneRequestBytes ?? embeddingRequestBytes ?? chatRequestBytes ?? speechRequestBytes)
           ? { requestBody: (systemOneRequest?.model === DECISION_MODEL
               ? new TextEncoder().encode(JSON.stringify({ ...systemOneRequest, adapter: undefined, questionSet: undefined }))
-              : systemOneRequestBytes) ?? visualPerceptionRequestBytes ?? embeddingRequestBytes ?? chatRequestBytes ?? speechRequestBytes }
+              : systemOneRequestBytes) ?? imageVectorizationRequestBytes ?? visualPerceptionRequestBytes ?? embeddingRequestBytes ?? chatRequestBytes ?? speechRequestBytes }
           : {}),
         ...(contextViewId
           ? {
@@ -307,6 +309,7 @@ export function createGatewayHandler(input: {
         ...(embeddingRequest && runtime.embedding
           ? { validateEmbeddingResponse: { request: embeddingRequest, space: runtime.embedding } }
           : {}),
+        ...(imageVectorizationRequest ? { validateImageVectorizationResponse: { request: imageVectorizationRequest } } : {}),
         ...(visualPerceptionRequest ? { validateVisualPerceptionResponse: { request: visualPerceptionRequest } } : {}),
         ...(systemOneRequest ? { validateSystemOneResponse: {
           request: systemOneRequest,

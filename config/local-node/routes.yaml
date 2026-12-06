@@ -1,4 +1,11 @@
 routes:
+  image-vectorization-unlimited-svg:
+    capabilities:
+      - image.vectorize
+    explicitOnly: true
+    candidates:
+      - runtime: unlimited-svg
+        purpose: primary
   llm-lfm3-vl:
     capabilities:
       - llm.general
@@ -237,6 +244,13 @@ routes:
     explicitOnly: true
     candidates:
       - runtime: qwen-tts
+        purpose: primary
+  embedding-ruri-v3-130m:
+    capabilities:
+      - embedding.ruri-v3-130m
+    explicitOnly: true
+    candidates:
+      - runtime: ruri-v3-130m
         purpose: primary
   embedding-multilingual-e5-small:
     capabilities:

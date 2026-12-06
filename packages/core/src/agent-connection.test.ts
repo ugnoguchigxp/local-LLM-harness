@@ -25,6 +25,7 @@ test("agent provider protocols map to stable public endpoint paths", () => {
   expect(agentProviderEndpoint("openai.audio-transcriptions.v1")).toBe("/v1/audio/transcriptions");
   expect(agentProviderEndpoint("openai.audio-speech.v1")).toBe("/v1/audio/speech");
   expect(agentProviderEndpoint("larm.embedding.v1")).toBe("/v1/embed");
+  expect(agentProviderEndpoint("larm.image-vectorization.v1")).toBe("/v1/images/vectorize");
 });
 
 test("production agent profiles compile to strict protocol-aware provider contracts", () => {
@@ -37,6 +38,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
     { id: "decisionTraining", agentProfile: "decision-training-background", services: [] },
     { id: "embeddingCanary", agentProfile: "contextstill-embedding", services: [] },
     { id: "eumenes-router", agentProfile: "eumenes-router", services: [] },
+    { id: "imageVectorization", agentProfile: "image-vectorization", services: [] },
     { id: "lfm2.5", agentProfile: "lfm2.5", services: [] },
     { id: "lfm3-vl-2b", agentProfile: "lfm3-vl-2b", services: [] },
     { id: "lfm3.1.7b", agentProfile: "lfm3.1.7b", services: [] },
@@ -92,6 +94,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
     "decision-general-background",
     "decision-training-background",
     "eumenes-router",
+    "image-vectorization",
     "lfm2.5",
     "lfm3-vl-2b",
     "lfm3.1.7b",
@@ -151,7 +154,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
         readiness: "stt-transcription",
       }, {
         name: "embedding",
-        route: "embedding-multilingual-e5-small",
+        route: "embedding-ruri-v3-130m",
         protocol: "larm.embedding.v1",
         readiness: "embedding",
       }, {
@@ -252,9 +255,9 @@ test("production agent profiles compile to strict protocol-aware provider contra
         },
         {
           name: "embedding",
-          capability: "embedding.multilingual-e5-small",
-          route: "embedding-multilingual-e5-small",
-          publicModel: "multilingual-e5-small",
+          capability: "embedding.ruri-v3-130m",
+          route: "embedding-ruri-v3-130m",
+          publicModel: "ruri-v3-130m",
         },
         {
           name: "llm",
@@ -323,19 +326,19 @@ test("production agent profiles compile to strict protocol-aware provider contra
       selectionPolicy: "explicit-only",
       schedulingPriority: 1500,
       providers: [{
-        capability: "embedding.multilingual-e5-small",
+        capability: "embedding.ruri-v3-130m",
         protocol: "larm.embedding.v1",
-        publicModel: "multilingual-e5-small",
+        publicModel: "ruri-v3-130m",
         readiness: "embedding",
         embeddingSpace: {
           model: {
-            id: "intfloat/multilingual-e5-small",
-            revision: "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+            id: "cl-nagoya/ruri-v3-130m",
+            revision: "e3114c6ee10dbab8b4b235fbc6dcf9dd4d5ac1a6",
           },
-          dimension: 384,
-          prefixes: { query: "query: ", passage: "passage: " },
+          dimension: 512,
+          prefixes: { query: "検索クエリ: ", passage: "検索文書: " },
           normalization: "l2",
-          tokenization: { maxTokens: 512, truncation: "end", pooling: "mean" },
+          tokenization: { maxTokens: 8192, truncation: "end", pooling: "mean" },
         },
       }],
     });
@@ -835,14 +838,14 @@ test("v3 discovery carries embedding space and context budgets without changing 
 });
 
 test("embedding failover candidates must preserve the exact semantic space", () => {
-  const primary = registry.runtimes.find((runtime) => runtime.id === "multilingual-e5-small")!;
+  const primary = registry.runtimes.find((runtime) => runtime.id === "ruri-v3-130m")!;
   const fake = structuredClone(primary);
   fake.id = "mismatched-embedding";
   fake.embedding = { ...fake.embedding!, dimension: 768 };
   const mismatchedRegistry = structuredClone(registry);
   mismatchedRegistry.runtimes.push(fake);
   const route = mismatchedRegistry.routes.find((candidate) =>
-    candidate.id === "embedding-multilingual-e5-small"
+    candidate.id === "embedding-ruri-v3-130m"
   )!;
   route.explicitOnly = false;
   route.candidates.push({ runtime: fake.id, purpose: "primary" });
@@ -855,9 +858,9 @@ test("embedding failover candidates must preserve the exact semantic space", () 
         description: "embedding",
         providers: [{
           name: "embedding",
-          capability: "embedding.multilingual-e5-small",
-          route: "embedding-multilingual-e5-small",
-          publicModel: "multilingual-e5-small",
+          capability: "embedding.ruri-v3-130m",
+          route: "embedding-ruri-v3-130m",
+          publicModel: "ruri-v3-130m",
           readiness: "embedding",
         }],
       },

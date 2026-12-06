@@ -12,6 +12,91 @@
     古いuser側の起動と自動起動を解除した。Audio8でも同様の待機中100%が再発することを確認し、
     HIPのhardware queue数を1に制限する設定で、起動したまま使用率0%に戻ることを検証した。
   </p>
+  <section id="afternoon-contextstill-recheck">
+    <h2>14時台の再確認：ContextStillと実TTS要求</h2>
+    <p>
+      同日14:00〜14:03
+      JSTに、会話のTTSが遅く、停止したはずのContextStillがGPUを使用していないかという
+      追加報告を受けて読み取りで再確認した。作業source
+      HEADは35ac977283a29e84cc806c8d0172c3fd53715456、 稼働daemon
+      releaseは759be202322a7332a1c41a4d9b24df6b6dbaec93、catalog revisionは
+      6f721e4832059f45ef62fbad768d42df9f810c0d1996d4bb0b4e255c24b97738である。
+      この再調査では推論要求の送信、モデル起動、service停止・再起動、設定変更を行っていない。
+    </p>
+    <p>
+      30秒の観測でGPU使用率は全標本0%、Ornithの全3 slotは全標本で非処理中だった。 同区間にOrnith PID
+      2474692とGranite PID 2156501のDRM compute実行時間は増加せず、
+      LARMのactivityもidle・activeWorkloads 0、各Providerのrequest参照も0だった。
+      GPU側には会話LLM・Granite・Whisper・Qwen TTSの資産が読み込まれているが、
+      読み込み済みのメモリ量を実行負荷とは扱わない。Audio8、GPU
+      Ruri、古いuser側Whisperは停止を維持していた。
+    </p>
+    <p>
+      ContextStill selectorはcontextstill-background Profile、llm-contextstill-lfm25 routeから
+      ornith15-strix-conversation runtimeへ解決する。通常会話のlfm2.5もllm-lfm25
+      routeから同じruntimeを使う。
+      よって共通Ornithプロセスの常駐だけではContextStillの動作を示さない。
+      11:45〜14:01のdaemonログでContextStillを示す要求・route・modelの記録は0件で、
+      Connection作成受理ログ516件はすべてlfm2.5だった。これには同じConnection IDへの反復要求も含む。
+      現在readyのLLM接続と補助Provider接続もlfm2.5であり、TTSの実descriptorはvoicevox-coreだった。
+      これはこのLARMでContextStillの処理を観測していないことを示し、別端末のContextStillアプリ自体の
+      起動・停止状態を確認したという意味ではない。
+    </p>
+    <table>
+      <caption>
+        VOICEVOXの実要求：gateway受信から音声応答完了まで
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象期間（JST）</th>
+          <th scope="col">要求数・結果</th>
+          <th scope="col">中央値</th>
+          <th scope="col">90パーセンタイル</th>
+          <th scope="col">最大</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">11:45〜14:01</th>
+          <td>360件、全件HTTP 200</td>
+          <td>0.199秒</td>
+          <td>0.326秒</td>
+          <td>0.946秒</td>
+        </tr>
+        <tr>
+          <th scope="row">13:00〜14:01</th>
+          <td>85件、全件HTTP 200</td>
+          <td>0.182秒</td>
+          <td>0.278秒</td>
+          <td>0.381秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      対象ログの最後の音声要求は13:53:54
+      JSTで0.257秒。TTSの360区間とLLMのgateway要求区間の重複は0件だった。
+      VOICEVOXの有効healthと実装はいずれもCPU実行で、GPUは使用しない。
+      観測範囲でGPU競合が今回の音声生成を遅くしている証拠はない。
+      一方、同期間のLLM成功21要求のHTTP全体時間は中央値4.279秒、最大10.766秒だった。
+      音声入力から再生開始までの遅延はこのTTS区間に含まれないため、LLMの文章待ち、consumerでの文分割、
+      送信前の待ち、音声受信後の再生待ちのどこで遅れているかは、利用者の遅延時刻・アプリとの照合が必要である。
+      この測定だけから特定のconsumer実装の不具合とは断定しない。
+    </p>
+    <p>
+      利用者から「Eumenes、春日部つむぎ、直近30秒以内」と回答を得た後、14:03台とその直後を追跡した。
+      14:03:19〜14:03:42の音声生成6件は0.137・0.151・0.114・0.120・0.119・0.155秒、全てHTTP
+      200だった。
+      14:05:22〜14:05:30の追加4件も0.159・0.205・0.429・0.235秒で成功し、長時間実行中のTTS要求や拒否はなかった。
+      14:03台のTTS直前のCPU表情判定は0.008〜0.012秒で完了していた。
+      表情判定の完了から後続TTSがLARMへ到着するまでに約0.6〜1.4秒の間隔はあるが、
+      同じ発話との厳密な対応、consumer内の待機か通信時間か、受信後の再生待ちかはサーバーログだけでは確定できない。
+      この間もContextStillの要求は観測されず、GPUは再確認時0%、LLMは全枠待機だった。
+    </p>
+    <p>
+      生のdaemonイベント、要求時間の対応表、Provider参照、30秒のGPU・slot観測はrepository外の
+      <code>/srv/ai/results/larm/tts/2026-11-15-afternoon</code>へ保存した。
+    </p>
+  </section>
   <section id="gpu-idle-100">
     <h2>GPU待機中100%の原因と解消</h2>
     <p>

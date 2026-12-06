@@ -536,3 +536,7 @@ atempo／equalizer が必要です。準備コマンドはこの依存と固定�
 LARM daemon と同じユーザーで実行します。この登録はサービスの有効化・起動を行いません。
 既存 Connection は再取得し、新しい descriptor の model と voice を使用してください。
 VOICEVOX の数値話者 ID や speed 調整値は Audio8 に引き継げません。
+
+## Unlimited-SVG
+
+`bun run deploy/local-node/scripts/prepare-unlimited-svg.ts --install` prepares the pinned Q8_0 model, BF16 projector, HIP engine with separate encoder/decoder attention settings, and a static user systemd unit outside the source tree. It does not enable a resident worker. LARM starts it only for `imageVectorization` / `vectorization` and stops it after release or idle timeout. Use the claimed `/v1/images/vectorize` endpoint and Provider bearer. The typed request, SVG restrictions, benchmark evidence, and live smoke command are documented in [the Spec HTML](../../specs/unlimited-svg-on-demand-api-2026-12-06.html).

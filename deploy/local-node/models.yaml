@@ -1,4 +1,26 @@
 models:
+  unlimited-svg-q8:
+    kind: file
+    role: on-demand-image-vectorization
+    source: https://huggingface.co/Pragmaticl/Unlimited-SVG-GGUF
+    revision: 98c99f44e7022b88b13a04e0658592c85e73f9b2
+    filename: Unlimited-SVG-Q8_0.gguf
+    path: /srv/ai/models/Pragmaticl/Unlimited-SVG-GGUF/Unlimited-SVG-Q8_0.gguf
+    bytes: 3125988640
+    sha256: a47f8708d3c2c3a1f66a028143d87d03d3a0a518e0c79516fe7ed31e66553843
+    quantization: Q8_0
+    runtime: llama.cpp-rocm-unlimited-svg
+  unlimited-svg-projector-bf16:
+    kind: file
+    role: vision-projector
+    source: https://huggingface.co/Pragmaticl/Unlimited-SVG-GGUF
+    revision: 98c99f44e7022b88b13a04e0658592c85e73f9b2
+    filename: mmproj-Unlimited-SVG-BF16.gguf
+    path: /srv/ai/models/Pragmaticl/Unlimited-SVG-GGUF/mmproj-Unlimited-SVG-BF16.gguf
+    bytes: 867582080
+    sha256: b2dbddb377e0da59512e471fa47851b0da8a4e684be088a2079146b2527831d8
+    quantization: BF16
+    runtime: llama.cpp-rocm-unlimited-svg
   lfm3-vl-2b-qad-q4-0:
     kind: file
     role: on-demand-vision-llm
@@ -72,6 +94,39 @@ models:
         sourcePath: multilingual/tokenizer/tokenizer_config.json
         bytes: 524
         sha256: 6c6b2d8e3c84ce0e671c129cd6b374b235d6f9863042a5836358d00a89bbb5a1
+  ruri-v3-130m:
+    kind: snapshot
+    role: preferred-embedding
+    source: https://huggingface.co/cl-nagoya/ruri-v3-130m
+    revision: e3114c6ee10dbab8b4b235fbc6dcf9dd4d5ac1a6
+    path: /srv/ai/models/ruri-v3-130m-source-e3114c6e
+    totalBytes: 537136591
+    maxFiles: 7
+    snapshotDigest: fa2a331b5cf4291d7f46c0e5add8a6e91e04d47ed150ac2b38e489a89663ed33
+    quantization: FP32
+    runtime: onnxruntime-1.30.0-cpu-export-opset18
+    files:
+      - path: 1_Pooling/config.json
+        bytes: 296
+        sha256: e2a0d01443aead19eabdc1478d36b71f9f1ac51cc1db115c1d9d036d5106751c
+      - path: config.json
+        bytes: 1324
+        sha256: d1dd6fc1235582f38e4d6820d4ca5b4e8e7a118320a9e346dffec162c2793284
+      - path: model.safetensors
+        bytes: 528573472
+        sha256: 1c342581efc23d0b50b92fb11ac1eeb02719691bcc59bdc0dc0b09a36b4fc6d1
+      - path: special_tokens_map.json
+        bytes: 968
+        sha256: 30bf8256f9a1eb3287af2a9b7940465e29a38aad4a459a3e773bb3a14bd34c0f
+      - path: tokenizer.json
+        bytes: 6724873
+        sha256: 0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062
+      - path: tokenizer.model
+        bytes: 1831879
+        sha256: 008293028e1a9d9a1038d9b63d989a2319797dfeaa03f171093a57b33a3a8277
+      - path: tokenizer_config.json
+        bytes: 3779
+        sha256: 34004511993472f15c7202074284c57788c161fb6567de164b8e0c0266f155e4
   multilingual-e5-small-onnx-qint8:
     kind: snapshot
     role: preferred-embedding

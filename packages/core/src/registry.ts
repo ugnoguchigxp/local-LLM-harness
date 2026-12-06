@@ -136,6 +136,7 @@ export function parseRegistryDocuments(input: {
       if (runtime.protocol === "larm.visual-perception.v1") {
         return capability === "vision.perception";
       }
+      if (runtime.protocol === "larm.image-vectorization.v1") return capability === "image.vectorize";
       return capability.startsWith("speech.tts");
     });
     if (!compatible) {

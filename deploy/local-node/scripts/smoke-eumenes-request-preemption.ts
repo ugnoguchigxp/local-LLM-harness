@@ -163,7 +163,7 @@ try {
     } else {
       if (item.apiStyle !== "larm-embedding") throw new Error("Unexpected embedding provider");
       const result = await client.embed(item, { texts: ["予定の確認"], type: "query", normalize: true, priority: "normal" });
-      if (result.count !== 1 || result.dimension !== 384) throw new Error("Foreground embedding failed");
+      if (result.count !== 1 || result.dimension !== 512) throw new Error("Foreground embedding failed");
     }
     checks.push({ provider: name, wallMs: performance.now() - started, ...(await assertPreempted(idleBackground)) });
     await close(stream);

@@ -22,7 +22,7 @@ const client = new LarmClient({ baseUrl, apiToken: env.LARM_API_TOKEN, timeoutMs
 const owned = new Set<string>();
 const run = randomUUID().slice(0, 8);
 let createSequence = 0;
-const shared = ["ornith15-strix-conversation", "granite-asr", "voicevox-tts", "kittentts-nano", "multilingual-e5-small", "ruri-system-one"];
+const shared = ["ornith15-strix-conversation", "granite-asr", "voicevox-tts", "kittentts-nano", "ruri-v3-130m", "ruri-system-one"];
 const evidence: Record<string, unknown> = { ok: false, startedAt: new Date().toISOString() };
 const headers = (provider: Provider) => ({ authorization: `Bearer ${provider.credential.token}`, "content-type": "application/json" });
 const provider = (claim: AgentConnectionClaim, name: string) => {

@@ -24,7 +24,7 @@ def provider_type(base, available_bytes):
                         raise RuntimeError("image generation cancelled")
                     self.child = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                         stdout=diagnostics, stderr=subprocess.STDOUT, start_new_session=True)
-                    deadline = time.monotonic() + 850
+                    deadline = getattr(self, "generation_deadline", time.monotonic() + 850)
                     try:
                         while self.child.poll() is None:
                             if self.closed.is_set():
