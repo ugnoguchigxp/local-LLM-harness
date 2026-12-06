@@ -4,6 +4,8 @@ import {
   systemOneRequestSchema,
   visualPerceptionRequestSchema,
   imageVectorizationRequestSchema,
+  imageVectorizationV2RequestSchema,
+  type ImageVectorizationV2Request,
   type VisualPerceptionRequest,
   type ImageVectorizationRequest,
   decisionGeneralLimitError,
@@ -26,7 +28,7 @@ export type PreparedGatewayRequestBody = {
   embeddingRequestBytes?: Uint8Array;
   visualPerceptionRequest?: VisualPerceptionRequest;
   visualPerceptionRequestBytes?: Uint8Array;
-  imageVectorizationRequest?: ImageVectorizationRequest;
+  imageVectorizationRequest?: ImageVectorizationRequest | ImageVectorizationV2Request;
   imageVectorizationRequestBytes?: Uint8Array;
   systemOneRequest?: SystemOneRequest;
   systemOneRequestBytes?: Uint8Array;
@@ -101,10 +103,10 @@ export async function prepareGatewayRequestBody(input: {
     } catch (error) { return { ok: false, error: larmError(error) }; }
   }
 
-  if (input.protocol === "larm.image-vectorization.v1") {
+  if ((input.protocol === "larm.image-vectorization.v1" || input.protocol === "larm.image-vectorization.v2")) {
     try {
       const bytes = await readBodyLimited(input.request.clone() as unknown as Request, input.maxBodyBytes);
-      const parsed = imageVectorizationRequestSchema.safeParse(decodeJson(bytes));
+      const parsed = (input.protocol === "larm.image-vectorization.v2" ? imageVectorizationV2RequestSchema : imageVectorizationRequestSchema).safeParse(decodeJson(bytes));
       if (!parsed.success) return { ok: false, error: { status: 400, code: "invalid_image_vectorization_request",
         message: "model, image data URI and generation parameters must match the image vectorization contract", format: "larm" } };
       body.imageVectorizationRequest = parsed.data;

@@ -1,5 +1,13 @@
 <article lang="ja">
   <h1>Unlimited-SVGのオンデマンドAPIとAMD実行設定</h1>
+  <aside>
+    <p>
+      2026年12月7日の拡張：現行v1に条件付き円補正を追加し、写真生成imageVectorizationPhotoとCPU輪郭トレースimageVectorizationTraceをv2として実装。方式・品質比較・診断を含む<a
+        href="./image-vectorization-quality-plan-2026-12-07.html"
+        >品質改善設計</a
+      >と受入結果を参照する。
+    </p>
+  </aside>
   <p>
     Unlimited-SVGを画像から編集可能なSVGを生成する専用Providerとして追加する。公開selectorはimageVectorization、Providerはvectorization、APIはPOST
     /v1/images/vectorize。通常の会話やOCRを選ぶだけでは起動しない。Radeon

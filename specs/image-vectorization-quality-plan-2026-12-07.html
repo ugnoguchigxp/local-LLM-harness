@@ -1,0 +1,352 @@
+<article lang="ja">
+  <h1>画像ベクトル化の形状精度と写真再現性の改善設計</h1>
+  <p>
+    推奨は、入力の見た目を保つ輪郭トレースと、文字・図形を意味のある要素として再構成する生成方式を明示的に選べる構成である。
+    直近は円の形状補正と描画比較を実装し、写真の出力上限・sampling条件を比較する。VTracerを忠実変換用の候補として並行評価する。
+    モデルの大型化や量子化変更は、同一入力の比較で効果を確認できた場合に進める。
+  </p>
+  <aside>
+    <p>
+      2026年12月7日、条件付き円補正・描画比較・写真向けProfile・CPUトレース・v2契約・診断記録を実装中。配備と受入結果は末尾に追記する。
+      元の添付PNGと大仏PNGは未取得で、実入力の品質改善は未検証である。 元の問題と配備済み変更は<a
+        href="./image-vectorization-circle-distortion-2026-12-06.html"
+        >円の変形調査</a
+      >に記録した。
+    </p>
+  </aside>
+  <section id="basis">
+    <h2>確認した事実と仮説</h2>
+    <p>
+      検討は2026年12月6日から7日に実施。sourceは85def3f9d8524a0d310d8bca0a54204ea349d37f。
+      検討中に読み取りで確認した稼働releaseはca608a47d8462fae8314b48109f4686f32981c81、catalog
+      revisionはa9de9891d8215bd7307747e4a551e1cff3b41a8e12b23f6e18f1a473dd39cd07、readyはtrue。
+      モデルはUnlimited-SVG
+      Q8_0、modelRevisionは98c99f44e7022b88b13a04e0658592c85e73f9b2、projectorはBF16。
+      APIの既定値はtemperature 0、maxNewTokens 8192。上限30000、context
+      32768、workerの推論期限240秒。
+    </p>
+    <table>
+      <caption>
+        問題ごとの確定事項と未確認事項
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">確定事項</th>
+          <th scope="col">未確認事項</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">円の縦長変形</th>
+          <td>
+            提示パスの半径177と端点距離351による大円弧のずれ。高さ/幅1.130を説明でき、独立描画でも再現。
+          </td>
+          <td>元PNGと生成時の生出力。補助画像のAPI応答は351 × 352で、同じ変形は再現していない。</td>
+        </tr>
+        <tr>
+          <th scope="row">大仏の単純化</th>
+          <td>利用者から品質不足の報告。近い時刻のログには出力8192 tokensの要求がある。</td>
+          <td>
+            元PNG・応答・要求ID・finish_reasonとの対応。打ち切り、別入力、生成精度のどれが主要因かは未確定。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">現在の検査</th>
+          <td>XMLの完全性と静的安全性を検証。finish_reasonがstop以外なら422。</td>
+          <td>入力と生成SVGの形状・位置・文字・細部の一致は自動判定していない。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+  <section id="modes">
+    <h2>用途別の改善方式</h2>
+    <table>
+      <caption>
+        利用目的と方式。imageVectorizationはv1、imageVectorizationPhotoとimageVectorizationTraceはv2。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">利用目的</th>
+          <th scope="col">処理案</th>
+          <th scope="col">効果と限界</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">見た目を保つ</th>
+          <td>
+            正規化した元解像度でVTracer等の輪郭トレース。条件付きで円・線・四角をプリミティブ化。
+          </td>
+          <td>画素の輪郭を直接追う。写真は多数の色領域になり得る。文字は通常アウトライン。</td>
+        </tr>
+        <tr>
+          <th scope="row">図形や文字として編集する</th>
+          <td>Unlimited-SVGで生成し、入力輪郭による図形補正と描画・文字比較を加える。</td>
+          <td>textやまとまった図形を得られる余地がある。生成値の忠実度を別途検査する。</td>
+        </tr>
+        <tr>
+          <th scope="row">写真をイラスト調にする</th>
+          <td>写真向けsamplingと十分な出力枠で生成し、簡略化の程度を比較。</td>
+          <td>細部が写真と完全一致する保証にはしない。忠実トレースとは別の受入基準が必要。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      既存のimageVectorization
+      Profileを黙って別エンジンへ切り替えない。明示選択したProfileとProviderからrouteとruntimeを解決する。
+      自動再選択も、許可された方式の範囲に限定し、最終的に使った方式と選択理由を追跡可能にする。
+    </p>
+  </section>
+  <section id="circle">
+    <h2>第一段階：入力輪郭で円を補正する</h2>
+    <ol>
+      <li>
+        元画像の単色領域と連結成分の境界を抽出し、円への当てはまり、穴・欠け、境界の被覆率を調べる。外接矩形だけで円と判断しない。
+      </li>
+      <li>
+        色・位置・面積・重なりからSVG要素を対応付ける。padding、scale、viewBox、親transformを含めた座標変換を明示する。
+      </li>
+      <li>
+        単純な塗り円と高確度で確認できた場合だけ、入力から推定した中心と半径でcircleへ置き換える。曖昧な対応、clip、mask、stroke、重なりは初版では見送る。
+      </li>
+      <li>
+        補正前後を描画し、入力に近づいた候補だけ採用する。SVG全体の縦横別倍率による変形は行わない。
+      </li>
+    </ol>
+    <p>
+      提示パスの半径を175.5にする操作は原因説明の一例である。一般の修正では元画像から中心と半径を推定する。
+      rx=ryだけでcircleへ置換すると、意図したレンズ形等を壊すため採用しない。 元の240 × 160
+      PNGについて入力円82 × 82を確認し、1024角描画の高さ/幅を1から±2%以内とする。
+      位置と大きさも元画像換算で最大1 pxまたは2%の大きい方以内に抑える。
+      輪郭一致率とフィット残差の閾値は、解像度とアンチエイリアス条件を変えて校正する。
+    </p>
+  </section>
+  <section id="photo">
+    <h2>第二段階：写真の生成設定と打ち切りを比較する</h2>
+    <p>
+      公式READMEは図表等には低温度、写真にはtemperature
+      0.5〜0.8を案内する。公式実行例の出力枠は30000 tokens。 比較する理由になるが、LARMの8192
+      tokensやtemperature 0が大仏出力の原因だったという証拠ではない。
+      公式の最大値を全要求の既定値へそのまま変更しない。
+    </p>
+    <table>
+      <caption>
+        同じ大仏PNGで比較する候補。効果は未確認。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">検証内容</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">temperature 0、8192</th>
+          <td>現在条件の基準。生出力、finish_reason、token数、時間、描画を対応付ける。</td>
+        </tr>
+        <tr>
+          <th scope="row">temperature 0、16384</th>
+          <td>
+            出力枠のみ比較。lengthからstopへ変わり細部が増えるか。早期stopなら枠だけを原因としない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">temperature 0.6、16384</th>
+          <td>
+            写真向けsamplingを比較。輪郭・細部・反復・文字を評価し、比較ハーネスでは複数seedも試す。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">必要な場合だけ最大30000</th>
+          <td>
+            16384でも枠で打ち切られた場合。実prompt token数、32768
+            context、240秒の期限に収まるかも測定する。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      temperatureとmaxNewTokensは現在のv1ですでに指定できる。seedはworker内の42に固定され、公開要求へのseed指定は未対応。
+      XMLが完全でも画像を十分に表していなければ品質合格にはしない。不完全生成の422を閉じタグ補完や成功返却で隠さない。
+    </p>
+  </section>
+  <section id="probe">
+    <h2>CPU輪郭トレースの小規模試験</h2>
+    <p>
+      VTracer 1.0.0をリポジトリ外の一時Python 3.13環境で評価した。設定はspline、filter_speckle
+      4、path_precision 2、その他は既定。
+      元解像度からトレースし、viewBoxとpreserveAspectRatioを明示した。SVGは既存の静的検証に成功し、1024角へ描画した。
+      時間は1回のCPUトレースだけで、環境構築・描画・HTTP・cold起動を含めない。APIや稼働runtimeへの導入はしていない。
+    </p>
+    <table>
+      <caption>
+        合成試料の結果。利用者の元PNG・大仏PNGの受入結果ではない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">試料</th>
+          <th scope="col">時間</th>
+          <th scope="col">SVG</th>
+          <th scope="col">確認結果</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">240 × 160の円と四角</th>
+          <td>2.36 ms</td>
+          <td>659 bytes、3 paths</td>
+          <td>入力円82 × 82、出力の青領域353 × 353、高さ/幅1.000。</td>
+        </tr>
+        <tr>
+          <th scope="row">1024角の棒グラフ</th>
+          <td>51.37 ms</td>
+          <td>19,843 bytes、68 paths</td>
+          <td>text要素0。文字の編集構造は保持しない。</td>
+        </tr>
+        <tr>
+          <th scope="row">1024角の日本語図解</th>
+          <td>55.07 ms</td>
+          <td>47,957 bytes、109 paths</td>
+          <td>text要素0。編集可能な文字の再構成は別に必要。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      同じ補助円をモデル用2048角へ拡大してからトレースすると330.91 ms、170,685 bytes、217
+      pathsになった。
+      不要な拡大やアンチエイリアス色の増加を避ける設計が有望だが、1例の観測に基づく推論であり、全入力で元解像度が最良とは判断しない。
+      色数上限8も比較できたが、写真の色数は実入力で決める。文字や写真の忠実度の受入は未実施。
+      証跡は/srv/ai/experiments/svg-quality-plan-20261206。パッケージ情報、スクリプト、入力SHA-256、条件、計測JSON、SVGと描画PNGを保存した。
+    </p>
+  </section>
+  <section id="quality">
+    <h2>第三段階：描画結果を入力と比較する</h2>
+    <p>
+      形式・安全性に加えてSVGを隔離rendererで描画し、入力と同じ座標系で比較する。
+      変換はEXIF正規化と定義済みの等方scale・paddingだけにする。出力の外接矩形を別々に伸縮して入力へ合わせると今回の歪みを隠す。
+      外部参照・埋め込み画像は引き続き禁止し、rendererのCPU・メモリ・時間も制限する。
+    </p>
+    <ul>
+      <li>図形は領域、中心、寸法、円形状、辺・角度を測る。</li>
+      <li>図表は線・枠・色領域と既知の文字列を検査し、アウトラインと編集可能textを区別する。</li>
+      <li>
+        写真は前景を重視した輪郭一致、色差、複数scaleの構造、最も差が大きい領域を比較する。白背景に支配された全画素平均やSSIM単独で合格にしない。
+      </li>
+      <li>
+        パス数、SVG bytes、時間、メモリ、編集性を画質と併記する。パス数の多さを高品質と見なさない。
+      </li>
+    </ul>
+    <p>
+      一般画像の閾値は未校正なので、初期は比較と要確認判定に使う。
+      自動補正の採用条件と近似結果の受入条件を分ける。元PNGをSVGに埋め込むだけの出力をベクトル化の成功とは扱わない。
+    </p>
+  </section>
+  <section id="model-comparison">
+    <h2>必要な場合のモデル・実装比較</h2>
+    <p>
+      同じ入力、前処理PNG、有効prompt、tokenizer、sampling条件で、Q8_0と同系統BF16を同じllama.cpp実装で比較する。
+      projectorや前処理を同時に変更しない。さらに必要なら、対応GPU上の公式BF16実行と比べ、画像token数・prompt・patched
+      engineの影響を切り分ける。
+      公式例はNVIDIA環境を想定しており、gnosisのAMD上でそのまま動くと仮定しない。比較は未実施で、Q8_0やAMDを原因と断定していない。
+      効果を確認してから資産・engine revision・資源量を固定した別runtimeとして登録する。
+    </p>
+  </section>
+  <section id="contract">
+    <h2>APIと実装の境界</h2>
+    <p>
+      現在のv1応答はllama.cpp、ROCm0、Q8_0、BF16 projector、正のtoken usageを固定するstrict
+      schemaである。 VTracerをunlimited-svgのモデル名や架空のtoken数で返してはいけない。
+      正式提供時には明示Profile・CPUの別runtimeと、traceとgenerativeを区別できるバージョン付き契約を追加する。
+      方式、engine version、生成モデルの有無とrevision、補正pipeline
+      revision、品質測定、元画像からの変換をprovenanceに含める。
+      v1利用者の応答に未知フィールドを突然追加しない。
+    </p>
+    <p>
+      packages/coreは契約・方式選択・資源計画、packages/backendsはsystemd等、Providerは画像処理・生成・補正・rendererを担当する。
+      CPU処理はCPU
+      runtimeとして制限し、GPU利用を偽装しない。長時間処理が必要なら期限付き非同期jobも別途設計する。
+      正式反映時はSDKと正本Pageの親子を同期し、登録と実入力の品質受入・consumer受入を区別する。
+    </p>
+  </section>
+  <section id="acceptance">
+    <h2>実装順序と完了条件</h2>
+    <ol>
+      <li>
+        元PNG・返却SVG・要求ID・生成条件を固定し、正規化後画像と生出力を照合する診断経路を作る。資格情報を除いた記録の保存先・保持期限を定める。
+      </li>
+      <li>
+        単純塗り円の条件付き補正と描画比較を実装し、元PNGの円が±2%を満たし、位置・寸法も保たれることを確認する。
+      </li>
+      <li>
+        同じ大仏PNGで出力枠・温度・輪郭トレースを比較し、細部の欠落、ファイルサイズ、編集性を並べて評価する。
+      </li>
+      <li>
+        採用方式の契約・Profile・SDKを更新し、候補releaseの品質回帰を通す。その結果を含むreleaseだけを配備し、公開APIの返却SVGでも再測定する。
+      </li>
+    </ol>
+    <p>
+      回帰集合は、元の円と大仏、サイズ・位置の異なる円、実際の楕円・レンズ形、四角、回転・重なり・stroke・clip、透明画像・EXIF回転、日本語・図表。
+      楕円やレンズ形を意図せず円にしないことを必須とする。token上限、期限、危険SVG、品質不足も検査する。
+      既存の円checkerは提示パスを不合格にできるが、元PNGを固定した公開APIの回帰受入は未完了。
+    </p>
+  </section>
+  <section id="sources">
+    <h2>一次資料</h2>
+    <p>
+      公式の推奨値は比較条件を決める参考であり、今回の大仏PNGの改善を実証するものではない。
+      以下を検討時に確認した。
+    </p>
+    <ul>
+      <li>Unlimited-SVG: https://github.com/baidu/Unlimited-SVG</li>
+      <li>公式HF実行: https://raw.githubusercontent.com/baidu/Unlimited-SVG/main/infer_hf.py</li>
+      <li>
+        公式vLLM実行: https://raw.githubusercontent.com/baidu/Unlimited-SVG/main/infer_vllm.py
+      </li>
+      <li>VTracer: https://github.com/visioncortex/vtracer</li>
+      <li>
+        Python API:
+        https://raw.githubusercontent.com/visioncortex/vtracer/master/crates/vtracer-py/README.md
+      </li>
+      <li>package: https://pypi.org/project/vtracer/1.0.0/</li>
+      <li>座標系: https://www.w3.org/TR/SVG/coords.html#PreserveAspectRatioAttribute</li>
+    </ul>
+  </section>
+  <section id="implementation">
+    <h2>実装した契約と制限</h2>
+    <p>
+      既存selector imageVectorizationとPOST /v1/images/vectorizeは応答schemaと既定8192
+      tokens・temperature
+      0を維持する。安全なSVGを抽出した後、入力の円領域と照合して補正し、v1に未知フィールドを足さず返す。診断は別の非公開記録に残す。
+    </p>
+    <p>
+      imageVectorizationPhotoはruntime unlimited-svg-photo、POST /v2/images/vectorize、既定16384
+      tokens・temperature 0.6。同じQ8_0重みを明示選択する。240秒の生成期限・32768
+      context・出力上限30000は維持し、context
+      shiftを無効化する。最大枠に達しても完全SVGが得られなければ422。上限引上げだけで写真品質が改善したとは扱わない。
+    </p>
+    <p>
+      imageVectorizationTraceはruntime vtracer、CPU・VTracer
+      1.0.0。元解像度のEXIF正規化・白背景合成から輪郭を取り、viewBoxとpreserveAspectRatioを明示する。usageはnullで、モデル推論token数を作らない。方式間の暗黙fallbackはない。SDKはvectorizeとvectorizeV2を区別する。
+    </p>
+    <p>
+      補正は色の均一な塗り領域、連結性、塗り面積、境界の円への残差、外接矩形を併用する。色と描画位置で一意に対応し、局所と全体の誤差が減るときだけcircleへ置換する。transform・CSS・stroke・opacity・clip・mask・defs・use、同色の複数候補は保守的に補正しない。非対応変換を推測で補正しない。
+    </p>
+    <p>
+      描画比較は最大512
+      pixels、出力の非等方な位置合わせは行わない。全体・前景の色差、edge誤差、64角の縮小比較、差の大きい4領域とtext要素数を返す。文字内容の忠実度は未評価、一般画質は未校正なのでreview-requiredと明示する。サブプロセスのCPU
+      15秒・メモリ1.5
+      GiB・経過25秒を制限し、生成側の解析失敗はunavailable、トレース失敗は502とする。
+    </p>
+    <p>
+      入力SHA-256・前処理SHA-256・生SVG SHA-256・生SVG・最終SVG・finish
+      reason・有効生成条件・source/model/engine/pipeline
+      revisionを非公開診断へ記録する。入力画像そのものや認証情報は保存しない。保存先は/srv/ai/state/svg-diagnostics、mode
+      0700/0600、各方式16ファイル、最大約64
+      MiB、24時間経過分は次の記録時に削除する。長期無通信時の削除はsystemd timerで担保する。
+    </p>
+    <p>
+      比較コマンドはbenchmarks/vision/unlimited-svg/evaluate.ts。--imageとrepository外の--outputを指定し、--matrixで0/8192・0/16384・0.6/16384とCPUトレースを順次実行し、要求条件・入力SHA・SVG・指標・失敗コードを保存する。元の円PNGと大仏PNGは未取得。BF16への変更は比較で必要性を確認した場合の条件付き施策であり、現時点では採用しない。
+    </p>
+  </section>
+</article>

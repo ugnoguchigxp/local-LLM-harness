@@ -36,6 +36,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       if (operationId === "createDecisionTrainingJob") return "DecisionTrainingRequest";
       if (operationId === "createSystemOneDecision") return "SystemOneRequest";
       if (operationId === "createVisualPerception") return "VisualPerceptionRequest";
+      if (operationId === "createImageVectorizationV2") return "ImageVectorizationV2Request";
       if (operationId === "createImageVectorization") return "ImageVectorizationRequest";
       if (operationId === "retryMeshGeneration") return "MeshRetryRequest";
       if (operationId === "createMeshGeneration") return "MeshGenerationRequest";
@@ -75,7 +76,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       || operationId === "createTranscription"
       || operationId === "createSpeech"
       || operationId === "createContext";
-    const providerOnlyOperation = operationId === "countChatInputTokens" || operationId === "createEmbedding" || operationId === "createSystemOneDecision" || operationId === "createVisualPerception" || operationId === "createImageVectorization"
+    const providerOnlyOperation = operationId === "countChatInputTokens" || operationId === "createEmbedding" || operationId === "createSystemOneDecision" || operationId === "createVisualPerception" || (operationId === "createImageVectorization" || operationId === "createImageVectorizationV2")
       || operationId === "getPersonalStateCapability"
       || operationId === "provisionContextSource"
       || operationId === "getContextSourceOperation"

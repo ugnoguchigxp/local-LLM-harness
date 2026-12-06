@@ -1,2 +1,11 @@
 pillow==13.0.0
 defusedxml==0.7.1
+numpy==2.4.6
+cairosvg==2.8.2
+vtracer==1.0.0
+cairocffi==1.7.1
+cffi==2.1.1
+cssselect2==0.10.1
+pycparser==3.12
+tinycss2==1.5.1
+webencodings==0.6.1

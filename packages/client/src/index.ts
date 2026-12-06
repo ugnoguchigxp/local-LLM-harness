@@ -541,7 +541,17 @@ export class LarmClient {
   }
 
   async vectorize(claimedProvider: ImageVectorizationAgentProvider, input: import("@larm/core").ImageVectorizationRequest, signal?: AbortSignal): Promise<import("@larm/core").ImageVectorizationResponse> {
-    return await vectorizeWithClaimedProvider({ fetch: this.fetchImpl, claimedProvider, requestInput: input, signal });
+    if (claimedProvider.protocol !== "larm.image-vectorization.v1") throw new LarmApiError(400,"protocol_mismatch","use vectorizeV2 for a v2 Provider");
+    const response = await vectorizeWithClaimedProvider({ fetch: this.fetchImpl, claimedProvider, requestInput: input, signal });
+    if (response.contractVersion !== "larm.image-vectorization.v1") throw new LarmApiError(502,"protocol_mismatch","expected v1 response");
+    return response;
+  }
+
+  async vectorizeV2(claimedProvider: ImageVectorizationAgentProvider, input: import("@larm/core").ImageVectorizationV2Request, signal?: AbortSignal): Promise<import("@larm/core").ImageVectorizationV2Response> {
+    if (claimedProvider.protocol !== "larm.image-vectorization.v2") throw new LarmApiError(400,"protocol_mismatch","v2 requires a v2 Provider");
+    const response = await vectorizeWithClaimedProvider({ fetch:this.fetchImpl,claimedProvider,requestInput:input,signal });
+    if (response.contractVersion !== "larm.image-vectorization.v2") throw new LarmApiError(502,"protocol_mismatch","expected v2 response");
+    return response;
   }
 
   async perceive(

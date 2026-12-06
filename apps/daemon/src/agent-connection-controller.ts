@@ -865,17 +865,17 @@ export class AgentConnectionController {
           },
         };
       }
-      if (provider.protocol === "larm.image-vectorization.v1") {
+      if ((provider.protocol === "larm.image-vectorization.v1" || provider.protocol === "larm.image-vectorization.v2")) {
         return {
           name: provider.name,
           capability: imageVectorizationAgentProviderDescriptorSchema.shape.capability.parse(provider.capability),
           apiStyle: "larm-image-vectorization" as const,
-          protocol: "larm.image-vectorization.v1" as const,
+          protocol: provider.protocol,
           scheme,
           host: base.hostname,
           port,
           baseUrl: found.audience.baseUrl,
-          endpoint: `${base.origin}/v1/images/vectorize`,
+          endpoint: `${base.origin}${provider.protocol === "larm.image-vectorization.v2" ? "/v2/images/vectorize" : "/v1/images/vectorize"}`,
           model: provider.publicModel,
           health: {
             url: `${found.audience.baseUrl}/agent-connections/${found.id}/providers/${provider.name}/health`,

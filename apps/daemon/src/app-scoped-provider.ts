@@ -20,7 +20,7 @@ export async function validateScopedProviderModel(input: {
       modelValues = [input.publicModel];
     } else if (input.protocol === "larm.visual-perception.v1") {
       modelValues = input.prepared.visualPerceptionRequest ? [input.prepared.visualPerceptionRequest.model] : [];
-    } else if (input.protocol === "larm.image-vectorization.v1") {
+    } else if ((input.protocol === "larm.image-vectorization.v1" || input.protocol === "larm.image-vectorization.v2")) {
       modelValues = input.prepared.imageVectorizationRequest ? [input.prepared.imageVectorizationRequest.model] : [];
     } else if (input.protocol === "larm.system-one.v1") {
       modelValues = input.prepared.systemOneRequest ? [input.prepared.systemOneRequest.model] : [];

@@ -24,6 +24,34 @@ agentProfiles:
         publishModel: false
         readiness: image-vectorization
         description: PNG/JPEG/WebPを1枚受け取り、検証済みの静的SVGを返します。画像の文字や形状の完全な再現は保証しません。
+  image-vectorization-photo:
+    description: 写真をイラスト調SVGにするUnlimited-SVG。v2、既定temperature 0.6・16384 tokens、形状補正と描画比較付き。
+    schedulingPriority: 1500
+    idleRelease:
+      enabled: true
+      idleSeconds: 60
+      activityProtocols: [larm.image-vectorization.v2]
+    providers:
+      - name: vectorization
+        capability: image.vectorize
+        route: image-vectorization-photo
+        publicModel: unlimited-svg
+        publishModel: false
+        readiness: image-vectorization
+  image-vectorization-trace:
+    description: CPU VTracerで元画像の輪郭を忠実にトレース。v2、文字はアウトライン。生成モデルへの暗黙切替なし。
+    schedulingPriority: 1500
+    idleRelease:
+      enabled: true
+      idleSeconds: 60
+      activityProtocols: [larm.image-vectorization.v2]
+    providers:
+      - name: vectorization
+        capability: image.vectorize
+        route: image-vectorization-trace
+        publicModel: vtracer
+        publishModel: false
+        readiness: image-vectorization
   ruri-user-intent:
     description: Ruri会話・依頼意図5分類の試用。表情判定とCPU Encoderを共有し、Warm常駐します。
     providers:
@@ -584,6 +612,10 @@ agentProfiles:
 profileSelectors:
   imageVectorization:
     agentProfile: image-vectorization
+  imageVectorizationPhoto:
+    agentProfile: image-vectorization-photo
+  imageVectorizationTrace:
+    agentProfile: image-vectorization-trace
   ruri-user-intent:
     agentProfile: ruri-user-intent
   ruri-context:

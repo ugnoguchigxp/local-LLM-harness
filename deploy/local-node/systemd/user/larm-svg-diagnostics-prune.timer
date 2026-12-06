@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly expiration of private SVG diagnostics
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+Unit=larm-svg-diagnostics-prune.service
+
+[Install]
+WantedBy=timers.target

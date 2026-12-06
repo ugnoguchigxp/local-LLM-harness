@@ -474,10 +474,10 @@ export class SemanticReadiness {
         body: JSON.stringify(visualPerceptionProbe(provider.publicModel)), signal, redirect: "manual",
       });
     }
-    if (provider.protocol === "larm.image-vectorization.v1") {
-      return await (this.options.fetchImpl ?? fetch)(`${base}/v1/images/vectorize`, {
+    if ((provider.protocol === "larm.image-vectorization.v1" || provider.protocol === "larm.image-vectorization.v2")) {
+      return await (this.options.fetchImpl ?? fetch)(`${base}${provider.protocol === "larm.image-vectorization.v2" ? "/v2/images/vectorize" : "/v1/images/vectorize"}`, {
         method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify(imageVectorizationProbe(provider.publicModel)), signal, redirect: "manual",
+        body: JSON.stringify(provider.publicModel === "vtracer" ? {model:"vtracer",image:imageVectorizationProbe("vtracer").image} : imageVectorizationProbe(provider.publicModel)), signal, redirect: "manual",
       });
     }
     if (provider.protocol === "larm.system-one.v1") {
@@ -542,8 +542,8 @@ export class SemanticReadiness {
     if (provider.protocol === "larm.visual-perception.v1") {
       return inspectVisualPerceptionResponse(value, visualPerceptionProbe(provider.publicModel)).ok;
     }
-    if (provider.protocol === "larm.image-vectorization.v1") {
-      return inspectImageVectorizationResponse(value, imageVectorizationProbe(provider.publicModel)).ok;
+    if ((provider.protocol === "larm.image-vectorization.v1" || provider.protocol === "larm.image-vectorization.v2")) {
+      return inspectImageVectorizationResponse(value, imageVectorizationProbe(provider.publicModel), provider.protocol).ok;
     }
     if (provider.protocol === "larm.system-one.v1") {
       const inspected = inspectSystemOneResponse({ value, request: systemOneProbe(provider.publicModel, provider.capability) });

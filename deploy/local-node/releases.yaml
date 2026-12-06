@@ -4,7 +4,16 @@ runtimeReleases:
     artifacts:
       - unlimited-svg-q8
       - unlimited-svg-projector-bf16
-    providerConfigRevision: unlimited-svg-ce94c09-rocm-global2048-split-fa-v1
+    providerConfigRevision: unlimited-svg-ce94c09-rocm-global2048-source-circle-v2
+    estimatedMemoryGB: 12
+    healthPath: /health
+    default: true
+  unlimited-svg-photo-current:
+    runtime: unlimited-svg-photo
+    artifacts:
+      - unlimited-svg-q8
+      - unlimited-svg-projector-bf16
+    providerConfigRevision: unlimited-svg-ce94c09-rocm-global2048-photo-source-circle-v2
     estimatedMemoryGB: 12
     healthPath: /health
     default: true

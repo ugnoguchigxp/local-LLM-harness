@@ -26,6 +26,7 @@ test("agent provider protocols map to stable public endpoint paths", () => {
   expect(agentProviderEndpoint("openai.audio-speech.v1")).toBe("/v1/audio/speech");
   expect(agentProviderEndpoint("larm.embedding.v1")).toBe("/v1/embed");
   expect(agentProviderEndpoint("larm.image-vectorization.v1")).toBe("/v1/images/vectorize");
+  expect(agentProviderEndpoint("larm.image-vectorization.v2")).toBe("/v2/images/vectorize");
 });
 
 test("production agent profiles compile to strict protocol-aware provider contracts", () => {
@@ -39,6 +40,8 @@ test("production agent profiles compile to strict protocol-aware provider contra
     { id: "embeddingCanary", agentProfile: "contextstill-embedding", services: [] },
     { id: "eumenes-router", agentProfile: "eumenes-router", services: [] },
     { id: "imageVectorization", agentProfile: "image-vectorization", services: [] },
+    { id: "imageVectorizationPhoto", agentProfile: "image-vectorization-photo", services: [] },
+    { id: "imageVectorizationTrace", agentProfile: "image-vectorization-trace", services: [] },
     { id: "lfm2.5", agentProfile: "lfm2.5", services: [] },
     { id: "lfm3-vl-2b", agentProfile: "lfm3-vl-2b", services: [] },
     { id: "lfm3.1.7b", agentProfile: "lfm3.1.7b", services: [] },
@@ -99,6 +102,8 @@ test("production agent profiles compile to strict protocol-aware provider contra
     "decision-training-background",
     "eumenes-router",
     "image-vectorization",
+    "image-vectorization-photo",
+    "image-vectorization-trace",
     "lfm2.5",
     "lfm3-vl-2b",
     "lfm3.1.7b",

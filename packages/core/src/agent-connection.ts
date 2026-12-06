@@ -27,6 +27,7 @@ export const agentProviderEndpointSchema = z.enum([
   "/v1/systemone",
   "/v1/vision/perceive",
   "/v1/images/vectorize",
+  "/v2/images/vectorize",
 ]);
 
 export const agentProfileSelectorIdSchema = z.enum([
@@ -51,6 +52,8 @@ export const agentProfileSelectorIdSchema = z.enum([
   "decisionTraining",
   "visualPerception",
   "imageVectorization",
+  "imageVectorizationPhoto",
+  "imageVectorizationTrace",
 ]);
 export type AgentProfileSelectorId = z.infer<typeof agentProfileSelectorIdSchema>;
 
@@ -63,6 +66,7 @@ export function agentProviderEndpoint(protocol: RuntimeProtocol): z.infer<typeof
     case "larm.system-one.v1": return "/v1/systemone";
     case "larm.visual-perception.v1": return "/v1/vision/perceive";
     case "larm.image-vectorization.v1": return "/v1/images/vectorize";
+    case "larm.image-vectorization.v2": return "/v2/images/vectorize";
   }
 }
 
@@ -169,6 +173,7 @@ export const agentConnectionIdleReleaseSchema = z.object({
     "larm.system-one.v1",
     "larm.visual-perception.v1",
     "larm.image-vectorization.v1",
+    "larm.image-vectorization.v2",
   ])).min(1).max(6),
 }).strict().superRefine((value, context) => {
   const canonical = [...new Set(value.activityProtocols)].sort();
@@ -395,7 +400,7 @@ function expectedReadiness(protocol: RuntimeProtocol): AgentReadinessKind {
   if (protocol === "larm.embedding.v1") return "embedding";
   if (protocol === "larm.system-one.v1") return "system-one";
   if (protocol === "larm.visual-perception.v1") return "visual-perception";
-  if (protocol === "larm.image-vectorization.v1") return "image-vectorization";
+  if ((protocol === "larm.image-vectorization.v1" || protocol === "larm.image-vectorization.v2")) return "image-vectorization";
   return "tts-speech";
 }
 
@@ -1242,7 +1247,7 @@ export const imageVectorizationAgentProviderDescriptorSchema = z.object({
   name: agentIdentifierSchema,
   capability: z.literal("image.vectorize"),
   apiStyle: z.literal("larm-image-vectorization"),
-  protocol: z.literal("larm.image-vectorization.v1"),
+  protocol: z.enum(["larm.image-vectorization.v1", "larm.image-vectorization.v2"]),
   scheme: z.enum(["http", "https"]),
   host: z.string().min(1).max(255),
   port: z.number().int().min(1).max(65_535),
@@ -1277,7 +1282,7 @@ export const imageVectorizationAgentProviderDescriptorSchema = z.object({
   if (baseUrl.pathname !== "/v1" || baseUrl.search || baseUrl.hash || baseUrl.username || baseUrl.password) {
     context.addIssue({ code: "custom", path: ["baseUrl"], message: "baseUrl must be a canonical /v1 URL" });
   }
-  if (endpoint.origin !== baseUrl.origin || endpoint.pathname !== "/v1/images/vectorize" || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) {
+  if (endpoint.origin !== baseUrl.origin || endpoint.pathname !== agentProviderEndpoint(provider.protocol) || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) {
     context.addIssue({ code: "custom", path: ["endpoint"], message: "endpoint must be the base origin /v1/images/vectorize" });
   }
   if (provider.scheme !== baseUrl.protocol.slice(0, -1) || provider.host !== baseUrl.hostname || provider.port !== port) {

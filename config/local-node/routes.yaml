@@ -6,6 +6,18 @@ routes:
     candidates:
       - runtime: unlimited-svg
         purpose: primary
+  image-vectorization-photo:
+    capabilities: [image.vectorize]
+    explicitOnly: true
+    candidates:
+      - runtime: unlimited-svg-photo
+        purpose: primary
+  image-vectorization-trace:
+    capabilities: [image.vectorize]
+    explicitOnly: true
+    candidates:
+      - runtime: vtracer
+        purpose: primary
   llm-lfm3-vl:
     capabilities:
       - llm.general

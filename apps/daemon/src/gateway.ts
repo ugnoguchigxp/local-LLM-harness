@@ -15,6 +15,7 @@ import {
   inspectImageVectorizationResponse,
   type VisualPerceptionRequest,
   type ImageVectorizationRequest,
+  type ImageVectorizationV2Request,
   isOpenAiSpeechMediaType,
   OpenAiChatCompletionSseInspector,
   OpenAiChatCompletionSseNormalizer,
@@ -127,7 +128,7 @@ export type GatewayProxyOptions = {
     space: EmbeddingSpace;
   };
   validateVisualPerceptionResponse?: { request: VisualPerceptionRequest };
-  validateImageVectorizationResponse?: { request: ImageVectorizationRequest };
+  validateImageVectorizationResponse?: { request: ImageVectorizationRequest | ImageVectorizationV2Request };
   validateSystemOneResponse?: { request: SystemOneRequest; transform?: (response: import("@larm/core").SystemOneResponse) => import("@larm/core").SystemOneResponse };
   expectedSpeechFormat?: string;
   expectedModel?: string;
@@ -1105,7 +1106,7 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
     finish();
     return new Response(responseBody, { status: upstream.status, headers: responseHeaders });
   }
-  if (options.validateImageVectorizationResponse && options.protocol === "larm.image-vectorization.v1" && upstream.ok) {
+  if (options.validateImageVectorizationResponse && (options.protocol === "larm.image-vectorization.v1" || options.protocol === "larm.image-vectorization.v2") && upstream.ok) {
     if (upstream.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") {
       await upstream.body?.cancel().catch(() => undefined);
       return failure("upstream_response_format_mismatch", "image vectorization provider did not return JSON", 502, "upstream_protocol_error");
@@ -1118,7 +1119,7 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
     } catch {
       return failure("upstream_response_invalid", "invalid or oversized image vectorization response", 502, "upstream_protocol_error");
     }
-    if (!inspectImageVectorizationResponse(parsed, options.validateImageVectorizationResponse.request).ok) {
+    if (!inspectImageVectorizationResponse(parsed, options.validateImageVectorizationResponse.request, options.protocol).ok) {
       return failure("upstream_response_invalid", "image vectorization response does not match the request", 502, "upstream_protocol_error");
     }
     await finalizeAudit();

@@ -31,6 +31,7 @@ export const runtimeProtocolSchema = z.enum([
   "larm.system-one.v1",
   "larm.visual-perception.v1",
   "larm.image-vectorization.v1",
+  "larm.image-vectorization.v2",
 ]);
 
 export const runtimeStatusSchema = z.enum([

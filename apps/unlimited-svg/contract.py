@@ -18,10 +18,10 @@ class Rejected(Exception):
         super().__init__(code)
 
 
-def prepare(value):
-    if not isinstance(value, dict) or set(value) - {'model', 'image', 'temperature', 'maxNewTokens'} or value.get('model') != MODEL:
+def prepare(value, model=MODEL, v2=False):
+    if not isinstance(value, dict) or set(value) - {'model', 'image', 'temperature', 'maxNewTokens'} or value.get('model') != model:
         raise Rejected('invalid_image_vectorization_request')
-    tokens, temperature = value.get('maxNewTokens', 8192), value.get('temperature', 0)
+    tokens, temperature = value.get('maxNewTokens', 16384 if v2 and model == MODEL else 8192), value.get('temperature', .6 if v2 and model == MODEL else 0)
     if type(tokens) is not int or not 16 <= tokens <= 30000 or type(temperature) not in (int, float) or not math.isfinite(temperature) or not 0 <= temperature <= 1:
         raise Rejected('invalid_generation_parameters')
     uri = value.get('image')

@@ -8,6 +8,9 @@ import {
   systemOneRequestSchema,
   imageVectorizationAgentProviderDescriptorSchema,
   imageVectorizationRequestSchema,
+  imageVectorizationV2RequestSchema,
+  type ImageVectorizationV2Request,
+  type ImageVectorizationV2Response,
   inspectImageVectorizationResponse,
   type ImageVectorizationRequest,
   type ImageVectorizationResponse,
@@ -195,10 +198,10 @@ export async function perceiveWithClaimedProvider(input: {
 
 export async function vectorizeWithClaimedProvider(input: {
   fetch: ProviderFetch; claimedProvider: ImageVectorizationAgentProvider;
-  requestInput: ImageVectorizationRequest; signal?: AbortSignal;
-}): Promise<ImageVectorizationResponse> {
+  requestInput: ImageVectorizationRequest | ImageVectorizationV2Request; signal?: AbortSignal;
+}): Promise<ImageVectorizationResponse | ImageVectorizationV2Response> {
   const provider = imageVectorizationAgentProviderDescriptorSchema.parse(input.claimedProvider);
-  const request = imageVectorizationRequestSchema.parse(input.requestInput);
+  const request = (provider.protocol === "larm.image-vectorization.v2" ? imageVectorizationV2RequestSchema : imageVectorizationRequestSchema).parse(input.requestInput);
   if (request.model !== provider.model) throw new LarmApiError(400, "model_mismatch", "model must match the claimed provider");
   const deadline = AbortSignal.timeout(305_000);
   const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
@@ -220,7 +223,7 @@ export async function vectorizeWithClaimedProvider(input: {
     throw new LarmApiError(response.status, parsed.success ? parsed.data.error.code : "image_vectorization_http_error",
       parsed.success ? parsed.data.error.message : "image vectorization request failed");
   }
-  const inspected = inspectImageVectorizationResponse(value, request);
+  const inspected = inspectImageVectorizationResponse(value, request, provider.protocol);
   if (response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json" || !inspected.ok) {
     throw new LarmApiError(502, "image_vectorization_response_invalid", "image vectorization response does not match the request");
   }
