@@ -3,7 +3,9 @@ import {
   embeddingRequestSchema,
   systemOneRequestSchema,
   visualPerceptionRequestSchema,
+  imageVectorizationRequestSchema,
   type VisualPerceptionRequest,
+  type ImageVectorizationRequest,
   decisionGeneralLimitError,
   isRouterModel,
   type AudioSpeechRequest,
@@ -24,6 +26,8 @@ export type PreparedGatewayRequestBody = {
   embeddingRequestBytes?: Uint8Array;
   visualPerceptionRequest?: VisualPerceptionRequest;
   visualPerceptionRequestBytes?: Uint8Array;
+  imageVectorizationRequest?: ImageVectorizationRequest;
+  imageVectorizationRequestBytes?: Uint8Array;
   systemOneRequest?: SystemOneRequest;
   systemOneRequestBytes?: Uint8Array;
 };
@@ -94,6 +98,17 @@ export async function prepareGatewayRequestBody(input: {
         message: "model, image data URI, task and query must match the visual perception contract", format: "larm" } };
       body.visualPerceptionRequest = parsed.data;
       body.visualPerceptionRequestBytes = new TextEncoder().encode(JSON.stringify(parsed.data));
+    } catch (error) { return { ok: false, error: larmError(error) }; }
+  }
+
+  if (input.protocol === "larm.image-vectorization.v1") {
+    try {
+      const bytes = await readBodyLimited(input.request.clone() as unknown as Request, input.maxBodyBytes);
+      const parsed = imageVectorizationRequestSchema.safeParse(decodeJson(bytes));
+      if (!parsed.success) return { ok: false, error: { status: 400, code: "invalid_visual_perception_request",
+        message: "model, image data URI, task and query must match the image vectorization contract", format: "larm" } };
+      body.imageVectorizationRequest = parsed.data;
+      body.imageVectorizationRequestBytes = new TextEncoder().encode(JSON.stringify(parsed.data));
     } catch (error) { return { ok: false, error: larmError(error) }; }
   }
 

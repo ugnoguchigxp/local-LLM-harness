@@ -6,7 +6,9 @@ import {
   inspectOpenAiChatCompletionSse,
   inspectSystemOneResponse,
   inspectVisualPerceptionResponse,
+  inspectImageVectorizationResponse,
   visualPerceptionProbe,
+  imageVectorizationProbe,
   type EmbeddingRequest,
   type AgentProviderHealth,
   type AgentProviderProfile,
@@ -472,6 +474,12 @@ export class SemanticReadiness {
         body: JSON.stringify(visualPerceptionProbe(provider.publicModel)), signal, redirect: "manual",
       });
     }
+    if (provider.protocol === "larm.image-vectorization.v1") {
+      return await (this.options.fetchImpl ?? fetch)(`${base}/v1/images/vectorize`, {
+        method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify(imageVectorizationProbe(provider.publicModel)), signal, redirect: "manual",
+      });
+    }
     if (provider.protocol === "larm.system-one.v1") {
       return await (this.options.fetchImpl ?? fetch)(`${base}/v1/systemone`, {
         method: "POST",
@@ -533,6 +541,9 @@ export class SemanticReadiness {
     }
     if (provider.protocol === "larm.visual-perception.v1") {
       return inspectVisualPerceptionResponse(value, visualPerceptionProbe(provider.publicModel)).ok;
+    }
+    if (provider.protocol === "larm.image-vectorization.v1") {
+      return inspectImageVectorizationResponse(value, imageVectorizationProbe(provider.publicModel)).ok;
     }
     if (provider.protocol === "larm.system-one.v1") {
       const inspected = inspectSystemOneResponse({ value, request: systemOneProbe(provider.publicModel, provider.capability) });

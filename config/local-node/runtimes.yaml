@@ -1,4 +1,31 @@
 runtimes:
+  unlimited-svg:
+    artifacts:
+      - unlimited-svg-q8
+      - unlimited-svg-projector-bf16
+    capability:
+      - image.vectorize
+    protocol: larm.image-vectorization.v1
+    backend: systemd
+    node: local-node
+    policy:
+      class: elastic
+      lifecycle: managed
+      warm:
+        minInstances: 0
+        idleTtlSeconds: 0
+    resources:
+      estimatedMemoryGB: 12
+      maxConcurrentAllocations: 1
+      maxConcurrentRequests: 1
+      maxQueuedRequests: 0
+      queueTimeoutMs: 100
+    deployment:
+      scope: user
+      service: larm-unlimited-svg.service
+      healthPort: 8104
+      healthPath: /health
+      endpoint: http://127.0.0.1:8104
   lfm3-vl:
     chatInput: {}
     artifacts:

@@ -92,6 +92,7 @@ import {
 import { embeddingRequestSchema, embeddingResponseSchema } from "./embedding";
 import { systemOneRequestSchema, systemOneResponseSchema } from "./system-one";
 import { visualPerceptionRequestSchema, visualPerceptionResponseSchema } from "./visual-perception";
+import { imageVectorizationRequestSchema, imageVectorizationResponseSchema } from "./image-vectorization";
 import {
   musicArtifactMetadataSchema,
   musicFavoriteListSchema,
@@ -329,6 +330,8 @@ export function createOpenApiDocument(version: string): Record<string, unknown> 
     DecisionDeleted: jsonSchema(z.object({ deleted: z.literal(true) }).strict()),
     VisualPerceptionRequest: jsonSchema(visualPerceptionRequestSchema),
     VisualPerceptionResponse: jsonSchema(visualPerceptionResponseSchema),
+    ImageVectorizationRequest: jsonSchema(imageVectorizationRequestSchema),
+    ImageVectorizationResponse: jsonSchema(imageVectorizationResponseSchema),
     SystemOneRequest: jsonSchema(systemOneRequestSchema),
     SystemOneResponse: jsonSchema(systemOneResponseSchema),
     MusicTrack: jsonSchema(musicTrackSchema),

@@ -1,0 +1,230 @@
+<article lang="ja">
+  <h1>Unlimited-SVGのオンデマンドAPIとAMD実行設定</h1>
+  <p>
+    Unlimited-SVGを画像から編集可能なSVGを生成する専用Providerとして追加する。公開selectorはimageVectorization、Providerはvectorization、APIはPOST
+    /v1/images/vectorize。通常の会話やOCRを選ぶだけでは起動しない。Radeon
+    8060Sで画像エンコーダもGPUへ配置し、画像側だけFlash
+    Attentionを無効にすることで、初回試験の約39〜40秒から約7〜10秒へ短縮した。
+  </p>
+  <section id="state">
+    <h2>確認範囲と配備状態</h2>
+    <p>
+      確認日2026年12月6日。実機はgnosis、Ryzen AI Max+ 395、Radeon 8060S、約121 GiB
+      RAM。基準となる稼働releaseは24018eb1da71e05e645e51c124264d2438463004、catalog
+      revisionは204f78fff55ca91b147b730759545aec6464bf4ece241c53078842103b6e9b46。今回の変更だけをこのreleaseへ適用した独立作業ツリーで検証する。元の作業ツリーにある別件の未コミット変更は配備へ含めない。
+    </p>
+    <p>
+      隔離LARMと実際のユーザーsystemd unitを通じ、COLDから起動、実画像のsemantic
+      readiness、claim、3画像の推論、解放、資格失効、workerと子エンジンの停止、再起動を確認。別の接続では無通信60秒による自動解放・停止も確認した。全体check（TypeScript・Python・配備試験・文書検査）が成功した。本番releaseの追加反映と受入結果は配備後に追記する。登録だけで本番推論済みとは扱わない。
+    </p>
+    <p>
+      先行の<a href="./unlimited-svg-local-trial-2026-12-06.html"
+        >取得・CPUエンコーダによる初回試験</a
+      >に対する実装と追加検証である。証跡は<code>/srv/ai/experiments/unlimited-svg-ondemand-20261206</code>。重み・環境・生成物はリポジトリ外に保存する。
+    </p>
+  </section>
+  <section id="configuration">
+    <h2>要求から実行までの対応</h2>
+    <table>
+      <caption>
+        明示選択する画像ベクトル化Provider
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">層</th>
+          <th scope="col">値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">公開selector / Agent Profile</th>
+          <td>imageVectorization / image-vectorization</td>
+        </tr>
+        <tr>
+          <th scope="row">Provider / capability / protocol</th>
+          <td>vectorization / image.vectorize / larm.image-vectorization.v1</td>
+        </tr>
+        <tr>
+          <th scope="row">route / runtime / 公開model</th>
+          <td>
+            image-vectorization-unlimited-svg / unlimited-svg /
+            unlimited-svg。明示routeのみ、fallbackなし。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Backend</th>
+          <td>
+            systemd user、larm-unlimited-svg.service。workerはloopback
+            8104、子llama-serverは18104。子エンジンの推論APIは毎起動生成するprivate Bearerで保護。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">lifecycle / 容量</th>
+          <td>
+            elastic / managed、warm=0、idle TTL=0。接続・要求各1、queue=0、推定メモリー12
+            GB。systemdのMemoryMax=20G、CPUQuota=800%。会話等への既存のadmission・優先度・実行排他を通る。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">解放と取消</th>
+          <td>
+            最終Connection解放後に停止。無通信60秒でもConnectionを解放するが、実行中要求がある間はidle回収しない。明示releaseは取消として働くため、利用者は応答取得後にreleaseする。子プロセスを含めてKillMode=control-groupで回収する。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      モデルはPragmaticl/Unlimited-SVG-GGUF revision
+      <code>98c99f44e7022b88b13a04e0658592c85e73f9b2</code>のQ8_0とBF16
+      projector。SHA-256はmodels.yamlに固定し、準備時とworkerのcold起動時に照合する。エンジンはllama.cpp
+      <code>ce94c097bc2e6d8023728ce9f85de8247264d8b7</code
+      >に配布元のSVG対応patchと、画像・言語のattentionを分ける小さなpatchを適用。source
+      diffのdigest、binary・libraryのdigestも準備記録へ保存する。
+    </p>
+  </section>
+  <section id="settings">
+    <h2>公式手順との整合と設定比較</h2>
+    <p>
+      公式Transformers手順は画像の透明部分を白へ合成し、EXIF回転を適用、縦横比を保持して灰色の2048×2048
+      canvasへpadし、タイル分割なしで処理する。promptは画像の直後の先頭空白付き<code> SVG:</code>。これをworkerと対応GGUFに揃える。2048用に拡大済みの位置埋め込みを持つprojectorを使い、1024向けDeepSeek-OCRの分割処理へ戻さない。
+    </p>
+    <p>
+      公式は図表でtemperature
+      0〜0.3、写真で0.5〜0.8を案内している。APIの既定は0、明示変更は0〜1。top_p=1、top_k=0、min_p=0、repeat_penalty=1、seed=42、context=32768、parallel=1、GPU
+      layers=999、threads=8、prompt
+      cacheの再利用なしとする。contextを短くして出力上限を暗黙に縮める高速化は行わない。
+    </p>
+    <p>
+      markldnのmodel cardには別のAMD
+      GPUで画像エンコーダが落ちた例があり、初回はCPUへ逃がした。今回のgfx1151では、対応するエンジンとprojectorを使い、全画像のGPUエンコードが成功した。別GPUの回避策をこの実機の必須条件とは扱わない。
+    </p>
+    <table>
+      <caption>
+        同じ合成画像を各1回処理した設定比較。起動・前処理時間を除く直接HTTP要求の秒数。初回基準と今回試験は別時刻。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">構成</th>
+          <th scope="col">円</th>
+          <th scope="col">棒グラフ</th>
+          <th scope="col">日本語図解</th>
+          <th scope="col">評価</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">初回：画像CPU、FA OFF</th>
+          <td>38.62</td>
+          <td>39.45</td>
+          <td>40.36</td>
+          <td>3/3有効、文字保持。生成約110〜155 tokens/秒。</td>
+        </tr>
+        <tr>
+          <th scope="row">画像GPU、FA OFF</th>
+          <td>7.15</td>
+          <td>9.08</td>
+          <td>9.93</td>
+          <td>3/3有効、文字保持。生成約175〜181 tokens/秒。</td>
+        </tr>
+        <tr>
+          <th scope="row">画像GPU、画像・言語ともFA ON</th>
+          <td>5.07</td>
+          <td>6.48</td>
+          <td>7.56</td>
+          <td>3/3 XML有効だが「モデル推論」が「モプル推論」になった。採用しない。</td>
+        </tr>
+        <tr>
+          <th scope="row">採用：画像GPU・画像FA OFF、言語FA ON</th>
+          <td>6.61</td>
+          <td>8.59</td>
+          <td>9.51</td>
+          <td>3/3有効。数値7文字列・日本語4文字列を保持、生成約204〜205 tokens/秒。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      対応実装vectorpasteは画像エンコーダのf16 Flash
+      Attentionで参照から差が出るため無効化している。この知見と実機のOCR差から画像側をOFFにし、言語デコードだけONに分けた。最速値だけを採用せず、同じ入力の文字とSVGを確認した。ただし1文字の差をこの設定だけの一般的な因果や正答率と断定しない。複雑な写真・実スライド・長い出力・他Providerとの混在性能は別途受入が必要。
+    </p>
+  </section>
+  <section id="api">
+    <h2>API契約と使用順序</h2>
+    <ol>
+      <li>GET /v3/agent-profiles?profile=imageVectorizationで現行の公開契約を取得する。</li>
+      <li>
+        POST
+        /v1/agent-connectionsでprofile=imageVectorization、providers=[vectorization]、audience=same-hostを指定する。readyを待ってclaimする。
+      </li>
+      <li>
+        claimに含まれるendpoint、model、credentialを使ってPOSTする。公開Inference APIに共有Control
+        Bearerを渡しても推論できない。
+      </li>
+      <li>
+        完了後にDELETE /v1/agent-connections/{id}で解放する。継続利用する場合は接続をrenewする。
+      </li>
+    </ol>
+    <pre><code>{
+  "model": "unlimited-svg",
+  "image": "data:image/png;base64,&lt;base64&gt;",
+  "maxNewTokens": 8192,
+  "temperature": 0
+}</code></pre>
+    <p>
+      入力はPNG/JPEG/WebPの静止画1枚、復号後4 MiB、4194304
+      pixels、各辺8192px以内。MIMEと実データを照合し、animation・URL・ホストパス・任意prompt・未知fieldを受け付けない。maxNewTokensは16〜30000、既定8192。JSON要求上限6
+      MiB、中央Gatewayは8
+      MiBまで。SVGは正規化したcanvasを表すため、元画像のpixel座標と同一とは限らない。
+    </p>
+    <p>
+      成功応答はcontractVersion、model、modelRevision、svg、EXIF正規化後のimage寸法、truncated=false、usage、timings、execution。timingsはpreprocessMs、inferenceMs、promptMs、generationMs、tokensPerSecond、totalMs。promptMsは画像エンコードとprefillを含み、純粋な文章生成速度とは分ける。Connection作成・cold起動は含まない。executionはROCm0での言語・画像配置、Q8_0
+      /
+      BF16、imageSize=2048、言語flashAttention=true、visionFlashAttention=falseを明示する。TypeScript
+      clientにはvectorizeを追加。
+    </p>
+    <p>
+      出力は最大2
+      MiB、要素10000、深さ64の静的SVGに限定し、厳密なXML構文検証と要素・属性検査をworkerと中央Gateway/clientで行う。script、foreignObject、埋込image、event属性、外部href、外部CSS参照、DTD等を拒否する。図形・text・group・内部gradient等は保持する。出力をXML修復したり、別LLMで書き直して成功扱いにはしない。
+    </p>
+    <p>
+      出力上限で打切りになった場合は422
+      generation_truncated。不完全XML・危険なSVG・異常なengine応答は502、推論期限240秒は504
+      generation_timeout。同時要求は429 provider_busy。資格失効は明示releaseで401、idle
+      release後は既存契約の409
+      connection_idle_released。長い処理中にタイムアウトした場合は子エンジンを停止し、次のensureで再起動する。要求・生成SVGをworkerのディスクへ保存しない。LARM既存の中央監査方針は適用される。
+    </p>
+  </section>
+  <section id="verification">
+    <h2>受入と再現手順</h2>
+    <p>
+      契約テストはXML/namespace/CSSの危険参照、画像境界、model scope、invalid
+      upstream、同時要求、deadline、解放後の資格失効を検証する。処理中に61秒進めてもidle回収せず、応答後の解放で停止することもテストする。実プロセス試験ではcoldからclaimまで約12秒、起動後の円・棒グラフ・日本語図解は約7〜10秒。3枚とも有効SVG、文字保持、画像埋込みなし。再起動後の円も成功した。
+    </p>
+    <pre><code>bun run deploy/local-node/scripts/prepare-unlimited-svg.ts --install
+bun run deploy/local-node/scripts/smoke-unlimited-svg.ts --isolated \
+  --evidence /srv/ai/evidence/unlimited-svg \
+  --image /absolute/path/input.png
+bun run test:svg</code></pre>
+    <p>
+      prepareは固定revision・patch・重みhashを照合し、HIP buildと外部Python環境、不変のworker
+      release、staticなユーザーunitを準備する。unitをenableして常駐させない。稼働中のworkerのunit差替えは拒否する。正式なLARM配備は既存の署名付きrelease
+      builder/activatorを通す。リリース監査のHigh指摘を解消するため、開発用spec-html経由のwsを修正版8.23.0へ固定した。
+    </p>
+  </section>
+  <section id="sources">
+    <h2>一次資料</h2>
+    <dl>
+      <dt>公式推論・前処理・sampling</dt>
+      <dd>
+        <code>https://github.com/baidu/Unlimited-SVG</code>、<code>https://huggingface.co/baidu/Unlimited-SVG</code>
+      </dd>
+      <dt>GGUF・2048位置埋め込み・patch</dt>
+      <dd><code>https://huggingface.co/Pragmaticl/Unlimited-SVG-GGUF</code></dd>
+      <dt>AMD GPU画像エンコーダの回避策</dt>
+      <dd><code>https://huggingface.co/markldn/Unlimited-SVG-GGUF</code></dd>
+      <dt>画像attentionの精度とメモリー改善</dt>
+      <dd><code>https://github.com/schwitters/vectorpaste</code></dd>
+      <dt>ws修正版</dt>
+      <dd><code>https://github.com/advisories/GHSA-37g9-w4hg-h9qr</code></dd>
+    </dl>
+  </section>
+</article>

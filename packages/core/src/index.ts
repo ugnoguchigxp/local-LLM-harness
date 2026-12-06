@@ -67,6 +67,7 @@ export * from "./system-one";
 export * from "./system-one-router";
 export * from "./ruri-context";
 export * from "./visual-perception";
+export * from "./image-vectorization";
 export * from "./speech-segmentation";
 export * from "./openai-audio";
 export * from "./network";

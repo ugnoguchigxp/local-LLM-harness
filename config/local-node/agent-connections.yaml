@@ -8,6 +8,22 @@ audiences:
     network: host-private
     baseUrl: request-origin
 agentProfiles:
+  image-vectorization:
+    description: Unlimited-SVGによる画像から編集可能なSVGへの変換。明示要求で起動し、解放後に停止します。
+    schedulingPriority: 1500
+    idleRelease:
+      enabled: true
+      idleSeconds: 60
+      activityProtocols:
+        - larm.image-vectorization.v1
+    providers:
+      - name: vectorization
+        capability: image.vectorize
+        route: image-vectorization-unlimited-svg
+        publicModel: unlimited-svg
+        publishModel: false
+        readiness: image-vectorization
+        description: PNG/JPEG/WebPを1枚受け取り、検証済みの静的SVGを返します。画像の文字や形状の完全な再現は保証しません。
   ruri-user-intent:
     description: Ruri会話・依頼意図5分類の試用。表情判定とCPU Encoderを共有し、Warm常駐します。
     providers:
@@ -566,6 +582,8 @@ agentProfiles:
         readiness: system-one
         description: larm.system-one.v1。stateはtext先頭2000字・previous_agentとprevious_user末尾1000字以内。choiceは名前→説明のcriteriaを1〜128件、名前96字ASCII英数字と.:_-・説明300字まで。全候補のprobabilities（合計1）と独立scores、head_revision・calibration_revisionを返す。extractは400 unsupported_question_type。超過入力は400、空きなしは503 resource_exhausted。model・endpoint・credentialはclaimから取得する。 現在は未校正の試用版（calibration_status=provisional-unfitted）。
 profileSelectors:
+  imageVectorization:
+    agentProfile: image-vectorization
   ruri-user-intent:
     agentProfile: ruri-user-intent
   ruri-context:

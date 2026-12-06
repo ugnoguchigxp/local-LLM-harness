@@ -1,0 +1,158 @@
+<article lang="ja">
+  <h1>Unlimited-SVGの取得とAMD実機試験</h1>
+  <p>
+    2026年12月6日、Baidu Unlimited-SVGのQ8_0 GGUFを取得し、Ryzen AI Max+ 395 / Radeon
+    8060Sで画像からSVGへの変換を実行した。対応するllama.cppとprojectorの組合せで、自作の図形・棒グラフ・日本語図解の3枚すべてがXMLとして有効で描画可能なSVGになった。文字はtext要素、図形はpath要素として出力された。LARMの公開API、Profile、配備release、catalogは変更していない。
+  </p>
+  <section id="environment">
+    <h2>確認環境と固定資産</h2>
+    <dl>
+      <dt>ホスト</dt>
+      <dd>gnosis。AMD Ryzen AI Max+ 395、Radeon 8060S、Linux、ホストメモリー約121 GiB。</dd>
+      <dt>LARM source revision</dt>
+      <dd>
+        <code>82579e2c71811ddd5a628a668731ecca48011cc6</code
+        >。既存の未コミット変更がある作業ツリーで実施。試験のための配備は行っていない。
+      </dd>
+      <dt>正式な配備・登録</dt>
+      <dd>
+        なし。独立したloopbackの一時サーバーのみ。配備releaseおよびcatalog
+        revisionは本試験の対象外。既存Providerのモデル選択・lifecycle policyも変更していない。
+      </dd>
+      <dt>原モデル</dt>
+      <dd>
+        <code>baidu/Unlimited-SVG</code
+        >、確認したrevisionは<code>b639846504cd82058351bd2db65da17c4a848b6c</code>。
+      </dd>
+      <dt>正常動作したGGUF配布</dt>
+      <dd>
+        <code>Pragmaticl/Unlimited-SVG-GGUF</code>、revision
+        <code>98c99f44e7022b88b13a04e0658592c85e73f9b2</code>。Q8_0本体3,125,988,640 bytesとBF16 projector
+        867,582,080 bytes、合計3,993,570,720 bytes。両ファイルのSHA-256を配布元LFS
+        metadataと照合済み。
+      </dd>
+      <dt>Q8_0のSHA-256</dt>
+      <dd><code>a47f8708d3c2c3a1f66a028143d87d03d3a0a518e0c79516fe7ed31e66553843</code></dd>
+      <dt>projectorのSHA-256</dt>
+      <dd><code>b2dbddb377e0da59512e471fa47851b0da8a4e684be088a2079146b2527831d8</code></dd>
+      <dt>推論エンジン</dt>
+      <dd>
+        llama.cpp
+        <code>ce94c097bc2e6d8023728ce9f85de8247264d8b7</code
+        >に同配布元の<code>llama.cpp-unlimited-svg.patch</code>を適用。CPU版とHIP版をリポジトリ外でbuild。HIP版のtargetはgfx1151。
+      </dd>
+    </dl>
+  </section>
+  <section id="conditions">
+    <h2>実行条件と互換性</h2>
+    <p>
+      1024×1024の自作PNGをBICUBICで2048×2048へ拡大し、分割せずglobal
+      viewとして入力。画像、先頭空白付きの<code> SVG:</code>の順に送信。temperature
+      0、seed 42、repeat penalty 1、context 32768、parallel 1、CPU threads 8、prompt
+      cacheの再利用なし。出力上限は円1024 tokens、それ以外8192
+      tokens。全件stopで終了し、上限による打切りはなかった。
+    </p>
+    <p>
+      HIP版は13/13言語モデル層をGPUへ配置し、画像エンコーダは<code>--no-mmproj-offload</code>でCPUに配置。<code>--flash-attn off</code>で確認した。GPU
+      logのモデルbufferは2808.68 MiB、KV bufferは1920.00 MiB。全3要求後のプロセスpeak RSSは約4.68
+      GiBであり、GPU割当量を含むシステム全体のpeakメモリーを表す値ではない。
+    </p>
+    <p>
+      初回は添付資料のmarkldn版を既存のllama.cpp
+      <code>cb300598d5f90189cb69d2702f4930aaf99d32a2</code>で試したが、円の出力が不完全、棒グラフが16000
+      tokens上限に達した。既存buildの2048 global
+      view・改行処理を調整し、projectorとsampling設定を変更しても有効な円を得られなかった。上記の指定revision・patch・対応する重みの組合せへ切り替えると成功した。途中で複数条件を変更したため、原因を単一の設定や量子化に断定しない。既存の共有エンジンは変更していない。
+    </p>
+  </section>
+  <section id="results">
+    <h2>実測結果と出力の内容</h2>
+    <table>
+      <caption>
+        各画像1回の成功試験。時間はモデル起動・画像作成を除き、HTTP要求開始から応答完了まで。HIP版も画像エンコードはCPU。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">入力</th>
+          <th scope="col">CPU実行</th>
+          <th scope="col">HIP実行</th>
+          <th scope="col">HIP出力tokens</th>
+          <th scope="col">HIP生成tokens/秒</th>
+          <th scope="col">XML検証</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">赤い円</th>
+          <td>28.43秒</td>
+          <td>38.62秒</td>
+          <td>109</td>
+          <td>109.9</td>
+          <td>有効・描画成功</td>
+        </tr>
+        <tr>
+          <th scope="row">数値入り棒グラフ</th>
+          <td>33.45秒</td>
+          <td>39.45秒</td>
+          <td>403</td>
+          <td>131.1</td>
+          <td>有効・描画成功</td>
+        </tr>
+        <tr>
+          <th scope="row">日本語フローチャート</th>
+          <td>45.77秒</td>
+          <td>40.36秒</td>
+          <td>597</td>
+          <td>155.5</td>
+          <td>有効・描画成功</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      CPU試験はHIP
+      buildと並行して実行した。HIP試験はbuild完了後に実行した。各1回の小規模試験で、CPU/GPUの厳密な速度比較や他のProviderと競合した場合の性能保証には使わない。
+    </p>
+    <ul>
+      <li>
+        赤い円：背景と円を別group、2個のpathで出力。色には小さな差があるが、中心と半径を再現。
+      </li>
+      <li>
+        棒グラフ：タイトル、120・180・90、Jan・Feb・Marを7個のtext要素で保持。バーの高さ240・360・180
+        pxを再現。フォント・色・細部の座標には差がある。
+      </li>
+      <li>
+        日本語図解：「画像から編集可能なSVGへ」「入力画像」「モデル推論」「SVG出力」を4個のtext要素で保持。3つの枠と2つの矢印も描画された。
+      </li>
+    </ul>
+    <p>
+      raw応答から完成したsvg要素を抽出し、ElementTreeで構文検証、script・foreignObject・image・event属性・外部hrefの検査後にCairoSVGでPNGへ描画した。今回の出力に該当要素はなかった。この簡易検査は汎用的なSVG
+      sanitizerの受入試験ではない。入力との比較画像も目視確認した。XML修復や別モデルによる出力修正は行っていない。
+    </p>
+    <p>
+      3枚は制御された合成画像である。写真、複雑なイラスト、実際のスライド、縦書き、小さな文字、隠れた物体、長い出力、同時実行、常駐運用は未評価。この試験から任意画像の再現精度や文字認識率は算出しない。
+    </p>
+  </section>
+  <section id="reproduce">
+    <h2>保存先と再実行</h2>
+    <p>
+      モデルは<code>/srv/ai/models/Pragmaticl/Unlimited-SVG-GGUF</code>、正常動作したエンジンsource・buildは<code>/srv/ai/runtimes/unlimited-svg-ce94c09</code>、入力・raw応答・SVG・PNG・metrics・比較画像・provenance・実行スクリプトは<code>/srv/ai/experiments/unlimited-svg-20261206</code>に保存。重み、実行環境、生成画像はsource
+      repositoryに追加しない。
+    </p>
+    <p>
+      実験ディレクトリの<code>start-server.sh</code>でHIP版、<code>start-cpu-server.sh</code>でCPU版を起動できる。別terminalで同ディレクトリの<code>.venv/bin/python trial.py circle chart japanese</code>を実行すると3枚を再試験する。入力の再作成は<code>.venv/bin/python trial.py inputs</code>。実行後は試験サーバーを停止し、正常終了とport解放を確認した。取得した資産と結果は保持。
+    </p>
+    <p>
+      LARMに公開するサービス・Profileは追加していないため、canonical
+      Pagesの公開機能・Profile一覧は変更しない。
+    </p>
+    <dl>
+      <dt>公式モデル・実行方法</dt>
+      <dd>
+        <code>https://github.com/baidu/Unlimited-SVG</code>、<code>https://huggingface.co/baidu/Unlimited-SVG</code>
+      </dd>
+      <dt>正常動作した配布とpatch</dt>
+      <dd><code>https://huggingface.co/Pragmaticl/Unlimited-SVG-GGUF</code></dd>
+      <dt>初回試験の配布</dt>
+      <dd><code>https://huggingface.co/markldn/Unlimited-SVG-GGUF</code></dd>
+    </dl>
+  </section>
+</article>
