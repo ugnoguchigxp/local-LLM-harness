@@ -141,12 +141,21 @@ class Worker:
         if not self.lock.acquire(blocking=False):
             raise Rejected('provider_busy', 429)
         watchdog = None
+        started_record = None
         expired = threading.Event()
         try:
             start = time.monotonic()
             request, image, uri = prepare(value, v2=v2)
             request_id = secrets.token_hex(16)
             prepared = time.monotonic()
+            started_record = {'requestId':request_id+'-request','inputSha256':digest(base64.b64decode(value['image'].split(',',1)[1])),
+                'preparedSha256':digest(base64.b64decode(uri.split(',',1)[1])), 'model':MODEL,'modelRevision':REVISION,
+                'sourceRevision':getattr(self,'config',{}).get('sourceRevision','unknown'),'pipelineRevision':PIPELINE,
+                'engineRevision':'ce94c097bc2e6d8023728ce9f85de8247264d8b7','parameters':{**request,'seed':42,'topP':1,'topK':0,'minP':0,'repeatPenalty':1},
+                'finishReason':'pending'}
+            if gateway_request_id:
+                started_record['gatewayRequestId'] = gateway_request_id
+            diagnostic(getattr(self,'config',{}),started_record)
             # Killing the child enforces the GPU deadline even if HTTP cancellation stalls.
             def deadline():
                 expired.set()
@@ -188,9 +197,14 @@ class Worker:
             diagnostic(getattr(self,'config',{}),{**record,'requestId':request_id+'-result','model':MODEL,'modelRevision':REVISION,
                 'rawSvg':svg,'svg':analysis['svg'],'quality':analysis['quality'],'transformations':analysis['transformations']})
             return enrich(response,analysis,record,v2)
-        except Rejected:
+        except Rejected as error:
+            if started_record:
+                diagnostic(getattr(self,'config',{}),{**started_record,'requestId':request_id+'-failure','finishReason':error.code})
             raise
         except (TimeoutError, urllib.error.URLError, KeyError, ValueError, IndexError, TypeError):
+            if started_record:
+                diagnostic(getattr(self,'config',{}),{**started_record,'requestId':request_id+'-failure',
+                    'finishReason':'generation_timeout' if expired.is_set() else 'engine_response_invalid'})
             if expired.is_set():
                 raise Rejected('generation_timeout', 504) from None
             raise Rejected('engine_unavailable' if self.process.poll() is not None else 'engine_response_invalid', 502) from None

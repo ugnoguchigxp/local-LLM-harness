@@ -64,6 +64,15 @@ class QualityTests(unittest.TestCase):
             self.assertEqual(len(result['transformations']),1)
             width,height=bbox(raster(result['svg'],960,640))
             self.assertLess(abs(height/width-1),.02)
+    def test_named_short_and_inherited_colors(self):
+        for paint in ('#00f','blue','rgb(0,0,255)'):
+            image=Image.new('RGB',(240,160),'white');ImageDraw.Draw(image).ellipse((33,37,114,118),fill='blue')
+            data=io.BytesIO();image.save(data,format='PNG')
+            uri='data:image/png;base64,'+base64.b64encode(data.getvalue()).decode()
+            original=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><g fill="{paint}"><path d="{BAD}"/></g></svg>'
+            result=analyze(uri,original,padded=True)
+            self.assertEqual(len(result['transformations']),1,paint)
+            self.assertIn('<circle',result['svg'])
     def test_negative_shapes_and_complex_compositing_are_untouched(self):
         for shape in ('ellipse','ring','square','lens'):
             image,uri=fixture(shape)

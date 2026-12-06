@@ -12,10 +12,10 @@ from xml.etree import ElementTree as XML
 
 import cairosvg
 import numpy as np
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageColor, ImageFilter, ImageOps
 from contract import SVG, Rejected, validate_svg
 
-PIPELINE = 'source-grounded-svg-2026-12-07.1'
+PIPELINE = 'source-grounded-svg-2026-12-07.2'
 XML.register_namespace('', SVG)
 
 
@@ -144,20 +144,36 @@ def analyze(uri, svg, padded=False, correct=True):
         scale = min(view[2]/source.width, view[3]/source.height)
         offset = (view[0]+(view[2]-source.width*scale)/2, view[1]+(view[3]-source.height*scale)/2)
         candidates = circles(source)
+        parents = {child:parent for parent in root.iter() for child in parent}
+        def paint(node):
+            current = node
+            while current is not None:
+                if 'fill' in current.attrib:
+                    return current.get('fill')
+                current = parents.get(current)
+            return 'black'
+        def rgb_color(paint):
+            try:
+                color = ImageColor.getrgb(paint)
+                return color if len(color) == 3 else None
+            except (ValueError,TypeError):
+                return None
         # Match each generated leaf using its actual raster footprint, not path command guesses.
         for node in list(root.iter())[:257]:
             if node.tag.rsplit('}',1)[-1] not in ('path','ellipse','circle') or len(node):
                 continue
-            fill = node.get('fill')
-            if not fill or not re.fullmatch(r'#[a-fA-F0-9]{6}', fill):
+            fill = paint(node)
+            rgb = rgb_color(fill)
+            if rgb is None:
                 continue
-            rgb = tuple(int(fill[i:i+2],16) for i in (1,3,5))
             matches = [c for c in candidates if max(abs(a-b) for a,b in zip(rgb,c['color'])) <= 18]
             if len(matches) != 1:
                 continue
             circle = matches[0]
             isolated = XML.Element(root.tag, root.attrib)
-            isolated.append(XML.fromstring(XML.tostring(node)))
+            clone = XML.fromstring(XML.tostring(node))
+            clone.set('fill',fill)
+            isolated.append(clone)
             footprint = np.asarray(raster(XML.tostring(isolated,encoding='unicode'), *reference.size))
             mask = np.max(np.abs(footprint.astype(float)-np.array(rgb)),axis=2) < 32
             yy, xx = np.where(mask)
@@ -171,7 +187,7 @@ def analyze(uri, svg, padded=False, correct=True):
             if max(abs((xx.max()-xx.min()+1)/(2*expected_r)-1),abs((yy.max()-yy.min()+1)/(2*expected_r)-1)) > .25:
                 continue
             # Any other leaf with a similar color is ambiguous (including split/overlapping shapes).
-            siblings = [n for n in root.iter() if n is not node and n.get('fill') == fill and n.tag.rsplit('}',1)[-1] in ('path','ellipse','circle')]
+            siblings = [n for n in root.iter() if n is not node and rgb_color(paint(n)) == rgb and n.tag.rsplit('}',1)[-1] in ('path','ellipse','circle')]
             if siblings:
                 continue
             old_tag, old_attrib = node.tag, dict(node.attrib)

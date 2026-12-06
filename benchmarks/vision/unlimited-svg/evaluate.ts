@@ -48,7 +48,12 @@ for(const item of cases) {
     records.push({case:item,inputSha256,model:result.model,modelRevision:result.modelRevision,elapsedMs:performance.now()-started,
       svgBytes:Buffer.byteLength(result.svg),usage:result.usage,...(result.contractVersion.endsWith("v2")?{quality:(result as any).quality}:{}),status:"complete"});
   } catch(error) {
-    records.push({case:item,inputSha256,status:"failed",code:(error as any).code??"comparison_failed"});
+    const code=(error as any).code??"comparison_failed";
+    records.push({case:item,inputSha256,status:"failed",code});
+    // Escalation is explicit, bounded to the same failed sampling condition, and still subject to 240 s.
+    if(values.matrix && code==="generation_truncated" && item.maxNewTokens===16384) {
+      cases.push({...item,maxNewTokens:30000,label:item.label.replace("16384","30000")});
+    }
   } finally {
     if(id) await client.releaseAgentConnection(id);
   }
