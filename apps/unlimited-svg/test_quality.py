@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 from contract import Rejected
 from quality import analyze, circles, raster, trace
 from server import TraceWorker, Worker
@@ -24,8 +24,13 @@ def fixture(shape='circle', transparent=False):
     elif shape == 'ring': draw.ellipse((33,37,114,118),outline=BLUE,width=8)
     elif shape == 'square': draw.rectangle((33,37,114,118),fill=BLUE)
     elif shape == 'lens':
-        # Square bounds do not establish circularity.
-        draw.polygon([(74,37),(114,78),(74,118),(33,78)],fill=BLUE)
+        # A curved lens squashed to square bounds still must not become a circle.
+        left=Image.new('L',(260,200));right=left.copy()
+        ImageDraw.Draw(left).ellipse((0,10,180,190),fill=255)
+        ImageDraw.Draw(right).ellipse((80,10,260,190),fill=255)
+        mask=ImageChops.darker(left,right)
+        mask=mask.crop(mask.getbbox()).resize((82,82),Image.Resampling.NEAREST)
+        image.paste(BLUE,(33,37,115,119),mask)
     data = io.BytesIO(); image.save(data,format='PNG')
     return image.convert('RGB'),'data:image/png;base64,'+base64.b64encode(data.getvalue()).decode()
 

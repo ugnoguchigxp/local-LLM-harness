@@ -2,12 +2,13 @@
   <h1>画像ベクトル化の形状精度と写真再現性の改善設計</h1>
   <p>
     推奨は、入力の見た目を保つ輪郭トレースと、文字・図形を意味のある要素として再構成する生成方式を明示的に選べる構成である。
-    直近は円の形状補正と描画比較を実装し、写真の出力上限・sampling条件を比較する。VTracerを忠実変換用の候補として並行評価する。
+    円の条件付き形状補正と描画比較を実装し、写真向けの生成条件を明示選択できるようにした。VTracer
+    1.0.0をCPUの忠実変換用Providerとして追加した。
     モデルの大型化や量子化変更は、同一入力の比較で効果を確認できた場合に進める。
   </p>
   <aside>
     <p>
-      2026年12月7日、条件付き円補正・描画比較・写真向けProfile・CPUトレース・v2契約・診断記録を実装中。配備と受入結果は末尾に追記する。
+      2026年12月7日、条件付き円補正・描画比較・写真向けProfile・CPUトレース・v2契約・診断記録を実装・配備した。配備と公開APIでの受入結果は末尾に記録する。
       元の添付PNGと大仏PNGは未取得で、実入力の品質改善は未検証である。 元の問題と配備済み変更は<a
         href="./image-vectorization-circle-distortion-2026-12-06.html"
         >円の変形調査</a
@@ -342,11 +343,145 @@
       入力SHA-256・前処理SHA-256・生SVG SHA-256・生SVG・最終SVG・finish
       reason・有効生成条件・source/model/engine/pipeline
       revisionを非公開診断へ記録する。入力画像そのものや認証情報は保存しない。保存先は/srv/ai/state/svg-diagnostics、mode
-      0700/0600、各方式16ファイル、最大約64
-      MiB、24時間経過分は次の記録時に削除する。長期無通信時の削除はsystemd timerで担保する。
+      0700/0600、各方式16ファイル、各SVGは2
+      MiB以下（JSONエスケープの保存領域は別途要する）、24時間経過分は記録時と毎時のsystemd
+      timerで削除する。無通信時の保持は最大約25時間。
     </p>
     <p>
       比較コマンドはbenchmarks/vision/unlimited-svg/evaluate.ts。--imageとrepository外の--outputを指定し、--matrixで0/8192・0/16384・0.6/16384とCPUトレースを順次実行し、要求条件・入力SHA・SVG・指標・失敗コードを保存する。元の円PNGと大仏PNGは未取得。BF16への変更は比較で必要性を確認した場合の条件付き施策であり、現時点では採用しない。
     </p>
+  </section>
+  <section id="deployment-acceptance">
+    <h2>2026年12月7日の実装・配備と受入</h2>
+    <p>
+      実装source／稼働releaseはe7ac27455403425ae3a6ffe82b981b8792266d6e。00時42分JSTに署名付きactivatorでcontract_verified・succeeded、health
+      readyを確認した。実効catalog
+      revisionは44bcf2d39da139eb60d09f18969a0c6ddc8cbfecca650841b51818efba0940a6。worker
+      releaseは7916b6698c4b77ff、pipelineはsource-grounded-svg-2026-12-07.2。後続の試験・文書commitを配備済みcode
+      revisionと混同しない。
+    </p>
+    <p>
+      00時45分JSTの公開API・配備設定は30 Profile・61 Provider記載・23 selector・29
+      model/protocol組・17公開model alias・39 runtime（8 HOT／31 COLD）・43資産定義。共通service
+      5件とLocal Service 4件、動画APIとDoclingライブラリAPIを保持した。Local
+      Serviceは4件ともstopped。今回再検証したのはSVGの3経路であり、他モデルの品質受入日を更新した意味ではない。
+    </p>
+    <table>
+      <caption>
+        補助PNGの公開API受入。入力は240 × 160、青い円は82 × 82。元の添付PNG・大仏PNGとは別の生成試料
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">selector</th>
+          <th scope="col">方式・条件</th>
+          <th scope="col">worker時間</th>
+          <th scope="col">1024角描画の青領域</th>
+          <th scope="col">SVG</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">imageVectorization</th>
+          <td>Unlimited-SVG、0 / 8192</td>
+          <td>8.047秒</td>
+          <td>350 × 351、比1.00286</td>
+          <td>353 bytes</td>
+        </tr>
+        <tr>
+          <th scope="row">imageVectorizationTrace</th>
+          <td>VTracer 1.0.0、CPU、usage null</td>
+          <td>0.432秒</td>
+          <td>350 × 351、比1.00286</td>
+          <td>428 bytes</td>
+        </tr>
+        <tr>
+          <th scope="row">imageVectorizationPhoto</th>
+          <td>Unlimited-SVG、0.6 / 16384</td>
+          <td>8.223秒</td>
+          <td>351 × 352、比1.00285</td>
+          <td>362 bytes</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      時間は単発で、cold起動・claim前のreadiness推論を含まない。入力SHA-256は997c2b92b443c6600548ea5250c4132938a3568d4b829adeec086a624e8584bc。生成モデルのrevisionは98c99f44e7022b88b13a04e0658592c85e73f9b2のまま。両生成経路とも入力1060・出力137
+      tokensだった。3経路すべて不明フィールドを400で拒否し、v1資格情報によるv2呼び出しを拒否した。解放後は3
+      unitともinactive・MainPID 0、activeWorkloads 0を確認した。
+    </p>
+    <p>
+      提示された半径177のパスを補助入力と組み合わせる回帰では、白背景に合成した独立描画が355 ×
+      400から350 × 351へ改善した。透明描画・alpha閾値128の旧計測354 × 400とは端の1
+      pixelが異なる。円の中心・半径は入力1
+      pixel以内、縦横比は±2%以内。サイズ・位置違い、実際の楕円・曲線のレンズ（正方形の外接矩形に正規化）・四角・リング・同色複数候補・stroke・clip・transform・透明・EXIF回転を検査し、誤補正を防ぐ。短縮hex・名前付き色・親からのfill継承にも対応する。
+    </p>
+    <table>
+      <caption>
+        別の棒グラフPNGによる条件比較。写真・大仏の受入ではない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">公開呼出時間</th>
+          <th scope="col">SVG bytes</th>
+          <th scope="col">出力tokens</th>
+          <th scope="col">前景誤差</th>
+          <th scope="col">text要素</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">0 / 8192</th>
+          <td>9.320秒</td>
+          <td>1314</td>
+          <td>403</td>
+          <td>v1では非公開</td>
+          <td>7</td>
+        </tr>
+        <tr>
+          <th scope="row">0 / 16384</th>
+          <td>9.502秒</td>
+          <td>1314</td>
+          <td>403</td>
+          <td>0.08852</td>
+          <td>7</td>
+        </tr>
+        <tr>
+          <th scope="row">0.6 / 16384</th>
+          <td>9.909秒</td>
+          <td>1173</td>
+          <td>359</td>
+          <td>0.07852</td>
+          <td>7</td>
+        </tr>
+        <tr>
+          <th scope="row">CPUトレース</th>
+          <td>0.617秒</td>
+          <td>19843</td>
+          <td>なし</td>
+          <td>0.01609</td>
+          <td>0</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      0 / 8192と0 /
+      16384のSVGはバイト一致し、この試料ではtoken枠の追加は画質を変えなかった。トレースはこの前景尺度で誤差が小さい一方、ファイルが大きく文字はアウトラインである。一般の閾値は未校正、文字の内容一致は未評価。今回finish
+      reasonはすべてstopまたはcompleteで、30000への追加試行は不要だった。比較CLIは--matrixで16384がgeneration_truncatedになった条件だけ30000へ再試行し、240秒上限も守る。
+    </p>
+    <p>
+      install・依存監査とproduction監査・全体check・critical coverage ratchet 20ファイルのrelease
+      gateは成功。Bun本体試験1197 pass・11 skip・0
+      fail、SVGの15試験とv1/v2の7契約試験も成功した。曲線レンズの追加確認は配備codeと同じquality.pyに対して実施した。共有設定の内容・inodeと追跡した他Provider
+      3 processのPID・開始tickを全配備前から全受入後まで保持した。
+    </p>
+    <p>
+      診断は要求開始・生出力・成功または失敗を記録し、Gatewayのx-request-idと紐付ける。途中失敗でも入力／前処理hash・生成条件を残す。証跡は/srv/ai/experiments/svg-quality-implementation-20261207/final。生成画像・ログ・モデル・Python環境はsource
+      repositoryへcommitしない。
+    </p>
+    <aside>
+      <p>
+        元の円PNGと大仏PNGは未取得で、両実入力の再現・改善とEumenes画面のconsumer受入は未完了。見た目の忠実変換を使うconsumerはimageVectorizationTraceを明示選択し、claimされたprotocolとendpointに従ってvectorizeV2を使う。既存selectorをトレーサへ暗黙変更しない。BF16への変更は比較で必要性を確認した場合の条件付き案であり、重みは変更していない。
+      </p>
+    </aside>
   </section>
 </article>
