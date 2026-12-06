@@ -35,6 +35,7 @@ const active = (j: Job) => j.status === "running" || j.status === "queued";
 
 /** One writer owns this directory. Only immutable heads are resident, never training states or labels. */
 export class DecisionManager {
+  get busy() { return this.index.jobs.some(active); }
   private readonly adapters = new Map<string, Adapter>();
   private readonly index: Index;
   constructor(readonly root: string, private readonly openSession: (onPhase?: (phase: string) => void) => Promise<DecisionSession>) {

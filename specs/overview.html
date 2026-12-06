@@ -22,6 +22,36 @@
         </tr>
       </thead>
       <tbody>
+        <tr data-kind="contract" data-state="current" data-domain="hyperflow-video-on-demand">
+          <th scope="row">
+            <a href="./hyperflow-video-on-demand-2026-11-14.html"
+              >HyperFlowの動画APIとオンデマンド排他実行</a
+            >
+          </th>
+          <td>
+            主動画生成の非同期job、冪等性、保存、取消、起動停止と他のオンデマンド処理の受付制御。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>hyperflow-video-on-demand</code></small
+            >
+          </td>
+          <td>
+            2026-11-14、source実装・全体チェック完了。既存の実測メモリ判定を再利用し、動画にはnode単位の実行排他を追加する。管理者登録と本番反映・公開API実生成は未確認。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="implemented" data-domain="docling-library-api">
+          <th scope="row"><a href="./docling-library-api.html">Docling文書ライブラリAPI拡張</a></th>
+          <td>
+            条件付き削除、名前変更・移動・コピー、空フォルダー、一括操作と障害回復。<small
+              >分類: <code>contract</code> · 状態:
+              <code>implemented</code> · 正本領域:
+              <code>docling-library-api</code></small
+            >
+          </td>
+          <td>
+            2026-11-07。検証専用領域で実装・試験。本番はGET/PUTを維持し、呼出側対応を先行する。
+          </td>
+        </tr>
         <tr
           data-kind="evidence"
           data-state="current"

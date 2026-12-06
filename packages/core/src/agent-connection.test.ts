@@ -81,6 +81,10 @@ test("production agent profiles compile to strict protocol-aware provider contra
         startupPolicy: { minWarmInstances: 0, idleTtlSeconds: 0 },
       }],
     },
+    { id: "SAAA-w-video", agentProfile: "saaa-conversation-gemma4-26b-voice", services: [{
+      name: "video", capability: "media.video.generate", protocol: "larm.video-generation.v1", endpoint: "/v1/videos/generations",
+      model: "hyperflow-h3-flash", description: expect.stringContaining("Q4_K_M"), startupPolicy: { minWarmInstances: 0, idleTtlSeconds: 0 },
+    }] },
     { id: "visualPerception", agentProfile: "visual-perception", services: [] },
   ]);
   expect(catalog.profiles.map((profile) => profile.id)).toEqual([

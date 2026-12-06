@@ -15,6 +15,8 @@ import socket
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
 import time
+from file_catalog import Catalog
+from file_library import Library, updated_at
 
 MAX_REQUEST = 20 * 1024 * 1024
 MAX_CONTENT = 8 * 1024 * 1024
@@ -72,6 +74,8 @@ def text(value, maximum, empty=True):
 
 
 class Documents:
+    failure, text = Failure, staticmethod(text)
+
     def __init__(self, data, namespaces, binding=None):
         # Import only the deployed implementation. Importing these modules does
         # not establish SQLite connections or initialize Docling/transformers.
@@ -85,6 +89,7 @@ class Documents:
         self.namespaces = frozenset(namespaces)
         self.binding = binding or {}
         self.files = WikiFiles(self.data)
+        self.catalog = Catalog(self.files)
         self.lock, self.normalize_path = exclusive_write, normalize_path
 
     def guard(self):
@@ -118,15 +123,20 @@ class Documents:
                  "markdownSha256": digest(raw.encode("utf-8")),
                  "recoverySha256": digest(recovery.encode("utf-8")),
                  "contentDigest": content_digest(raw, recovery)}
+        value.update(updated_at(record))
         if full:
             value.update(markdown=raw, recovery=recovery)
         return value
 
-    def execute(self, method, sid=None, value=None, match=None, none_match=None, after="", limit=100):
+    def execute(self, method, sid=None, value=None, match=None, none_match=None, after="", limit=100,
+                resource="documents", namespace=None, path="", recursive=False, sort="id-asc"):
         self.guard()
-        if sid is not None and not ID.fullmatch(sid):
+        if resource == "documents" and sid is not None and not ID.fullmatch(sid):
             raise Failure("invalid_document_id", 400)
-        if method not in {"GET", "PUT"} or (method == "PUT" and sid is None):
+        permitted = {"documents": {"GET", "PUT", "PATCH", "COPY", "DELETE"},
+                     "folders": {"GET", "PUT", "PATCH", "COPY", "DELETE"},
+                     "library": {"GET"}, "operations": {"POST"}}
+        if resource not in permitted or method not in permitted[resource] or (resource in {"documents", "folders"} and method != "GET" and sid is None):
             raise Failure("method_not_allowed", 405)
         # Includes lookup, ETag comparison, staging, publish and readback.
         with self.lock(self.data, "index", wait=5):
@@ -136,6 +146,20 @@ class Documents:
                 # catalog format rather than silently discarding its metadata.
                 raise Failure("unsupported_catalog", 503)
             records = self.files.load()
+            self.catalog.recover(records)
+            if resource != "documents" or method not in {"GET", "PUT"}:
+                library = Library(self, self.catalog, records)
+                if resource == "library":
+                    return library.snapshot(namespace, path, after, limit, sort)
+                if resource == "operations":
+                    return library.operate(value, match, none_match)
+                if resource == "folders" and method == "GET":
+                    return 200, library.describe_folder(sid)
+                if resource == "folders" and method == "PUT":
+                    return library.create_folder(sid, value, match, none_match)
+                if resource == "documents" and method == "PATCH":
+                    return library.patch_document(sid, value, match, none_match)
+                return library.single(resource, method, sid, value, match, none_match, recursive)
             if sid is None:
                 ids = sorted(k for k, r in records.items() if self.visible(r) and k > after)
                 page = ids[:limit]
@@ -186,12 +210,17 @@ class Documents:
                 if isinstance(previous_metadata, str):
                     previous_metadata = json.loads(previous_metadata)
                 source = {**previous}
+            if create:
+                # Preserve the PUT wire contract, while respecting folders that
+                # are now also part of the logical library's occupied paths.
+                Library(self, self.catalog, {**records, sid: {**source, "title": title}})
             # Recovery is an opaque UTF-8 string, including the original import
             # and Plate JSON when the consumer chooses to serialize them there.
             metadata = {**previous_metadata, RECOVERY_KEY: recovery}
             source.update(title=title, revision=digest(raw.encode("utf-8")),
                           metadata=json.dumps(metadata, ensure_ascii=False), updated=time.time())
-            staged = self.files.stage(source, raw, previous)
+            library = Library(self, self.catalog, records)
+            staged = {**self.files.stage(source, raw, previous), "updated": source["updated"]}
             target = self.files.target(staged["key"])
             # WikiFiles.stage writes immutable bytes; make the bytes AND all new
             # directory entries durable before the manifest can refer to them.
@@ -201,11 +230,7 @@ class Documents:
                 if directory == self.data:
                     break
             records[sid] = staged
-            self.files.publish(records)
-            # Also handles deployed versions whose publish lacks directory fsync.
-            sync_file(self.files.manifest)
-            sync_directory(self.files.manifest.parent)
-            sync_directory(self.files.root)
+            library.commit()
             confirmed = self.files.load()
             if confirmed != records:
                 raise Failure("save_outcome_unknown", 503)
@@ -243,11 +268,16 @@ class Handler(BaseHTTPRequestHandler):
             if len(raw) != int(length):
                 raise Failure("incomplete_request", 400)
             request = json.loads(raw.decode("utf-8"))
-            if not isinstance(request, dict) or set(request) - {"method", "sid", "value", "match", "none_match", "after", "limit"}:
+            if not isinstance(request, dict) or set(request) - {"method", "sid", "value", "match", "none_match", "after", "limit", "resource", "namespace", "path", "recursive", "sort"}:
                 raise Failure("invalid_input", 400)
+            method = request.get("method")
+            unknown = "save_outcome_unknown" if method == "PUT" else "delete_outcome_unknown" if method == "DELETE" else "storage_unavailable" if method == "GET" else "operation_outcome_unknown"
+            result = {"error": {"code": unknown}}
             limit = request.get("limit", 100)
             after = request.get("after", "")
-            if type(limit) is not int or not 1 <= limit <= 100 or not isinstance(after, str) or (after and not ID.fullmatch(after)):
+            if request.get("sort", "id-asc") not in ("id-asc", "updated-desc"):
+                raise Failure("invalid_sort", 400)
+            if type(limit) is not int or not 1 <= limit <= 100 or not isinstance(after, str) or (after and not re.fullmatch(r"(?:wiki|folder)-[a-f0-9]{32}", after)) or type(request.get("recursive", False)) is not bool:
                 raise Failure("invalid_input", 400)
             status, result = self.server.documents.execute(**request)
         except Failure as error:
@@ -258,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
             status, result = 503, {"error": {"code": "storage_unavailable"}}
         except Exception:
             # Publication may already have happened. The caller must reconcile
-            # by stable ID and contentDigest; never replay the mutation.
+            # by stable ID and current state; never replay the mutation.
             pass
         payload = encoded(result)
         self.send_response(status)

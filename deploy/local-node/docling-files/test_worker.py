@@ -137,11 +137,11 @@ class DocumentsTest(unittest.TestCase):
         context = multiprocessing.get_context("fork")
         reached = context.Event()
         def crash():
-            def stop(records):
+            def stop(*args):
                 reached.set()
                 while True:
                     time.sleep(1)
-            self.docs.files.publish = stop
+            self.docs.catalog.commit = stop
             self.update(first)
         process = context.Process(target=crash)
         process.start()
@@ -156,13 +156,11 @@ class DocumentsTest(unittest.TestCase):
     def test_post_publish_failure_and_response_loss_are_reconcilable(self):
         first = self.create()
         original = self.files.load
-        calls = 0
         def fail_readback():
-            nonlocal calls
-            calls += 1
-            if calls == 2:
+            records = original()
+            if records[ONE]["revision"] == worker.digest("変更\r\n".encode()):
                 raise OSError("synthetic readback failure")
-            return original()
+            return records
         with patch.object(self.docs.files, "load", fail_readback):
             with self.assertRaises(OSError):
                 self.update(first)

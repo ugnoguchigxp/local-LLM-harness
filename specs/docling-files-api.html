@@ -15,7 +15,10 @@
     <p>
       正本はDoclingの<code>content/manifests/wiki.json</code>と、そのkeyが指す本文。復元情報は記事metadataの予約キー<code>larm_editor_recovery_v1</code>へ不透明なUTF-8文字列として保存する。Plate
       JSONと取込原文の形式・解釈・復元はEumenesが担う。JSON文字列の内容、BOM、改行、空白を変更しない。既存metadataと別記事は保持する。既存のimmutable
-      stagingとmanifest切替を使い、独自の版履歴や削除APIを追加しない。
+      stagingとmanifest切替を使う。GET/PUTの本番契約を保持したまま、削除・移動・コピー・フォルダー・一括操作を実装した拡張は<a
+        href="./docling-library-api.html"
+        >文書ライブラリAPI拡張</a
+      >を参照。拡張は呼出側対応待ちで未配備。独自の版履歴は追加しない。
     </p>
     <p>
       保存先、Python、site-packages、実行ユーザーはsystemdの有効Docling
@@ -197,7 +200,7 @@
       </tbody>
     </table>
     <p>
-      削除、独立した版履歴、画像・添付ファイルの新API、Plateの解析、consumer側のUI変更は今回追加しない。新規の安全な名前空間としてeumenesを配備例にするが、既存領域の許可は管理者が明示する。内部パス・本文・復元情報を一覧の管理情報として露出させない。
+      この本番GET/PUT契約には削除を含めない。削除・フォルダー等の未配備拡張は別仕様に定義する。独立した版履歴、画像・添付ファイルの新API、Plateの解析は追加しない。新規の安全な名前空間としてeumenesを配備例にするが、既存領域の許可は管理者が明示する。内部パス・本文・復元情報を一覧の管理情報として露出させない。
     </p>
   </section>
   <section id="retirement">

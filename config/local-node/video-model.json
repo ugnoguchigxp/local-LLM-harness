@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "modelId": "hyperflow-h3-flash",
+  "modelRevision": "c8f74e481b9f7743cd91d2d3c4bf108eeb723748",
+  "engine": "/srv/ai/apps/hyperflow-h3-runtime/sd-cli",
+  "engineSha256": "289c76aa12e327e9d61b9d100b372be10f93256bf891929a06915a49afb6b58d",
+  "assets": {
+    "model": {
+      "path": "/srv/ai/models/VideoRebirthAI/hyperflow-h3-flash/fl2va_gguf/minimax_h3_fl2va_hyperflow_flash_14b-Q4_K_M.gguf",
+      "bytes": 9053456480,
+      "sha256": "ee251661dffdebfa4a8c2555d2967b642f0efe9f2e350830a6e5c691935e23c3"
+    },
+    "encoder": {
+      "path": "/srv/ai/models/leejet/MiniMax-H3-GGUF/qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
+      "bytes": 18218065024,
+      "sha256": "11e6efe70a57ce7f4838c47bdbd1a1c4b8ce10e2b7747f1b065990b70f4b05fc"
+    },
+    "videoVae": {
+      "path": "/srv/ai/models/Comfy-Org/MiniMax-H3/vae/minimax_h3_video_vae_fp16.safetensors",
+      "bytes": 5207808496,
+      "sha256": "7c1f131492e7eddacaac9069a61b81bdd39de5cc96561e677c5eab1cdce5e522"
+    },
+    "audioVae": {
+      "path": "/srv/ai/models/Comfy-Org/MiniMax-H3/vae/minimax_h3_audio_vae_fp32.safetensors",
+      "bytes": 605254808,
+      "sha256": "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48"
+    }
+  }
+}

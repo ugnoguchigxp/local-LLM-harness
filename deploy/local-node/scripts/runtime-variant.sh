@@ -8,17 +8,18 @@ variant="${2:-}"
 exec 9>"${LARM_MEDIA_LOCK_PATH:-/srv/ai/cache/larm-media-variant.lock}"
 flock -w "${LARM_MEDIA_LOCK_TIMEOUT_SECONDS:-10}" 9 || { echo "media control lock is busy" >&2; exit 1; }
 case "${variant}" in
+  video) service=larm-video-hyperflow.service; health=http://127.0.0.1:8120/health ;;
   music) service=larm-music-ace-step.service; health=http://127.0.0.1:8090/health ;;
   image) service=larm-image-qwen21.service; health=http://127.0.0.1:8091/health ;;
   stable-audio) service=larm-audio-stable.service; health=http://127.0.0.1:8092/health ;;
   mesh) service=larm-mesh-trellis2.service; health=http://127.0.0.1:8096/health ;;
-  *) echo "usage: $0 status|start|stop music|image|mesh|stable-audio" >&2; exit 2 ;;
+  *) echo "usage: $0 status|start|stop music|image|mesh|stable-audio|video" >&2; exit 2 ;;
 esac
 
 ready() {
   local response
   response="$(curl -fsS --max-time 3 "${health}")" || return 1
-  python3 -c 'import json,sys; v=json.load(sys.stdin); d=v.get("data",v); sys.exit(0 if ((d.get("ready") is True or d.get("loaded") is True) if sys.argv[1] in ("image", "mesh") else (v.get("status")=="ok" if sys.argv[1]=="stable-audio" else d.get("models_initialized") is True)) else 1)' "${variant}" <<<"${response}"
+  python3 -c 'import json,sys; v=json.load(sys.stdin); d=v.get("data",v); sys.exit(0 if ((d.get("ready") is True or d.get("loaded") is True) if sys.argv[1] in ("image", "mesh", "video") else (v.get("status")=="ok" if sys.argv[1]=="stable-audio" else d.get("models_initialized") is True)) else 1)' "${variant}" <<<"${response}"
 }
 
 worker_alive() {
@@ -32,6 +33,8 @@ worker_alive() {
 
 stop_worker() {
   local unit="$1" state
+  state="$(systemctl show "${unit}" --property=LoadState,MainPID --no-pager)" || return 1
+  if [[ "${state}" == *"LoadState=not-found"* && "${state}" == *"MainPID=0"* ]]; then return 0; fi
   timeout 75 systemctl stop "${unit}"
   state="$(systemctl show "${unit}" --property=ActiveState,MainPID --no-pager)"
   if ! [[ "${state}" == *"ActiveState=inactive"* || "${state}" == *"ActiveState=failed"* ]] || ! [[ "${state}" == *"MainPID=0"* ]]; then
@@ -52,7 +55,7 @@ case "${action}" in
       exit 0
     fi
     # A live peer may own an external request; never evict it here.
-    for other in larm-image-qwen21.service larm-image-flux3.service larm-music-ace-step.service larm-mesh-trellis2.service larm-audio-stable.service; do
+    for other in larm-video-hyperflow.service larm-image-qwen21.service larm-image-flux3.service larm-music-ace-step.service larm-mesh-trellis2.service larm-audio-stable.service; do
       if [[ "${other}" != "${service}" ]] && systemctl is-active --quiet "${other}"; then
         echo "another media worker is active; refusing to evict it" >&2
         exit 1
@@ -99,5 +102,5 @@ case "${action}" in
       sleep 1
     done
     ;;
-  *) echo "usage: $0 status|start|stop music|image|mesh|stable-audio" >&2; exit 2 ;;
+  *) echo "usage: $0 status|start|stop music|image|mesh|stable-audio|video" >&2; exit 2 ;;
 esac

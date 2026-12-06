@@ -1,0 +1,376 @@
+<article lang="ja">
+  <h1>Docling文書ライブラリAPI拡張</h1>
+  <p>
+    <time>2026-11-17</time
+    >更新。Markdown文書の日常管理として、削除、名前変更・移動・コピー、空フォルダーの作成・一覧・移動・コピー・削除、複数選択での移動・コピー・一括削除を提供する。これらの拡張は2026年11月7日に実装・隔離検証し、11月17日に配備資産内の実装を照合した。今回追加した最終更新日時と直下全体の日時降順ソートは実装・隔離検証済みで、本番未配備。既存の<a
+      href="./docling-files-api.html"
+      >GET/PUT契約</a
+    >と<code>larm.docling-files.v1</code>を維持する。consumerはcapabilitiesの個別機能を確認して利用する。
+  </p>
+  <section id="boundary">
+    <h2>対象と保存正本</h2>
+    <p>
+      対象は管理者が許可したnamespace内のWiki Markdown文書と論理フォルダー。現在の本番許可領域は
+      <code>eumenes</code>。既存LARM base
+      URLとBearer認証を使用し、サービス認証は
+      <code>docling-desk</code>
+      の許可が必要。APIトークンはEumenesサーバー側で保持する。任意のOSパスやコマンド、SSH、共有フォルダーを公開しない。
+    </p>
+    <p>
+      Doclingの <code>WikiFiles.load/read/stage/publish</code> と
+      <code>exclusive_write(data, "index", wait=5)</code>
+      を再利用する。照合、対象展開、確定、削除後の確認は同じロック内で行う。本文・opaque
+      recovery・未知の文書metadataを保持して移動・コピーし、改行やUnicode、相対リンクを書き換えない。移動ではIDを維持し、コピーでは別IDを使う。配備版Store.replaceの同一内容判定はpath自体を比較しないため、移動時は予約metadataのlarm_editor_location_v1にnamespace/pathを記録し、既存同期へ位置の変更を伝える。本文・recoveryと未知metadataは変更しない。SQLite・検索索引の更新、起動・ensure・renew・activity・OCR・LLMの呼出しは行わない。
+    </p>
+    <p>
+      配備版DoclingにはWikiの空フォルダーを保持する機構がない。既存の
+      <code>documents.library</code>
+      は変換済みjobを管理し、別領域を変更するため流用しない。Wikiの論理フォルダーは、同じDocling管理領域の
+      <code>content/manifests/docling-files-folders.json</code> に保存する。文書正本は従来どおり
+      <code>wiki.json</code>
+      と本文。通常のWikiFiles.publishはフォルダー情報を維持し、既存backup対象にも含まれる。フォルダーを偽の記事やSQLite行として作らない。
+    </p>
+    <p>
+      既存パスの親は一覧で自動認識する。未保存の親フォルダーIDは
+      <code>folder-</code>
+      とSHA256（UTF-8のnamespace、NUL、論理パス）の先頭32桁。新しい管理操作で親情報も保存し、以後の移動でIDを維持する。従来PUTの新規保存は、親を事前作成せず利用できる。namespace間の移動、変換済み資料・CSV目次・添付ファイルの管理、版履歴、ごみ箱・復元、権限管理の新設はこのMarkdownライブラリAPIの対象外。
+    </p>
+  </section>
+  <section id="requests">
+    <h2>要求と応答</h2>
+    <p>
+      以下のpathはLARM base URLからの相対値。JSON要求は
+      <code>Content-Type: application/json; charset=utf-8</code
+      >、Content-Encodingは省略またはidentity。全応答はJSON、Cache-Controlはno-store。ETagは引用符付きの強い値で、opaqueとしてそのまま送る。DELETEに本文やContent-Typeは不要。
+    </p>
+    <table>
+      <caption>
+        追加する操作
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">要求</th>
+          <th scope="col">条件・本文</th>
+          <th scope="col">成功応答</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">DELETE /v1/docling/documents/{id}</th>
+          <td>If-Match: 文書ETag。本文なし。</td>
+          <td>200、idとdeleted:true。</td>
+        </tr>
+        <tr>
+          <th scope="row">PATCH /v1/docling/documents/{id}</th>
+          <td>If-Match: 文書ETag。pathとtitleの一方以上。</td>
+          <td>200、既存Document形式と新ETag。本文・recovery・IDを保持。</td>
+        </tr>
+        <tr>
+          <th scope="row">POST /v1/docling/documents/{id}/copy</th>
+          <td>If-Match: コピー元文書ETag。idはコピー先のwiki-ID、pathはコピー先。</td>
+          <td>201、コピー先DocumentとETag。</td>
+        </tr>
+        <tr>
+          <th scope="row">GET /v1/docling/library?namespace=eumenes&amp;path=&amp;limit=100</th>
+          <td>namespace必須。path省略または空はroot、その他は正確な論理フォルダーパス。</td>
+          <td>200、namespace、path、etag、entries、nextCursor。</td>
+        </tr>
+        <tr>
+          <th scope="row">GET /v1/docling/folders/{id}</th>
+          <td>folder-ID。</td>
+          <td>200、FolderとETag。</td>
+        </tr>
+        <tr>
+          <th scope="row">PUT /v1/docling/folders/{id}</th>
+          <td>If-None-Match: *。本文namespace、path。クライアントがfolder-IDを事前生成。</td>
+          <td>201、FolderとETag。</td>
+        </tr>
+        <tr>
+          <th scope="row">PATCH /v1/docling/folders/{id}</th>
+          <td>If-Match: フォルダーETag。本文path。配下を含めて移動・名前変更。</td>
+          <td>200、移動後FolderとETag。配下の文書IDも保持。</td>
+        </tr>
+        <tr>
+          <th scope="row">POST /v1/docling/folders/{id}/copy</th>
+          <td>If-Match: フォルダーETag。本文id、path。配下を含めてコピー。</td>
+          <td>201、コピー先FolderとETag。</td>
+        </tr>
+        <tr>
+          <th scope="row">DELETE /v1/docling/folders/{id}?recursive=true</th>
+          <td>If-Match: フォルダーETag。本文なし。recursive省略・falseでは空だけを削除。</td>
+          <td>200、idとdeleted:true。</td>
+        </tr>
+        <tr>
+          <th scope="row">POST /v1/docling/operations</th>
+          <td>If-Match: namespace全体のlibrary ETag。本文namespace、action、items。</td>
+          <td>200、namespace、etag、items。選択全体を一括確定。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      文書IDは <code>^wiki-[a-f0-9]{32}$</code>、フォルダーIDは
+      <code>^folder-[a-f0-9]{32}$</code
+      >。新規IDはUUIDからハイフンを取り除いて作り、送信前に保持する。pathは2048 UTF-8
+      bytes以内かつ512文字以内の相対パス。絶対パス、空・ドット・ドットドット要素、バックスラッシュ、制御文字、前後の余白を拒否する。文書はmdまたはmarkdownの拡張子が必要。
+    </p>
+    <pre><code>DELETE /v1/docling/documents/wiki-11111111111111111111111111111111
+Authorization: Bearer &lt;既存LARM_API_TOKEN&gt;
+If-Match: "&lt;一覧またはGETで取得した64桁ETag&gt;"
+
+HTTP/1.1 200 OK
+{"id":"wiki-11111111111111111111111111111111","deleted":true}</code></pre>
+    <p>
+      Documentは従来のid、namespace、path、title、etag、markdownSha256、recoverySha256、contentDigest、markdown、recovery。Folderはid、namespace、path、name、etag、documentCount、folderCount、hasUnsupportedEntries。FolderのETagは配下の文書内容・管理情報・子フォルダーも含む。library
+      ETagは当該namespaceの全管理情報を含み、別namespaceの変更には依存しない。
+    </p>
+    <p>
+      libraryのentriesは直下の文書とフォルダーを、それぞれ
+      <code>kind: "document"</code> と
+      <code>kind: "folder"</code>
+      を付けて返す。文書は本文・recoveryを含まないSummary。sort省略時はID昇順、limitは1〜100、cursorには前頁のnextCursorをそのまま渡す。ページ間で固定されたsnapshotではない。取得中にetagが変わった場合は一覧を更新してから一括操作を判断する。rootそのものは移動・削除対象にしない。
+    </p>
+  </section>
+  <section id="updated-at-sort">
+    <h2>最終更新日時とフォルダー全体の並べ替え</h2>
+    <p>
+      <time>2026-11-17</time
+      >の追加実装。文書一覧・文書取得・保存応答と、階層一覧の文書行・フォルダー行、フォルダー取得応答は、信頼できる保存済み日時がある場合にupdatedAtを返す。形式はタイムゾーン付きISO
+      8601文字列で、実装はUTCのZ、例は2026-11-17T03:00:00.000000Z。欠落・不正・非有限・非正の時刻は省略し、nullや空文字列、GET時刻、ファイルmtime、配備時刻で代用しない。既存文書のnative
+      updatedはUnix秒として変換する。既存フォルダーや自動認識した親に確定日時がなければ省略し、初回GETで永続化しない。
+    </p>
+    <p>
+      文書の作成・本文やrecoveryの保存・title変更・名前変更・移動・コピーでは、その確定処理のupdatedを文書正本へ保存する。同じ内容のPUT保存も対象。フォルダーの作成・名前変更・移動・コピーに加え、配下の文書・子フォルダーの作成・保存・名前変更・移動・コピー・削除で、自身と影響する全祖先のupdatedを保存する。移動は元と先の祖先を更新し、フォルダー移動・コピーは配下の移動先・コピー先項目も更新する。コピー元と無関係なフォルダーは更新しない。削除した項目の日時は返さず、残る親を更新する。この方針はLARM文書APIの確定処理に適用し、Docling本体など他writerによる変更日時を推定しない。
+    </p>
+    <p>
+      文書PUTもフォルダーカタログと同じ原子的manifest-directory
+      exchangeで公開し、日時だけが先に確定する隙間を作らない。条件不成立や切替前の失敗では旧日時を保ち、切替後の応答喪失ではGETで確定済み日時を照合できる。GETは日時とETagを変更しない。
+    </p>
+    <pre><code>GET /v1/docling/library?namespace=eumenes&amp;path=notes&amp;sort=updated-desc&amp;limit=100</code></pre>
+    <p>
+      sortはid-ascまたはupdated-desc。省略時は従来のID昇順id-asc。updated-descはフォルダー直下全体の文書とフォルダーを混在でupdatedAt降順に並べ、同じ日時はID昇順、日時なしは末尾のID昇順にしてからページ分割する。フォルダー優先の並べ替えはしない。不明なsortや空文字列は400
+      invalid_sort。
+    </p>
+    <p>
+      nextCursorは従来と同じ最終行IDまたはnull。次ページにはnamespace・path・sortを維持し、nextCursorをcursorへそのまま渡す。updated-descでは全体のソート済み一覧でcursorのIDを探し、その直後から返す。IDの大小で範囲を絞らない。直下にないcursorは400
+      invalid_cursor。取得中に一覧が変化しなければ同日時・日時なしでも重複や欠落なく列挙できる。ページ間のsnapshotは固定しないため、etag変化やinvalid_cursorでは最初から読み直す。
+    </p>
+    <p>
+      認証付きGET
+      /v1/docling/capabilitiesのupdatedAtがtrue、かつlibrarySort配列にupdated-descが含まれることを対応判定に使う。contractVersionはlarm.docling-files.v1を維持し、versionだけで新機能対応を判断しない。新版はupdatedAt:trueとlibrarySort:[id-asc,
+      updated-desc]を広告する。consumerは旧capabilitiesでこれらが欠落していても接続を拒否せず、既存の表示へ戻す。updatedAt:trueでも個々の既存項目の日時は省略し得る。
+    </p>
+    <h3>2026年11月17日の検証対象</h3>
+    <p>
+      基点sourceと確認した配備releaseは0b89a00331f21ae5a39a95f646180db8b2fdd1f5、release
+      manifestのconfigRevisionは745b8555745d3284bfd8394d2c458b1322fa0306840030bf3f04db9e2d0bf2ba。Docling
+      releaseは0def63e62fb824f1162fbee447fab8b0fbb282db7a24692b0363c0acd951804a、既存file API
+      bundleは6dccefe31aeaf6017289f226fa3d8d6d113cd65870c3945b8c11e7f85c27cee2。今回の変更は専用作業ツリーの未配備sourceであり、稼働版の機能広告や本番保存受入とは区別する。
+    </p>
+    <p>
+      配備版Python
+      3.12・WikiFiles・共有lockを使った隔離データで、247直下項目、同日時180項目、より新しい40項目、日時なし27項目を検証。limit
+      1・7・100で期待した全順序に一致し、100件では100・100・47の3ページ、247個の異なるIDが欠落なく揃った。HTTP→LARM
+      route→Unix
+      socket→実WikiFilesでも同じ順序と先頭ページ、旧既定ID順、日時なし末尾を確認。全GET前後でwiki.jsonとフォルダーカタログのbytesが一致した。保存・title変更・文書とフォルダーの移動・コピー・削除、全祖先への反映、同内容PUT、旧データの省略、切替前障害・競合時の日時保持も検証済み。本番の利用者文書には検証書込みを行わない。
+    </p>
+    <p>
+      検証結果はbun run
+      check、docs:check:fixが成功、専用TypeScript試験8件（HTTP統合を含む）と配備版Pythonによる回帰試験40件が成功。通常の全体checkは配備Python未指定の統合試験をskipするため、専用試験を配備Python
+      3.12・site-packages指定で別途実行した。verify-index.pyも隔離データで成功し、保存・文書とフォルダーの移動・コピー・削除後の既存Store同期と全文検索chunkを確認した。これらのために本番Doclingを起動しない。概念Pageとモデル・Profile一覧Pageの文書サービス行にも、追加契約と未配備の区別を同期した。
+    </p>
+  </section>
+  <section id="batch">
+    <h2>一括操作とコピー</h2>
+    <pre><code>{
+  "namespace": "eumenes",
+  "action": "delete",
+  "items": [
+    {"kind":"document","id":"wiki-11111111111111111111111111111111"},
+    {"kind":"folder","id":"folder-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+  ]
+}</code></pre>
+    <p>
+      actionはmove、copy、delete。moveの各itemはkind、id、移動先path。copyはさらにクライアント生成のnewIdが必須。deleteはkind、idのみで、選択したフォルダーの配下も含む。選択した親に含まれる子を重ねて選択した場合、deleteは重複を除去し、move/copyは曖昧な指定として400を返す。要求の順番による逐次操作や、失敗項目だけを除外した部分成功にはしない。
+    </p>
+    <p>
+      削除結果のitemsはkind、id、deleted:true。移動・コピー結果のitemsはkind、id、sourceId、ids。idsは元IDから確定後IDへの対応表で、移動時は同じIDを返す。バッチ全体のetagは確定後のnamespace
+      library ETag。
+    </p>
+    <p>
+      既存の移動先を上書きせず409 path_exists。自分自身や配下へのフォルダー移動・コピーは409
+      invalid_destination。コピー先IDが存在する場合は412。フォルダーコピーの子IDは、元IDのprefix（wiki-またはfolder-）に、ASCIIの
+      <code>newRootId + "\n" + sourceId</code>
+      のSHA256先頭32桁を付ける。コピー先rootだけは要求したIDそのもの。新しいIDを事前に確定でき、応答喪失後も同じコピー先を読んで照合できる。
+    </p>
+    <p>
+      非Markdownの既存記事や削除済みの既存tombstoneが配下にあれば、hasUnsupportedEntriesをtrueとし、フォルダー操作は409
+      unsupported_itemsで全体を拒否する。文書単体の操作は別記事を変更しない。選択外の文書・metadata・他のmanifestを保持する。
+    </p>
+  </section>
+  <section id="publication">
+    <h2>確定・障害回復・削除の範囲</h2>
+    <p>
+      本文は既存WikiFilesでstageし、ファイルとディレクトリーをfsyncする。管理操作では既存manifestsを同じcontent領域内の一時ディレクトリーへ複製し、WikiFiles.publishでwiki.jsonを生成、フォルダー情報と削除対象keyの回復情報を一緒に書く。すべてをfsyncした後、Linuxのrenameat2
+      RENAME_EXCHANGEでmanifestsディレクトリーを原子的に切り替える。別manifestの未知情報を捨てず、フォルダーと文書が別々に確定する隙間を作らない。atomic
+      exchangeに対応しない配備先では成功させない。
+    </p>
+    <p>
+      削除では文書recordとそこにあるrecoveryを正本manifestから除き、他のrecordが参照しない現在の本文ファイルをunlinkし、親ディレクトリーをfsyncして不存在を確認する。本文keyを他の文書が共有する場合は、その文書のために実体を残す。置換された一時manifestも削除する。読戻し・耐久化・cleanupが終わってから200を返す。
+    </p>
+    <p>
+      中断が切替前なら旧状態、切替後なら新状態。切替後の実体削除失敗や中断は成功応答にせず、次のAPI要求で同じ共有ロック内から確定済みのcleanupを完了させる。復旧時にも、観測したmanifests切替の親ディレクトリーをfsyncしてから本文を除去し、電源断時の切戻りが必要とする本文を先に消さない。利用者の削除要求やコピー要求を自動再実行するものではない。回復情報は処理後に除去し、操作履歴を提供しない。
+    </p>
+    <p>
+      削除は現在の文書正本からの除去である。Docling既存の未参照旧revision、外部backup、既存SQLite内の派生データの安全消去は行わない。次回の通常Store.sync_wikiはmanifestに存在しない文書をdeletedとして扱い、検索chunkを除外する。LARM自身が派生索引を直接変更することはない。
+    </p>
+  </section>
+  <section id="errors">
+    <h2>エラーと結果不明</h2>
+    <p>
+      既存の
+      <code>{"error":{"code":"..."}}</code>
+      形式を使用し、内部パス・本文・秘密を返さない。If-Matchは引用符付きの正確なstrong
+      ETagが必須。欠落・weak・wildcard・複数値・If-None-Matchとの同時指定は428
+      precondition_required。作成のPUTはIf-None-Match:*だけを受け付ける。
+    </p>
+    <table>
+      <caption>
+        主な失敗応答
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">HTTP</th>
+          <th scope="col">codeと意味</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">400</th>
+          <td>
+            invalid_input、invalid_id、invalid_document_id、invalid_folder_id、invalid_path、body_not_allowed、overlapping_selectionなど。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">401 / 403</th>
+          <td>
+            unauthorized /
+            service_not_allowed、namespace_not_allowed。削除・新しい管理操作は既知の領域外IDを403として区別する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">404</th>
+          <td>追加APIではnot_found。既存の文書GET/PUTはdocument_not_foundの契約を維持する。</td>
+        </tr>
+        <tr>
+          <th scope="row">409</th>
+          <td>
+            path_exists、invalid_destination、folder_not_empty、unsupported_items。既存の保存先を上書きしない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">412 / 428</th>
+          <td>etag_mismatch / precondition_required。最新ETagへ差し替えた自動再送をしない。</td>
+        </tr>
+        <tr>
+          <th scope="row">413 / 415</th>
+          <td>
+            operation_too_large、content_too_large、body_too_large /
+            json_required、identity_encoding_required。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">503</th>
+          <td>
+            delete_outcome_unknown、operation_outcome_unknown、save_outcome_unknown、storage_unavailable、deployment_configuration_changed、docling_files_disabledなど。5xxは保存・削除が確定している可能性がある。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      EumenesはDELETE・PATCH・copy・batchの自動再送をしない。通信断、タイムアウト、5xxでは要求snapshot、ID、元ETag、コピー先ID、期待したpath/title/digestを保持する。文書またはフォルダーをGETして現在状態を確認し、必要ならlibraryも再取得する。GET404は現在の不存在を示し、特定の削除要求が成功した履歴の証明にはしない。元要求の処理が継続中の場合もあるため、確認は回数を制限して再読取りする。後続の別編集者による更新と区別できない場合は、未確定・競合として利用者へ返す。
+    </p>
+    <p>
+      既存PUTの本文・recoveryは従来どおりcontentDigestで照合する。移動では同じIDと期待path/title、コピーでは事前確定したコピー先IDと本文・recoveryのdigestを照合する。既存ETagと再取得した最新ETagを黙って置き換えて処理を再送しない。
+    </p>
+  </section>
+  <section id="capabilities">
+    <h2>発見情報と容量</h2>
+    <pre><code>{
+  "contractVersion": "larm.docling-files.v1",
+  "basePath": "/v1/docling/documents",
+  "requiresDocling": false,
+  "methods": ["GET", "PUT", "PATCH", "POST", "DELETE"],
+  "create": "PUT with If-None-Match: * and a client-generated wiki-&lt;uuid hex&gt; ID",
+  "update": "PUT with the exact If-Match ETag",
+  "recovery": "opaque UTF-8 string",
+  "maxRequestBytes": 20971520,
+  "maxMarkdownBytes": 8388608,
+  "maxRecoveryBytes": 8388608,
+  "maxPageSize": 100,
+  "contentDigest": "sha256(ascii(markdownSha256 + LF + recoverySha256))",
+  "delete": "DELETE with the exact strong If-Match ETag; no body; no automatic retries",
+  "libraryPath": "/v1/docling/library",
+  "foldersPath": "/v1/docling/folders",
+  "operationsPath": "/v1/docling/operations",
+  "libraryOperations": ["rename", "move", "copy", "delete", "recursive-delete"],
+  "maxBatchItems": 100,
+  "maxAffectedItems": 500,
+  "maxCopyBytes": 20971520,
+  "folderCopyIds": "Descendant ID prefix + first 32 hex of sha256(ascii(newRootId + LF + sourceId))",
+  "updatedAt": true,
+  "librarySort": ["id-asc", "updated-desc"]
+}</code></pre>
+    <p>
+      一括選択100件、フォルダー配下を展開した文書・フォルダーの合計500件、コピーするMarkdownとrecoveryの合計20
+      MiB。要求JSON全体20 MiB、Markdownとrecoveryは各8 MiB。タイトル4096 UTF-8 bytes、namespace256
+      bytes。ロック待機5秒、private
+      HTTP呼出し30秒。超過時は分割を利用者側で判断し、API側で勝手に複数確定へ分割しない。
+    </p>
+  </section>
+  <section id="acceptance">
+    <h2>検証と配備順</h2>
+    <p>
+      実装基点は現在の本番LARM source
+      <code>cc4876c25c8d8a88e09c4a1c52e7a44303e2abd6</code>。拡張sourceは分離branch
+      <code>codex/docling-document-delete</code>。実配備Docling releaseは
+      <code>0def63e62fb824f1162fbee447fab8b0fbb282db7a24692b0363c0acd951804a</code
+      >。試験ではこの版のPython・WikiFiles・共通ロックを使用し、一時データだけを変更する。既存利用者文書は削除しない。
+    </p>
+    <p>
+      bun run
+      checkとdocs:check:fixが成功。実配備Pythonによる固定試験35件とHTTP統合を含むTypeScript専用試験9件が成功。固定試験は作成→GET→条件付きDELETE→GET404、現在本文とrecoveryの除去、別文書・未知metadata・他manifestの保持、401/403/400/428/412、保存とのプロセス競合、folder/library
+      ETagの配下変更検出、移動時ID保持、CRLF・日本語・opaque
+      recoveryのコピー一致、空フォルダーの永続化、再帰・一括削除、衝突・循環・上限、切替前後のSIGKILL、本文fsync失敗、cleanup
+      fsync失敗、削除応答喪失とGET照合を含む。
+    </p>
+    <p>
+      停止中の試験はHTTP→LARM route→private Unix
+      socket→実WikiFilesで行い、SQLite非作成・子process非起動を確認する。これとは分離して検証用の通常Doclingアプリを初期化し、次回起動時に削除文書のsource・chunkが除外され、コピー文書と空フォルダーが残ることを確認する。実機の本番Doclingサービスは起動せず、前後ともinactive/dead、MainPID=0。verify-index.pyによる既存Storeの移動・コピー・削除同期とchunk除外、verify-application.pyによる通常アプリの次回起動での削除反映・コピー文書保持・空フォルダー保持が成功。通常アプリ試験は独立した一時データで行い、OCR・LLMは要求しない。
+    </p>
+    <p>
+      本番LARM releaseは <code>cc4876c25c8d8a88e09c4a1c52e7a44303e2abd6</code>、Agent catalog revisionは
+      <code>73bfa004e4f37de8a989a756b5464a99b3d8143f13d907fb6e9364a2de74debf</code>、Docling Local Service catalog revisionは
+      <code>0e329df542be3f56537b9623af5203a1a557385105c0e02b80a7c3c2e6e73097</code>
+      の既存配備記録を保持する。新APIは本番未配備で、本番HTTP削除・本番保存先のatomic
+      exchange・Eumenes画面からの削除受入は未実施。
+    </p>
+    <ol>
+      <li>
+        Eumenesがmethodsの追加値とcapabilitiesの追加項目を受け入れ、必要な操作と結果不明の処理に対応する。
+      </li>
+      <li>
+        確定sourceから通常のreleaseと新file
+        bundleを準備し、配備承認を得る。稼働設定から保存先を取得し、古い配備先・bundle
+        digestを使い回さない。
+      </li>
+      <li>
+        Docling停止中に新worker
+        bundleを先に配備する。旧daemonのGET/PUTを維持したまま、次に新daemonを配備して拡張capabilitiesとOpenAPIを広告する。既存installerのreviewと明示digest付きapplyを使い、unit・process
+        descriptor・binding・Service登録を整合させる。
+      </li>
+      <li>
+        検証専用文書・フォルダーで停止中の本番受入を実施する。通常起動後の本番索引同期は別の受入として実施・記録する。
+      </li>
+    </ol>
+  </section>
+</article>

@@ -2,7 +2,9 @@
 """Install the file-only worker and retire old Wiki ingress. Default: review only.
 
 Read storage and runtimes from effective deployed units, never repository defaults.
-Requires the updated LARM daemon release to have been deployed before --apply.
+Requires the existing resident GET/PUT daemon integration before --apply.
+For library extensions, update the consumer and this worker before deploying
+the daemon release that advertises the new methods.
 Does not start/stop Docling or alter its SQLite, documents or search indexes.
 """
 import argparse
@@ -26,7 +28,7 @@ WORKER = "larm-docling-files.service"
 CONFIG = Path("/etc/larm-local-services/docling-desk")
 PROCESS = Path("/etc/larm-local-services/process/docling-desk.json")
 SOCKET = "/run/larm-docling-files/files.sock"
-ASSETS = {"worker.py", "gateway.js", "docling_lifecycle.py"}
+ASSETS = {"worker.py", "file_catalog.py", "file_library.py", "gateway.js", "docling_lifecycle.py"}
 
 
 def canonical(value):

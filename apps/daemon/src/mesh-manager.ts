@@ -15,6 +15,7 @@ const terminal = (job: MeshJob) => ["completed", "failed", "cancelled"].includes
 const uuid = () => randomUUID().replaceAll("-", "");
 const reservation = 300 * 1024 ** 2;
 export class MeshManager {
+  get busy() { return [...this.records.values()].some(r => !terminal(r.job)); }
   private records = new Map<string, Record>();
   private keys = new Map<string, Record>();
   private listeners = new Map<string, Set<(job: MeshJob) => void>>();

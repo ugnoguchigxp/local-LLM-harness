@@ -241,4 +241,19 @@ bun run test:svg</code></pre>
       tokens到達だけではfinish_reasonも成功応答も判定できない。四角と円だけのSVGが大仏入力に対応したかも、クライアント側の入力・応答の参照を取得して確認する必要がある。
     </p>
   </section>
+  <section id="deployment-plan">
+    <h2>commit済み変更の配備と既存機能の保持</h2>
+    <p>
+      利用者から2026年12月6日に配備を明示依頼された。source commit
+      347827e635ae8034d4fc5d44ae4465511839888fと稼働release
+      544161a336829dc27dc0656d048428233b678649は分岐していた。
+      source単独では配備済みの動画APIとDoclingライブラリ管理を失うため、稼働releaseをsourceへ統合して保持する。
+      実行時の差分は、画像ベクトル化の400エラーをinvalid_image_vectorization_requestへ訂正することと、起動確認用画像を専用定義へ移すこと。
+      モデル重み・生成条件・SVG後処理・円の補正処理には変更がない。配備だけで円の変形が改善したとは扱わない。
+      既存Profile設定とllama-swap設定は稼働releaseから保持する。非特権の署名付きbuilderでinstall・audit・check・coverage・production
+      auditを通し、固定root activatorへ引き渡す。 配備後はhealthのreleaseとcatalog
+      revision、公開API契約、ベクトル化claimと推論、既存動画・Docling APIの保持を検証する。
+      配備結果と証跡は/srv/ai/experiments/larm-api-deploy-20261206へ保存する。配備完了の記録は実機検証後に追記する。
+    </p>
+  </section>
 </article>

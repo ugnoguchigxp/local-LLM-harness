@@ -20,6 +20,8 @@ import type { ImageArtifactManager } from "./image-artifact-manager";
 import type { ImageGenerationProvider } from "./image-generation-provider";
 
 export type AppDeps = {
+  videoManager?: import("./video-manager").VideoManager;
+  onDemandExecution?: import("@larm/core").OnDemandExecution;
   doclingFiles?: import("@larm/backends").DoclingFiles;
   computeManager?: import("./compute/manager").ComputeManager;
   computePublicOrigin?: string;

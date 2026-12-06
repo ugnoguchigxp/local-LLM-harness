@@ -1,5 +1,9 @@
+import { videoGenerationRequestSchema, videoJobSchema, videoArtifactSchema, videoListSchema } from "./video";
 import { imageImportReceiptSchema } from "./image-import";
-import { doclingDocumentSchema, doclingDocumentListSchema, doclingDocumentWriteSchema, doclingFileCapabilitySchema } from "./docling-documents";
+import { doclingDocumentSchema, doclingDocumentListSchema, doclingDocumentWriteSchema, doclingFileCapabilitySchema,
+  doclingDocumentPatchSchema, doclingDocumentCopySchema, doclingFolderCreateSchema, doclingFolderPatchSchema,
+  doclingFolderCopySchema, doclingFolderSchema, doclingDeletedSchema, doclingLibrarySchema,
+  doclingOperationSchema, doclingOperationResultSchema } from "./docling-documents";
 import { meshRetryRequestSchema, meshAssetSchema, meshAssetListSchema, meshGenerationRequestSchema, meshJobSchema, meshAssetPatchSchema } from "./mesh";
 import { decisionDatasetSchema, decisionTrainingJobSchema, decisionTrainingRequestSchema, decisionAdapterDetailSchema } from "./decision-general";
 import { chatInputContractSchema, chatInputTokenCountSchema } from "./chat-input";
@@ -233,6 +237,7 @@ function jsonSchema(schema: z.ZodType): Record<string, unknown> {
 export function createOpenApiDocument(version: string): Record<string, unknown> {
   const meshJson = (schema: z.ZodType) => z.toJSONSchema(schema, { io: "input" });
   const schemas = {
+    VideoGenerationRequest: jsonSchema(videoGenerationRequestSchema), VideoJob: jsonSchema(videoJobSchema), VideoArtifact: jsonSchema(videoArtifactSchema), VideoList: jsonSchema(videoListSchema),
     MeshAsset: meshJson(meshAssetSchema), MeshAssetList: meshJson(meshAssetListSchema),
     AdmissionDrainRequest: { type: "object", additionalProperties: false },
     AdmissionDrainResponse: { type: "object", additionalProperties: false, required: ["state", "activeRequests"], properties: {
@@ -244,6 +249,11 @@ export function createOpenApiDocument(version: string): Record<string, unknown> 
     DoclingDocument: jsonSchema(doclingDocumentSchema),
     DoclingDocumentList: jsonSchema(doclingDocumentListSchema),
     DoclingDocumentWrite: jsonSchema(doclingDocumentWriteSchema),
+    DoclingDocumentPatch: jsonSchema(doclingDocumentPatchSchema), DoclingDocumentCopy: jsonSchema(doclingDocumentCopySchema),
+    DoclingFolderCreate: jsonSchema(doclingFolderCreateSchema), DoclingFolderPatch: jsonSchema(doclingFolderPatchSchema),
+    DoclingFolderCopy: jsonSchema(doclingFolderCopySchema), DoclingFolder: jsonSchema(doclingFolderSchema),
+    DoclingDeleted: jsonSchema(doclingDeletedSchema), DoclingLibrary: jsonSchema(doclingLibrarySchema),
+    DoclingOperation: jsonSchema(doclingOperationSchema), DoclingOperationResult: jsonSchema(doclingOperationResultSchema),
     LocalServiceStatus: jsonSchema(localServiceStatusSchema),
     LocalServiceLease: jsonSchema(localServiceLeaseSchema),
     LocalServiceLeaseRequest: jsonSchema(localServiceLeaseRequestSchema),

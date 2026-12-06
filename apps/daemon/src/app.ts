@@ -1,4 +1,7 @@
 import { registerMeshRoutes } from "./routes/mesh";
+import { registerVideoRoutes } from "./routes/videos";
+import { onDemandPolicy } from "./on-demand-policy";
+import { OnDemandBusyError } from "@larm/core";
 import { LlamaPromptRetention } from "@larm/backends";
 import { DecisionManager, DecisionError } from "./decision-manager";
 import { openDecisionSession } from "./decision-connection";
@@ -155,6 +158,7 @@ export function createAppComponents(deps: AppDeps) {
   let lastObservedActivityState: ServiceActivityState | undefined;
 
   app.onError((err, c) => {
+    if (err instanceof OnDemandBusyError) { c.header("retry-after", "5"); return c.json(errorBody(err.code, err.message), 409); }
     if (err instanceof ComputeError) {
       if (err.status === 429 || err.status === 503) c.header("retry-after", "5");
       return c.json(errorBody(err.code, err.message), err.status);
@@ -182,6 +186,7 @@ export function createAppComponents(deps: AppDeps) {
   }));
   if (deps.observability) app.use("*", deps.observability.middleware());
   app.use("*", createAppRequestPolicy(deps, identity));
+  if (deps.onDemandExecution) app.use("*", onDemandPolicy(deps.onDemandExecution));
 
   // Pause new mutations before replacing backend configuration. Requests which
   // already passed this boundary finish normally, including queued inference.
@@ -332,6 +337,8 @@ export function createAppComponents(deps: AppDeps) {
   const decisionManager = deps.decisionDataRoot && deps.apiToken
     ? new DecisionManager(deps.decisionDataRoot, onPhase => openDecisionSession(app, deps.apiToken!, onPhase))
     : undefined;
+  deps.onDemandExecution?.addBusyCheck(() => decisionManager?.busy ?? false);
+  registerVideoRoutes(app, deps.videoManager);
   registerDecisionRoutes(app, { manager: decisionManager, apiToken: deps.apiToken });
   const handleGateway = createGatewayHandler({
     decisionManager,
