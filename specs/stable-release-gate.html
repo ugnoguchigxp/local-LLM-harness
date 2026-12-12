@@ -35,6 +35,17 @@
         </td>
       </tr>
       <tr>
+        <th scope="row">対応環境での追加試験</th>
+        <td>
+          <code>bun run check:environment</code> と release receipt の
+          <code>environmentChecks</code>
+        </td>
+        <td>
+          CPU実行系10件とDocling連携1件の実行結果を保存する。設定が揃う環境での失敗は候補の失敗として扱う。
+          設定のない環境では、必要な環境変数と未実施件数を記録する。
+        </td>
+      </tr>
+      <tr>
         <th scope="row">Transactional release</th>
         <td>
           初回、再実行、upgrade、失敗、identity rollback、review済みretention、pointer回復の隔離test

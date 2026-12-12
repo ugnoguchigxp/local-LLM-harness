@@ -88,6 +88,22 @@ test("cancellation keeps exclusion until worker shutdown, then allows the next r
   } finally { stop.resolve(); await f.close(); }
 });
 
+test("cancel committed during worker shutdown wins over the provisional video result", async () => {
+  const stopping = pause();
+  const f = await fixture({ stop: () => stopping.promise });
+  try {
+    const job = await f.manager.create({ prompt: "cancel while stopping" }, randomUUID());
+    await until(() => f.calls.includes("stop:video"));
+    const cancelling = f.manager.cancel(job.jobId);
+    const record = join(f.root, "jobs", job.jobId, "record.json");
+    await until(async () => (await Bun.file(record).json()).cancelRequested === true);
+    stopping.resolve();
+    expect((await cancelling)?.status).toBe("cancelled");
+    expect(f.manager.artifact(job.jobId, "content")).toBeUndefined();
+    expect(await Bun.file(join(f.root, "jobs", job.jobId, "metadata.json")).exists()).toBe(false);
+  } finally { stopping.resolve(); await f.close(); }
+});
+
 test("silent video worker uses the job deadline and still stops on timeout", async () => {
   let observed = false;
   const f = await fixture({ timeoutMs: 40, fetch: (signal, init) => {
@@ -145,6 +161,65 @@ test("restart fails interrupted jobs without replaying inference", async () => {
     expect((await f.manager.create(request, key)).jobId).toBe(id); expect(f.calls).toEqual([]);
   } finally { await f.close(); }
 });
+
+test("restart preserves saved videos beside incomplete journals and finishes deleted file cleanup", async () => {
+  const f = await fixture();
+  const key = randomUUID(), deletedKey = randomUUID();
+  let reopened: VideoManager | undefined;
+  try {
+    const saved = await f.manager.create({ prompt: "keep" }, key);
+    await until(() => !f.execution.snapshot().exclusive);
+    const deleted = await f.manager.create({ prompt: "remove" }, deletedKey);
+    await until(() => !f.execution.snapshot().exclusive);
+    await f.manager.delete(deleted.jobId);
+    await f.manager.close();
+    const dir = join(f.root, "jobs", deleted.jobId);
+    await writeFile(join(dir, "output.webm"), f.data);
+    await writeFile(join(dir, "metadata.json"), "{}");
+    await mkdir(join(f.root, "jobs", `video_${"a".repeat(32)}`));
+    reopened = new VideoManager({ root: f.root, endpoint: "http://127.0.0.1", variants: f.variants, execution: f.execution });
+    await reopened.initialize();
+    expect(reopened.list().videos.map(video => video.id)).toEqual([saved.jobId]);
+    expect((await reopened.create({ prompt: "remove" }, deletedKey)).error?.code).toBe("deleted");
+    expect(await Bun.file(join(dir, "output.webm")).exists()).toBe(false);
+    expect(await Bun.file(join(dir, "metadata.json")).exists()).toBe(false);
+    expect(f.calls.filter(call => call === "start:video")).toHaveLength(2);
+  } finally { await reopened?.close(); await f.close(); }
+});
+
+test("a thousand deleted video receipts preserve replay without filling storage admission", async () => {
+  const f = await fixture();
+  let reopened: VideoManager | undefined;
+  const key = randomUUID();
+  try {
+    const job = await f.manager.create({ prompt: "deleted source" }, key);
+    await until(() => !f.execution.snapshot().exclusive);
+    await f.manager.delete(job.jobId);
+    await f.manager.close();
+    const template = await Bun.file(join(f.root, "jobs", job.jobId, "record.json")).json();
+    for (let start = 0; start < 999; start += 50) {
+      const count = Math.min(50, 999 - start);
+      await Promise.all(Array.from({ length: count }, async (_, offset) => {
+        const id = `video_${(start + offset).toString(16).padStart(32, "0")}`;
+        const directory = join(f.root, "jobs", id);
+        await mkdir(directory);
+        await writeFile(join(directory, "record.json"), JSON.stringify({
+          ...template, key: randomUUID(), job: {
+            ...template.job, jobId: id, statusUrl: `/v1/videos/generations/${id}`, eventsUrl: `/v1/videos/generations/${id}/events`,
+          },
+        }));
+      }));
+    }
+    reopened = new VideoManager({
+      root: f.root, endpoint: "http://127.0.0.1", variants: f.variants, execution: f.execution,
+      fetchImpl: (async (_input: unknown, _init?: RequestInit) => new Response(null, { status: 503 })) as typeof fetch,
+    });
+    await reopened.initialize();
+    expect(reopened.list().videos).toEqual([]);
+    expect((await reopened.create({ prompt: "deleted source" }, key)).jobId).toBe(job.jobId);
+    expect((await reopened.create({ prompt: "new demand" }, randomUUID())).status).toBe("queued");
+  } finally { await reopened?.close(); await f.close(); }
+}, 20_000);
 
 test("restart preserves cancellation intent after an unconfirmed stop", async () => {
   const f = await fixture();

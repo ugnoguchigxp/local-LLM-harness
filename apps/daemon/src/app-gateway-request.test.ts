@@ -14,7 +14,7 @@ const defaults = {
   maxBodyBytes: 1024 * 1024,
 };
 
-test("gateway body preparation normalizes chat and serializes the exact forwarded request", async () => {
+test("gateway body preparation preserves chat until runtime resolution", async () => {
   const result = await prepareGatewayRequestBody({
     ...defaults,
     protocol: "openai.chat-completions.v1",
@@ -30,9 +30,8 @@ test("gateway body preparation normalizes chat and serializes the exact forwarde
   expect(result.body.chatRequest).toMatchObject({
     model: "qwen3.8",
     stream: true,
-    chat_template_kwargs: { enable_thinking: false },
-    grammar: 'root ::= "ready"',
   });
+  expect(result.body.chatRequest).not.toHaveProperty("grammar");
   expect(result.body.chatResponseFormat).toBe("sse");
   expect(new TextDecoder().decode(result.body.chatRequestBytes)).toBe(JSON.stringify(result.body.chatRequest));
 });

@@ -24,7 +24,7 @@ const missing = (runtimeId: string): RuntimeHealth => ({
 });
 
 export class RoutingBackend implements RuntimeBackend {
-  private readonly instanceRoutes = new Map<string, RuntimeBackend>();
+  private readonly instanceRoutes = new Map<string, { backend: RuntimeBackend; runtimeId: string }>();
 
   constructor(private readonly routes: Map<string, RuntimeBackend>) {}
 
@@ -82,7 +82,7 @@ export class RoutingBackend implements RuntimeBackend {
     const nested = await Promise.all(unique.map((backend) => backend.listInstances?.() ?? []));
     for (let index = 0; index < unique.length; index += 1) {
       for (const instance of nested[index] ?? []) {
-        this.instanceRoutes.set(instance.id, unique[index]!);
+        this.instanceRoutes.set(instance.id, { backend: unique[index]!, runtimeId: instance.runtimeId });
       }
     }
     return nested.flat();
@@ -98,12 +98,15 @@ export class RoutingBackend implements RuntimeBackend {
       throw new LifecycleError("start_failed", `runtime ${revision.runtimeId} has no instance backend`);
     }
     const instance = await backend.ensureInstance(revision, runtime, signal);
-    this.instanceRoutes.set(instance.id, backend);
+    for (const [id, route] of this.instanceRoutes) {
+      if (id !== instance.id && route.runtimeId === runtime.id) this.instanceRoutes.delete(id);
+    }
+    this.instanceRoutes.set(instance.id, { backend, runtimeId: runtime.id });
     return instance;
   }
 
   async healthInstance(instanceId: string): Promise<ProviderInstanceHealth> {
-    const backend = this.instanceRoutes.get(instanceId);
+    const backend = this.instanceRoutes.get(instanceId)?.backend;
     if (!backend?.healthInstance) {
       throw new LifecycleError("access_denied", `provider instance ${instanceId} is unknown`);
     }
@@ -111,7 +114,7 @@ export class RoutingBackend implements RuntimeBackend {
   }
 
   async drainInstance(instanceId: string, signal?: AbortSignal): Promise<void> {
-    const backend = this.instanceRoutes.get(instanceId);
+    const backend = this.instanceRoutes.get(instanceId)?.backend;
     if (!backend?.drainInstance) {
       throw new LifecycleError("access_denied", `provider instance ${instanceId} is unknown`);
     }
@@ -119,7 +122,7 @@ export class RoutingBackend implements RuntimeBackend {
   }
 
   async stopInstance(instanceId: string): Promise<void> {
-    const backend = this.instanceRoutes.get(instanceId);
+    const backend = this.instanceRoutes.get(instanceId)?.backend;
     if (!backend?.stopInstance) return;
     await backend.stopInstance(instanceId);
     this.instanceRoutes.delete(instanceId);

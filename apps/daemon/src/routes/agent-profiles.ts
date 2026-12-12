@@ -40,17 +40,19 @@ export function registerAgentProfileRoutes(
     if (feature instanceof Response) return feature;
     const searchParams = new URL(c.req.url).searchParams;
     const requestedProfiles = searchParams.getAll("profile");
+    const context = searchParams.getAll("contextCapacity");
     if (
-      [...searchParams].some(([name]) => name !== "profile")
+      [...searchParams].some(([name]) => name !== "profile" && name !== "contextCapacity")
       || requestedProfiles.length > 1
+      || context.length > 1 || (context.length === 1 && context[0] !== "true")
       || (requestedProfiles.length === 1 && !agentIdentifierSchema.safeParse(requestedProfiles[0]).success)
     ) {
       return c.json(errorBody(
         "invalid_request",
-        "at most one valid profile query parameter and no other query parameters are allowed",
+        "expected one optional profile and one optional contextCapacity=true",
       ), 400);
     }
-    const result = feature.listProfilesV3(requestedProfiles[0], c.req.url);
+    const result = feature.listProfilesV3(requestedProfiles[0], c.req.url, context[0] === "true");
     if (result.status === 200) {
       const service = deps.compute?.();
       type Service = { name: string; capability: string };

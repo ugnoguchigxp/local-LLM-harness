@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, rm, statfs, realpath, open } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, statfs, realpath, open } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { videoGenerationRequestSchema, videoJobSchema, videoArtifactSchema, videoEncodingSchema, type VideoJob,
@@ -31,20 +31,37 @@ export class VideoManager {
   private directory(id: string) { return join(this.options.root, "jobs", id); }
   private outputName(mimeType: "video/mp4" | "video/webm") { return mimeType === "video/webm" ? "output.webm" : "output.mp4"; }
   private async removeOutput(id: string) {
-    for (const name of ["output.mp4", "output.webm"]) await rm(join(this.directory(id), name), { force: true });
+    for (const name of ["output.mp4", "output.webm", "metadata.json"]) await rm(join(this.directory(id), name), { force: true });
+    await syncDirectory(this.directory(id));
   }
   private save(r: Record) { return durableJson(join(this.directory(r.job.jobId), "record.json"), r); }
   private serial<T>(work: () => Promise<T>): Promise<T> {
     const result = this.tail.then(work); this.tail = result.then(() => {}, () => {}); return result;
   }
   async initialize(): Promise<void> {
-    await mkdir(join(this.options.root, "jobs"), { recursive: true, mode: 0o700 });
-    await mkdir(join(this.options.root, "work"), { recursive: true, mode: 0o700 });
+    const jobs = join(this.options.root, "jobs");
+    const work = join(this.options.root, "work");
+    const quarantine = join(this.options.root, "quarantine");
+    for (const directory of [jobs, work, quarantine]) await mkdir(directory, { recursive: true, mode: 0o700 });
     if (await realpath(this.options.root) !== this.options.root) throw new Error("video storage must be a real directory");
-    for (const name of ["jobs", "work"]) if (await realpath(join(this.options.root, name)) !== join(this.options.root, name)) throw new Error("unsafe video storage");
-    for (const id of await readdir(join(this.options.root, "jobs"))) {
+    for (const directory of [jobs, work, quarantine]) if (await realpath(directory) !== directory) throw new Error("unsafe video storage");
+    for (const name of await readdir(work)) {
+      if (/^stage-video_[a-f0-9]{32}$/.test(name)) await rm(join(work, name), { recursive: true, force: true });
+    }
+    for (const id of await readdir(jobs)) {
       if (!/^video_[a-f0-9]{32}$/.test(id)) continue;
-      const r = recordSchema.parse(JSON.parse((await safeFile(this.options.root, join(this.directory(id), "record.json"), 128 * 1024)).toString()));
+      let data: Buffer;
+      try {
+        data = await safeFile(this.options.root, join(this.directory(id), "record.json"), 128 * 1024);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        await rename(this.directory(id), join(quarantine, `${id}-${randomUUID()}`));
+        await syncDirectory(quarantine);
+        await syncDirectory(jobs);
+        continue;
+      }
+      const r = recordSchema.parse(JSON.parse(data.toString()));
+      r.key = r.key.toLowerCase();
       if (r.job.jobId !== id || this.keys.has(r.key)) throw new Error("invalid video journal");
       if (!terminal(r.job) || r.job.error?.code === "worker_stop_failed") {
         if (!this.options.variants.available) {
@@ -52,7 +69,6 @@ export class VideoManager {
           r.job = { ...r.job, status: "failed", phase: "failed", error: { code: "worker_stop_failed", message: "video worker shutdown is unconfirmed" } };
         } else if (r.cancelRequested) {
           r.job = { ...r.job, status: "cancelled", phase: "cancelled", result: undefined, error: { code: "cancelled", message: "cancellation recovered after confirmed worker stop" } };
-          await this.removeOutput(id);
         } else if (r.job.result && r.job.status !== "cancelled") {
           const content = await safeFile(this.options.root, join(this.directory(id), this.outputName(r.job.result.mimeType)), 64 * 1024 ** 2);
           if (hash(content) !== r.job.result.sha256) throw new Error("video recovery hash mismatch");
@@ -60,8 +76,11 @@ export class VideoManager {
         } else r.job = { ...r.job, status: "failed", phase: "failed", error: { code: "generation_interrupted", message: "generation interrupted by restart; no automatic regeneration" } };
         r.job.updatedAt = new Date().toISOString(); await this.save(r);
       }
+      if (r.job.error?.code !== "worker_stop_failed") {
+        if (r.job.status !== "completed") await this.removeOutput(id);
+        await rm(join(work, id), { recursive: true, force: true });
+      }
       this.records.set(id, r); this.keys.set(r.key, r);
-      if (r.job.error?.code !== "worker_stop_failed") await rm(join(this.options.root, "work", id), { recursive: true, force: true });
     }
     this.ready = true;
   }
@@ -79,9 +98,32 @@ export class VideoManager {
   private emit(job: VideoJob) {
     for (const listener of this.listeners.get(job.jobId) ?? []) try { listener(structuredClone(job)); } catch {}
   }
-  private async update(r: Record, patch: Partial<VideoJob>) {
-    r.job = videoJobSchema.parse({ ...r.job, ...patch, updatedAt: new Date().toISOString() });
-    await this.save(r); this.emit(r.job);
+  private async update(r: Record, patch: Partial<VideoJob>, request = r.request) {
+    const job = videoJobSchema.parse({ ...r.job, ...patch, updatedAt: new Date().toISOString() });
+    await this.save({ ...r, request, job });
+    r.job = job;
+    r.request = request;
+    this.emit(job);
+  }
+
+  private async publishRecord(record: Record): Promise<void> {
+    const id = record.job.jobId;
+    const work = join(this.options.root, "work");
+    const stage = join(work, `stage-${id}`);
+    await mkdir(stage, { mode: 0o700 });
+    try {
+      await durableJson(join(stage, "record.json"), record);
+      await rename(stage, this.directory(id));
+      try {
+        await syncDirectory(join(this.options.root, "jobs"));
+        await syncDirectory(work);
+      } catch (error) {
+        this.ready = false;
+        throw error;
+      }
+    } finally {
+      await rm(stage, { recursive: true, force: true });
+    }
   }
   async create(value: unknown, key: string): Promise<VideoJob> {
     const request = videoGenerationRequestSchema.parse(value);
@@ -102,14 +144,15 @@ export class VideoManager {
       try {
         const disk = await statfs(this.options.root);
         const usage = [...this.records.values()].reduce((sum, r) => sum + (r.job.result?.bytes ?? 0), 0);
-        if (this.records.size >= 1000 || usage + 64 * 1024 ** 2 > (this.options.maxBytes ?? 10 * 1024 ** 3) || disk.bavail * disk.bsize < 2 * 1024 ** 3) {
+        const saved = [...this.records.values()].filter(r => r.job.status === "completed" && r.job.result).length;
+        if (saved >= 1000 || usage + 64 * 1024 ** 2 > (this.options.maxBytes ?? 10 * 1024 ** 3) || disk.bavail * disk.bsize < 2 * 1024 ** 3) {
           throw new VideoError("video_storage_full", 507, "video storage is full; delete saved videos before generating");
         }
         const id = `video_${randomUUID().replaceAll("-", "")}`, now = new Date().toISOString();
         const r: Record = { key, hash: digest, request, job: { jobId: id, status: "queued", phase: "queued", createdAt: now, updatedAt: now,
           statusUrl: `/v1/videos/generations/${id}`, eventsUrl: `/v1/videos/generations/${id}/events` } };
         finish = this.options.beginWorkload?.();
-        await mkdir(this.directory(id), { mode: 0o700 }); await this.save(r);
+        await this.publishRecord(r);
         this.records.set(id, r); this.keys.set(key, r);
         const abort = new AbortController();
         const done = Promise.resolve().then(() => this.run(r, abort.signal)).catch(error => {
@@ -127,9 +170,10 @@ export class VideoManager {
     const signal = AbortSignal.any([abort, AbortSignal.timeout(this.options.timeoutMs ?? 1_200_000)]);
     let release: (() => Promise<void>) | undefined, failure: unknown;
     try {
-      await this.update(r, { status: "running", phase: "starting" });
+      await this.serial(() => this.update(r, { status: "running", phase: "starting" }));
+      signal.throwIfAborted();
       release = await this.options.variants.acquire("video", signal);
-      await this.update(r, { phase: "generating" });
+      await this.serial(() => this.update(r, { phase: "generating" }));
       const response = await (this.options.fetchImpl ?? fetch)(new URL("/v1/generations", this.options.endpoint), {
         // The worker is silent throughout inference. Use the job's abort/deadline,
         // rather than Bun's shorter default socket idle timeout.
@@ -155,7 +199,7 @@ export class VideoManager {
       try { await output.writeFile(data); await output.sync(); } finally { await output.close(); }
       await syncDirectory(this.directory(r.job.jobId));
       await durableJson(join(this.directory(r.job.jobId), "metadata.json"), { ...result, request: r.request });
-      await this.update(r, { phase: "stopping", result });
+      await this.serial(() => this.update(r, { phase: "stopping", result }));
       signal.throwIfAborted();
     } catch (error) {
       failure = error;
@@ -166,6 +210,7 @@ export class VideoManager {
     finally {
       try { await release?.(); }
       catch (error) { failure = error; this.options.execution.quarantine(); }
+      await this.serial(async () => {
       if (failure instanceof MediaVariantStopError || !this.options.variants.available) {
         this.options.execution.quarantine();
         await this.update(r, { status: "failed", phase: "failed", error: { code: "worker_stop_failed", message: "video worker shutdown is unconfirmed; on-demand execution quarantined" } });
@@ -175,23 +220,36 @@ export class VideoManager {
           error: { code: cancelled ? "cancelled" : signal.aborted ? "generation_timeout" : "video_generation_failed", message: cancelled ? "video generation cancelled" : "video generation failed" } });
         await this.removeOutput(r.job.jobId);
       } else await this.update(r, { status: "completed", phase: "completed" });
+      });
       if (this.options.variants.available) await rm(join(this.options.root, "work", r.job.jobId), { recursive: true, force: true });
     }
   }
   async cancel(id: string) {
-    const r = this.records.get(id); if (!r) return undefined;
-    if (terminal(r.job)) return this.get(id);
-    if (this.active?.id === id) { const active = this.active; r.cancelRequested = true; await this.save(r); active.abort.abort(); await active.done; }
+    const active = await this.serial(async () => {
+      const r = this.records.get(id);
+      if (!r || terminal(r.job) || this.active?.id !== id) return undefined;
+      const active = this.active;
+      if (!r.cancelRequested) {
+        await this.save({ ...r, cancelRequested: true });
+        r.cancelRequested = true;
+      }
+      active.abort.abort();
+      return active;
+    });
+    await active?.done;
     return this.get(id);
   }
   async delete(id: string): Promise<boolean> {
-    const r = this.records.get(id); if (!r) return false;
-    if (!terminal(r.job) || r.job.error?.code === "worker_stop_failed") throw new VideoError("video_busy", 409, "cancel video and confirm worker shutdown before deletion");
-    // Retain the key tombstone so a lost response never triggers regeneration.
-    r.request = { ...r.request, prompt: "(deleted)", title: "Deleted video" };
-    await this.update(r, { status: "cancelled", phase: "cancelled", result: undefined, error: { code: "deleted", message: "saved video deleted" } });
-    await this.removeOutput(id);
-    await rm(join(this.directory(id), "metadata.json"), { force: true }); return true;
+    return await this.serial(async () => {
+      const r = this.records.get(id); if (!r) return false;
+      if (!terminal(r.job) || r.job.error?.code === "worker_stop_failed") throw new VideoError("video_busy", 409, "cancel video and confirm worker shutdown before deletion");
+      if (r.job.error?.code !== "deleted") {
+        const redacted = { ...r.request, prompt: "(deleted)", title: "Deleted video" };
+        await this.update(r, { status: "cancelled", phase: "cancelled", result: undefined, error: { code: "deleted", message: "saved video deleted" } }, redacted);
+      }
+      await this.removeOutput(id);
+      return true;
+    });
   }
   async close() { this.closed = true; if (this.active) { const active = this.active; active.abort.abort(); await active.done; } }
 }

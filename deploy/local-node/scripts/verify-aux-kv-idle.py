@@ -25,9 +25,10 @@ def request(url, body=None, headers=None, timeout=120):
 
 
 def main():
-    if len(sys.argv) != 4:
-        raise SystemExit('usage: verify-aux-kv-idle.py REPOSITORY CANDIDATE NEW_EVIDENCE')
-    repo, candidate, evidence = [Path(arg).resolve() for arg in sys.argv[1:]]
+    slots_only = len(sys.argv) == 5 and sys.argv[4] == '--candidate-slots-only'
+    if len(sys.argv) != 4 and not slots_only:
+        raise SystemExit('usage: verify-aux-kv-idle.py REPOSITORY CANDIDATE NEW_EVIDENCE [--candidate-slots-only]')
+    repo, candidate, evidence = [Path(arg).resolve() for arg in sys.argv[1:4]]
     if evidence.exists() or repo == evidence or repo in evidence.parents:
         raise ValueError('evidence must be new and outside repository')
     evidence.mkdir(mode=0o700, parents=True)
@@ -49,7 +50,7 @@ def main():
     args = shlex.split(subprocess.check_output(['bun', '-e', code], cwd=repo, text=True))
     private = json.loads(Path(args[2]).read_text())
     private['LARM_PROMPT_CACHE_KEY'] = secrets.token_hex(32)
-    env = {**os.environ, **private, 'LARM_KV_ON_DEMAND': '1'}
+    env = {**os.environ, **private, 'HIP_VISIBLE_DEVICES': '-1', 'ROCR_VISIBLE_DEVICES': '-1', 'LARM_KV_ON_DEMAND': '1'}
     args = [str(candidate / 'llama-server'), *args[args.index('-m'):]]
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
@@ -144,6 +145,75 @@ def main():
                 headers={'content-type': 'application/json', **marker})
             with urllib.request.urlopen(req, timeout=30) as response: payload = response.read(65536)
             if not re.search(rb'data:\s*\[DONE\]', payload): raise RuntimeError('invalid SSE readiness probe')
+    def measure_candidate_slots():
+        def generation(case, index, capacity, count):
+            name = f'{case}-{index}'
+            context = {'owner': scope('owner'), 'scope': scope(name),
+                       'instance': scope(str(capacity)), 'correlation': secrets.token_hex(32), 'leaseMs': 15000}
+            body = {'model': 'ornith-1.5-strix-lean', 'messages': [
+                {'role': 'user', 'content': 'Count from one to one hundred, writing each number on a separate line.'}],
+                'n': count, 'max_tokens': 64, 'temperature': 0, 'cache_prompt': False}
+            started = time.monotonic()
+            try:
+                reply = request(base + '/v1/chat/completions', body,
+                    {**headers, 'x-larm-cache-context': json.dumps(context), 'x-larm-context-tokens': str(capacity)}, timeout=20)
+                return {'status': 200, 'choices': len(reply['choices']), 'ms': round((time.monotonic() - started) * 1000)}
+            except urllib.error.HTTPError as error:
+                return {'status': error.code, 'choices': 0, 'ms': round((time.monotonic() - started) * 1000)}
+
+        measurements = []
+        for count in (1, 2):
+            for parallel, long_context in ((1, False), (2, False), (1, True), (2, True)):
+                idle()
+                label = f'n{count}-parallel{parallel}-long{int(long_context)}'
+                capacities = [(131072, count)] * parallel + ([(200000, 1)] if long_context else [])
+                max_by_context = {131072: 0, 200000: 0}
+                peak_kv_tokens = 0
+                with ThreadPoolExecutor(max_workers=len(capacities)) as pool:
+                    futures = [pool.submit(generation, label, index, capacity, n) for index, (capacity, n) in enumerate(capacities)]
+                    while not all(future.done() for future in futures):
+                        idle()
+                        slots = request(base + '/slots', headers=headers, timeout=3)
+                        for tokens in max_by_context:
+                            active = sum(slot.get('n_ctx') == tokens and bool(slot.get('is_processing')) for slot in slots)
+                            max_by_context[tokens] = max(max_by_context[tokens], active)
+                        cache = request(base + '/larm/cache/invalidate', {'action': 'inspect'}, headers, timeout=3)
+                        peak_kv_tokens = max(peak_kv_tokens, cache['onDemandKv']['allocatedTokens'])
+                        time.sleep(0.025)
+                row = {'case': label, 'maxBusySlots': max_by_context, 'peakAllocatedKvTokens': peak_kv_tokens,
+                       'responses': [future.result() for future in futures]}
+                measurements.append(row)
+                result['candidateSlotCounts'] = measurements
+                save()
+                print(json.dumps(row), flush=True)
+                for index, _ in enumerate(capacities):
+                    invalidate(f'{label}-{index}')
+        idle()
+        label = 'n2-cancel'
+        context = {'owner': scope('owner'), 'scope': scope(label), 'instance': scope('131072'),
+                   'correlation': secrets.token_hex(32), 'leaseMs': 15000}
+        body = {'model': 'ornith-1.5-strix-lean', 'messages': [
+            {'role': 'user', 'content': 'Write the integers from one to five hundred.'}],
+            'n': 2, 'max_tokens': 512, 'ignore_eos': True, 'stream': True, 'cache_prompt': False}
+        req = urllib.request.Request(base + '/v1/chat/completions', data=json.dumps(body).encode(),
+            headers={'content-type': 'application/json', **headers, 'x-larm-context-tokens': '131072',
+                     'x-larm-cache-context': json.dumps(context)})
+        with urllib.request.urlopen(req, timeout=20) as reply:
+            for line in reply:
+                if line.startswith(b'data: {') and json.loads(line[6:]).get('choices'):
+                    break
+            else:
+                raise RuntimeError('no candidate streamed before cancellation')
+        started = time.monotonic()
+        while True:
+            idle()
+            if not any(slot.get('is_processing') for slot in request(base + '/slots', headers=headers, timeout=3)):
+                break
+            if time.monotonic() - started >= 10:
+                raise RuntimeError('cancelled candidates did not release their slots')
+            time.sleep(0.025)
+        result['candidateCancellationReleaseMs'] = round((time.monotonic() - started) * 1000)
+        invalidate(label)
     try:
         deadline = time.monotonic() + 120
         while True:
@@ -155,6 +225,10 @@ def main():
                 time.sleep(.5)
         initial = stats('initial')
         if initial['onDemandKv']['allocatedTokens'] != 200192: raise RuntimeError('main baseline was not preserved')
+        if slots_only:
+            measure_candidate_slots()
+            result.update(ok=True, final=stats('after-candidate-slots'))
+            return
         infer('main', 200000, 'cobalt')
         if infer('main', 200000, 'cobalt')['cachedTokens'] <= 0: raise RuntimeError('main cache was not reused')
         probe(); probe(stream=True)

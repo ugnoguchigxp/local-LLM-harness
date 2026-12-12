@@ -74,12 +74,13 @@ export class ImageArtifactManager {
   }
 
   async prune(requiredBytes = 0, protectedArtifactIds = new Set<string>()): Promise<GeneratedImagePruneResult> {
-    return await this.serialized(async () =>
-      await this.history.withRemoval(
-        () => this.retention.prune(requiredBytes, protectedArtifactIds),
+    return await this.serialized(async () => {
+      await this.history.recoverRemovals(id => this.retention.remove(id));
+      return await this.history.withRemoval(
+        () => this.retention.prune(requiredBytes, protectedArtifactIds, id => this.history.prepareRemoval(id)),
         (result) => result.removedArtifactIds,
-      )
-    );
+      );
+    });
   }
 
   async list(): Promise<ImageArtifactList> {
@@ -161,7 +162,10 @@ export class ImageArtifactManager {
 
   async delete(artifactId: string): Promise<boolean> {
     return await this.serialized(() => this.history.withRemoval(
-      () => this.retention.remove(artifactId), () => [artifactId],
+      async () => {
+        await this.history.prepareRemoval(artifactId);
+        return await this.retention.remove(artifactId);
+      }, () => [artifactId],
     ));
   }
 

@@ -31,6 +31,7 @@ runtime:
       minInstances: 0
       idleTtlSeconds: 120
   resources:
+    startupMemory: cpu
     # Planning allowance, not a measured worst-case bound. Long history inputs
     # still need a capacity check before activation; short-input RSS is ~0.23GiB.
     estimatedMemoryGB: 2

@@ -88,6 +88,7 @@ const runtimeShared = {
   context: runtimeContextPolicySchema.optional(),
   embedding: embeddingSpaceSchema.optional(),
   chatInput: chatInputPolicySchema.optional(),
+  chatCompatibility: z.literal("qwen38-tool-choice-v1").optional(),
   textInput: textChatInputPolicySchema.optional(),
   reasoning: reasoningPolicySchema.optional(),
   promptRetention: promptRetentionPolicySchema.optional(),
@@ -105,6 +106,7 @@ const runtimeShared = {
   }).strict(),
   resources: z.object({
     estimatedMemoryGB: z.number().positive(),
+    startupMemory: z.enum(["cpu", "accelerator"]).optional(),
     maxConcurrentAllocations: z.number().int().positive().optional(),
     maxConcurrentRequests: z.number().int().min(1).max(256),
     maxQueuedRequests: z.number().int().min(0).max(10_000),

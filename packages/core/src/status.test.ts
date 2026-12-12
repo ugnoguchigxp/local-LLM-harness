@@ -98,7 +98,7 @@ const cases: Case[] = [
     status: "COLD",
   },
   {
-    name: "Unknown closed without health is COLD",
+    name: "Unknown closed without health cannot confirm a stopped runtime",
     input: {
       service: "Unknown",
       listening: false,
@@ -106,7 +106,7 @@ const cases: Case[] = [
       busy: false,
       startingGraceExpired: true,
     },
-    status: "COLD",
+    status: "FAILED",
   },
   {
     name: "NotFound is FAILED",

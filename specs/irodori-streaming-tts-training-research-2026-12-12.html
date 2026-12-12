@@ -1,0 +1,497 @@
+<article lang="ja">
+  <h1>Irodoriを基盤にした低遅延日本語TTSの追加学習とストリーミング調査</h1>
+  <p>
+    この文書は初回調査の記録。利用者の実行依頼を受け、同日15:27 JSTから
+    <a href="./irodori-daytrial-2026-12-12.html">1日試行</a>を開始した。
+    後続調査では12月5日のVulkan成功記録も確認し、GPUの速度基準を再測定した。
+    以下の「未実施」は初回調査時点を示す。実行状態と新しい測定値は試行記録を参照する。
+  </p>
+  <p>
+    調査日: 2026-12-12 JST。目的は音声合成（TTS）。Qwen3-TTSの生成音声でIrodoriを追加学習し、
+    現在のLARMホストで、文字列を逐次受信しながら自然な日本語を逐次再生する構成を検討する。
+    利用者は多少の抑揚低下を許容し、低遅延・自然な発音を優先する。GPUを利用してよく、CPU実行を優先条件にしない。
+    LLMは最近利用できていないとの申告があるため、まずTTS単独と模擬文字ストリームで評価し、LLM併走は利用再開後の追加条件とする。
+  </p>
+  <p>
+    状態は調査・実験案。学習、重みの取得、推論要求、サービスの起動停止、配備、Profile・API変更は実施していない。
+    LARM source HEADは<code>e7772f19b225cebff4a6a919de8dcccd1c66ae14</code>。 配備release・catalog
+    revision・実要求のruntimeは今回確認しておらず、以下を現行配備の一覧とは扱わない。
+    ハードウェアのみ読み取り確認し、Ryzen AI MAX+ 395、Radeon 8060S系、16 core / 32 thread、約121
+    GiB RAMだった。
+  </p>
+
+  <section id="conclusion">
+    <h2>推奨する進め方</h2>
+    <p>
+      Irodoriの追加学習は実現可能。まず既存Small-MFをGPUで測り、句単位のストリーム処理で目標を満たせるか確認する。
+      学習は読み・自然さを改善する手段であり、LoRAだけでは推論が高速化したりモデルが逐次入出力対応になったりしない。
+      Irodoriを継続する場合は、RFモデルの追加学習、必要に応じたテキスト経路の適応、MeanFlowへの蒸留という順序を候補とする。
+      文字入力と音声出力の両方をモデル内部で逐次処理することを重視する場合は、CosyVoice3を比較対象に加える。
+    </p>
+    <p>
+      本番の推論にQwen3-TTSを併走させる必要はない。Qwenはオフラインの教師音声生成に使い、
+      実行時は追加学習したIrodori Small-MFと前処理・音声送信だけで構成できる。
+      強い感情、歌唱、極端な囁き、方言の網羅は初期実験の優先度を下げ、普通の会話・軽い疑問・説明を優先する。
+      抑揚の幅を控えても、アクセント、長短母音、促音、語境界、自然な間は保持する。
+    </p>
+  </section>
+
+  <section id="data-availability">
+    <h2>Irodoriの学習データと公開物</h2>
+    <table>
+      <caption>
+        公開を確認できたものと未確認のもの
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">確認結果</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">モデルと学習コード</th>
+          <td>
+            公式weight、推論・学習コード、manifest作成、LoRA、Speaker
+            Inversion、MeanFlow蒸留のレシピが公開されている。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">元の訓練用音声一式</th>
+          <td>
+            公式model
+            card・README・作者の公開dataset一覧から、Irodoriの訓練コーパス一式に対応する配布先を確認できなかった。非公開であるとの断定ではない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">v5の説明</th>
+          <td>
+            v4より大きく高品質な日本語データ、発話タグ、複数のVoice/Style
+            captionを利用。総時間、話者数、個別コーパスの構成は当該説明では特定できない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">出所への問い合わせ</th>
+          <td>
+            公式Issue
+            #58にもv4.1のデータ構成等への質問がある。確認時点では作者による回答を確認できなかった。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">元データの必要性</th>
+          <td>
+            公開checkpointからの追加学習に元コーパス全量は必須ではない。ただし元の能力維持に使うデータは別に用意し、忘却を評価する必要がある。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      根拠: <a href="https://github.com/Aratako/Irodori-TTS">公式repository</a>、
+      <a href="https://huggingface.co/Aratako/Irodori-TTS-v5-Small">v5 model card</a>、
+      <a href="https://huggingface.co/api/datasets?author=Aratako&amp;limit=100"
+        >作者の公開dataset一覧</a
+      >、 <a href="https://github.com/Aratako/Irodori-TTS/issues/58">データ出所の質問</a>。
+      旧版について流通している「約5万時間」をv5の総時間として流用しない。
+    </p>
+  </section>
+
+  <section id="model-candidates">
+    <h2>SmallとMeanFlowの選択</h2>
+    <table>
+      <caption>
+        公式JKYB-Parakeet評価と候補の役割。数値はローカル再測定ではない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">候補</th>
+          <th scope="col">読み正解率</th>
+          <th scope="col">用途</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">v4.1-Small-MF、4 step</th>
+          <td>92.76 ± 0.09%</td>
+          <td>軽さを重視する速度基準。Hubのsafetensors登録値は約0.773B。</td>
+        </tr>
+        <tr>
+          <th scope="row">v5-Small-MF、4 step</th>
+          <td>94.72 ± 0.07%</td>
+          <td>読み精度とcontinuationを重視する比較候補。登録値は約1.194B。</td>
+        </tr>
+        <tr>
+          <th scope="row">v5-Small RF、40 step</th>
+          <td>95.09 ± 0.09%</td>
+          <td>追加学習の基盤・品質基準・蒸留教師候補。</td>
+        </tr>
+        <tr>
+          <th scope="row">v5-Small RF、4 step</th>
+          <td>92.16 ± 0.10%</td>
+          <td>単にRFのstep数を削る案との対照。MFと同じ品質にはならない。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      根拠: <a href="https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small-MF">v4.1 MF</a>、
+      <a href="https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF">v5 MF</a>。 いずれもFP32・5
+      seedの作者評価。読み正解率はアクセント・人間の自然さの評価ではない。 パラメーター数はHub
+      APIの登録tensor数の概数で、外部codec等を含めた総実行メモリではない。
+      MFはCFGの効果を蒸留で学び、各stepで別々のCFG評価を行わない。少step化はモデルの重み自体を縮小する処理ではない。
+    </p>
+    <p>
+      v5 MFはVoice captionからの声設計に非対応だが、参照音声、Style
+      caption、タグ、continuationに対応する。
+      声は事前に設計・選別した固定参照から与えればよい。現行mainはv5専用で、v4.1はgit tag
+      <code>v4</code>のコードを使う。
+      v4とv5のcheckpoint・設定を混用しない。
+    </p>
+  </section>
+
+  <section id="streaming">
+    <h2>文字入力・音声出力のストリーミング調査</h2>
+    <table>
+      <caption>
+        公開実装で確認したストリーミングの範囲
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">実装</th>
+          <th scope="col">確認事項</th>
+          <th scope="col">判断</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Irodori-TTS-Server</th>
+          <td>
+            POSTのinputは文字列。SSEはテキストchunkごとに生成を完了してaudio_chunkを返す。各イベントの音声は完全なファイル。
+          </td>
+          <td>
+            音声を句・文ごとに順次再生できる。生成中の要求に文字を追加入力する契約は確認できない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Irodori本体</th>
+          <td>
+            指定されたテキストと予測長の区間をRF/MFで生成する。v5
+            continuationは既存音声・原文から次区間を生成する。
+          </td>
+          <td>
+            文字を受け付け続ける層と句の確定処理を外側に追加する案が現実的。continuationは逐次入力対応と同義ではない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Qwen3-TTS公式Python wrapper</th>
+          <td>
+            公開generate APIは文字列等を受け、完成したwavsとsample
+            rateを返す。non_streaming_mode=falseは非ストリーム入力からの模擬動作という説明。
+          </td>
+          <td>
+            モデル構造やクラウドAPIの低遅延説明だけで、ローカルwrapperの逐次入出力を保証しない。教師生成用途には支障が少ない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Fun-CosyVoice3-0.5B-2512</th>
+          <td>
+            日本語を含む9言語、text-in/audio-outのbi-streamingを公表。コードにCosyVoice2/3用のGenerator入力・inference_bistream分岐がある。
+          </td>
+          <td>
+            モデル内の逐次処理を重視する比較候補。確認コードではGenerator入力とvLLMの組合せを拒否する。AMDホストでの実行可否・速度・日本語品質は未検証。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      根拠:
+      <a href="https://github.com/Aratako/Irodori-TTS-Server#post-v1audiospeech"
+        >Irodori Server API</a
+      >、
+      <a href="https://github.com/Aratako/Irodori-TTS/blob/main/docs/inference.md"
+        >Irodori推論ガイド</a
+      >、
+      <a href="https://github.com/QwenLM/Qwen3-TTS/blob/main/qwen_tts/inference/qwen3_tts_model.py"
+        >Qwen wrapper</a
+      >、 <a href="https://github.com/QwenAudio/CosyVoice">CosyVoice公式</a>、
+      <a href="https://github.com/QwenAudio/CosyVoice/blob/main/cosyvoice/cli/model.py"
+        >CosyVoice入力処理</a
+      >。 CosyVoiceの「最短150ms」は作者の条件による値で、このホストの目標達成実績ではない。
+    </p>
+    <p>
+      Irodori案は、文字delta受信、未確定buffer、読みを確定できる句の切出し、MF生成、音声queue、逐次再生を直列の流れとする。
+      再生中に次句を生成する。初句は短く、後続は少し長くする案を試すが、固定文字数で語を切らない。
+      「今日は」の途中の「今日」、「一日」の読み、数字＋助数詞、英数字識別子は後続次第で読みが変わるため、
+      最小限の先読みと未確定末尾の保留が必要。句読点が来ない入力には待機時間の上限と文節境界候補を用意する。
+    </p>
+    <p>
+      同一話者の参照条件をcacheし、必要ならv5のcontinuationによる接続を独立chunkと比較する。
+      continuationの計算量と逐次依存も測る。途中で受信した全prefixを再読上げせず、確定済み文字位置を記録する。
+      cancel、終端flush、順序番号、再生buffer量、入力のbackpressureも設計対象とする。
+      HTTPやSSEで完成音声を小分け送信するだけでは、最初の音声生成待ちは短くならない。
+    </p>
+  </section>
+
+  <section id="teacher-data">
+    <h2>Qwen3-TTSで作る学習データ</h2>
+    <p>
+      公式にはVoiceDesignで参照音声を作り、Baseのvoice_clone_promptとして再利用する手順がある。
+      架空話者または許諾済みの参照に限定し、同じ話者IDでは同じ参照を再利用する。
+      毎回声を新規設計して同じIDを付けると、話者の一貫性を損ねる。日本語生成にはlanguageを明示する。
+      <a href="https://github.com/QwenLM/Qwen3-TTS#voice-design-then-clone">公式の設計→clone手順</a
+      >を参照。
+    </p>
+    <table>
+      <caption>
+        増やすべきデータの軸
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">軸</th>
+          <th scope="col">内容</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">読み</th>
+          <td>
+            音訓、文脈依存の同表記異読、固有名詞、専門語、日付、数量・助数詞、略語、英語混在。目標語だけでなく自然な周辺文脈を変える。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">音韻</th>
+          <td>長音、促音、拗音、撥音、連濁、母音無声化。読み表記と実際の発音の両方を確認する。</td>
+        </tr>
+        <tr>
+          <th scope="row">会話の形</th>
+          <td>
+            短い応答、説明、軽い疑問、途中の読点と句の接続。文全体と短い区間の両方を含め、句末が毎回不自然に下降する偏りを避ける。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">声・速度</th>
+          <td>
+            複数の安定した日本語話者、通常速度を中心に少し速い・遅い発話。音高や速度の機械変換だけを発音の多様性と数えない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">維持用データ</th>
+          <td>
+            一般文の良好なIrodori出力、利用許諾を確認した実音声等を比較混合する。合成専用と混合の比率は実験で決める。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      原文、正解の読み、教師に渡した文字列、実際に検証した読みを別々に保存する。
+      読みにくい語だけ教師入力をカナに置換する場合も、漢字読解を学習させるstudentには原文を与える。
+      教師の誤読を原文と対にすると誤りを学習するため、音声一致の検証を採用条件にする。
+      カナ化はアクセントの正しさを保証しない。QwenがIrodoriより正しく読めるかは語群ごとに測り、
+      両方で誤る語や外国語訛りのある例は除外または人手修正する。
+    </p>
+    <p>
+      検品はKana-CER・対象語の読み、無音・繰返し・脱落・音割れ・異常な長さ、話者安定性を自動で確認し、
+      アクセント・自然さ・句の接続は日本語話者の試聴で確認する。
+      通常の漢字ASRだけでは文脈補正で誤読を見逃す可能性がある。生成・選別に使った認識器だけで最終評価しない。
+      ノイズや残響を大量に加えるASR向け増強は、自然で明瞭なTTSの初期方針には採用しない。
+    </p>
+    <p>
+      Qwenの12Hz tokenizerは24kHz出力、Irodoriのcodecは48kHz復元で表現が異なる。
+      QwenのtokenをIrodoriへ直接移植せず、波形をIrodoriのcodecで再encodeしてlatentを作る。
+      24→48kHz変換だけでは失われた高域情報は増えないため、合成データ偏重による音質低下も確認する。
+      根拠:
+      <a href="https://huggingface.co/Qwen/Qwen3-TTS-Tokenizer-12Hz/blob/main/config.json"
+        >Qwen codec設定</a
+      >、
+      <a href="https://github.com/Aratako/Irodori-TTS/blob/main/prepare_manifest.py"
+        >Irodori前処理</a
+      >。
+    </p>
+    <p>
+      Irodoriのmanifestはtext、latent_path、num_framesに加え、任意のspeaker_id、Voice/Style
+      captionを保持する。
+      同じspeakerの別clipが参照学習に使われる。captionやタグは生成指示を無条件で転記せず、実音声に一致するものを付与する。
+      caption無しのデータでは対応する条件制御を学習できない。
+      <a href="https://github.com/Aratako/Irodori-TTS/blob/main/docs/training.md">公式学習ガイド</a
+      >を参照。
+    </p>
+  </section>
+
+  <section id="precedents">
+    <h2>近い公開実験と学習方法</h2>
+    <p>
+      <a href="https://github.com/takuma104/Irodori-TTS-Experiments"
+        >Irodori-TTS-Experiments / Yomi</a
+      >は、 正解語をカナ置換したIrodori教師から、原文を読むテキスト経路を自己蒸留する公開例。
+      公開model
+      cardでは青空文庫の留保作品で62.50→67.53%、Wikipediaの留保語で84.04→84.98%という改善が報告されている。
+      評価は一つの参照話者・自動ASRが中心で、未学習語への改善は小さい。v4.1の結果をv5へそのまま適用しない。
+      元のcaption経路との干渉を補正しており、部分学習でも制御能力の回帰評価が必要な例である。
+    </p>
+    <p>
+      <a href="https://arxiv.org/abs/2611.37197">日本語TTSの語彙差とruby-guided synthesisの研究</a
+      >は、
+      Qwen3-TTS系のstudentへ難読語の検証済み合成音声を混ぜ、対象文の読み正解率52.9→92.3%を報告している。
+      ただし合成約13.9万時間を含む大規模実験で、このホストの小規模学習の改善幅を予測する数値ではない。
+      生音声の量だけでなく、弱い語と読みを狙って補う設計の根拠として扱う。
+    </p>
+    <p>
+      声や軽い話し方の適応はRFのLoRAから試す。漢字読解が課題ならテキストencoder・projectorを対象にする実験を分ける。
+      デフォルトのdiffusion_attnだけのLoRAで漢字読解が十分改善すると仮定しない。
+      読みが改善したRFを基にMFへ蒸留し、まず4 step、次に2 step、1 stepの品質と速度を測る。
+      少stepほど良いとは決めず、誤読・子音の崩れ・脱落・接続不良が増えるなら4 stepを維持する。
+      <a href="https://github.com/Aratako/Irodori-TTS/blob/v4/docs/meanflow.md">v4蒸留ガイド</a>、
+      <a
+        href="https://github.com/Aratako/Irodori-TTS/blob/main/configs/train_v5_small_meanflow.yaml"
+        >v5蒸留設定</a
+      >を参照。 公式のMF学習はstudent
+      DiT全体を更新し、RF教師のrolloutも必要になるため、LoRAより軽い学習とは限らない。
+    </p>
+  </section>
+
+  <section id="experiment">
+    <h2>段階的な実験と暫定目標</h2>
+    <ol>
+      <li>
+        既存Irodori v4.1/v5
+        MFのGPU起動・品質・短文速度を別環境で確認する。現在の本番環境や依存を上書きしない。
+      </li>
+      <li>
+        同じ日本語を模擬文字ストリームで送り、句分割と音声再生を測る。CosyVoice3の逐次入力も比較し、Irodoriで足りるか判断する。
+      </li>
+      <li>
+        IrodoriとQwenで共通の200〜500文を生成する教師選定実験を計画する。数字・助数詞・専門語・一般会話を層別に試聴する。
+      </li>
+      <li>
+        採用率が十分な場合のみ、検品済み合成音声10〜30時間程度の小規模試行を計画する。この量は本調査の開始案で、成功を保証する既知の必要量ではない。
+      </li>
+      <li>
+        未学習、読み前処理のみ、LoRA、テキスト経路適応を比較し、改善した候補のみMFへ蒸留する。声数や学習時間の拡大は結果を見て決める。
+      </li>
+    </ol>
+    <table>
+      <caption>
+        測定値ではなく、実験で確認する暫定の受入目標
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">目標・測り方</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">開始待ち</th>
+          <td>
+            warm条件で、読める初句の確定から実際の再生開始までp95
+            500ms以内を初期目標とする。最初の文字受信からの時間も別記する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">継続再生</th>
+          <td>
+            生成時間÷音声時間のRTF p95を0.3以下の目標とし、連続再生のbuffer
+            underrunと最大音声欠落時間を測る。RTFのみでは合格としない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">自然さ</th>
+          <td>
+            通常会話と軽い疑問を中心に、読み・アクセント・語の明瞭さ・間・chunk境界の不自然さを匿名化したA/B試聴で採点する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">読みの一般化</th>
+          <td>
+            既知語の未見文脈と完全未見語を分ける。話者・原文・言い換えがtrain/eval間で漏れないようグループ単位で分割する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">再現性</th>
+          <td>
+            checkpoint、source
+            revision、精度、step数、参照、cache、入力到着時刻、読み確定時刻、最初の音声、再生開始、終端を記録する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">共存</th>
+          <td>
+            まずTTS単独。LLMが利用可能になった後、要求Profile→route→runtimeを確認して併走評価を追加する。常駐メモリだけを実行競合の証拠にしない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      <a href="./irodori-tts-evaluation.html">2026-09-18の過去の実機記録</a>ではv4.1 MF CPU FP32・4
+      stepの短中文warm TTFA p95が3.956秒、 RTF
+      p95が1.114だった。同記録のROCmはtensor転送段階で失敗しており、現行GPU環境での動作・速度を表さない。
+      今回はGPU可であり、この過去結果を理由にCPU方式や不採用を固定しない。新規の性能測定は未実施。
+      学習に必要なGPUメモリ・時間も未測定で、121
+      GiBの共有RAMから利用可能な学習容量を直接推定しない。
+    </p>
+  </section>
+
+  <section id="licenses">
+    <h2>ライセンスとデータの利用範囲</h2>
+    <p>
+      Irodori Smallのmodel cardはMIT、Qwen3-TTSの公式公開物はApache-2.0を掲げる。
+      ただし生成音声を別TTSの学習へ利用する条件まで、モデルのライセンス表示だけで断定しない。
+      <a href="https://github.com/QwenLM/Qwen3-TTS/issues/375">Qwen Issue #375</a
+      >には生成音声の下流TTS学習について質問があるが、
+      確認時点で権限のあるmaintainerからの回答は確認できなかった。質問の存在だけで利用禁止とも判断しない。
+      ローカルweight、クラウドAPIの規約、参照音声、台本文、生成データ配布、学習済みweight配布は分けて記録する。
+    </p>
+    <p>
+      Irodoriの依存codecは<a href="https://huggingface.co/Aratako/Semantic-DACVAE-Japanese-32dim"
+        >MIT表記</a
+      >だが、 派生元<a href="https://huggingface.co/facebook/dacvae-watermarked/blob/main/README.md"
+        >DACVAE model card</a
+      >にはApache-2.0メタデータとSAM License本文の不一致がある。 一方で<a
+        href="https://github.com/facebookresearch/dacvae/blob/main/LICENSE"
+        >コード側LICENSE</a
+      >はApache-2.0。 SilentCipherの現行Hub
+      metadataにもlicense指定を確認できなかった。これらの不一致は適用条件の未確定事項として保存し、
+      直ちに商用不可という結論に置き換えない。公開・商用展開時には使用revisionの依存weightを含めて確認する。
+    </p>
+    <p>
+      実音声候補の<a href="https://sites.google.com/site/shinnosuketakamichi/publication/jsut"
+        >JSUT</a
+      >は女性1話者・約10時間・48kHz、
+      <a href="https://sites.google.com/site/shinnosuketakamichi/research-topics/jvs_corpus">JVS</a
+      >は100話者・約30時間・24kHz。
+      両者の音声は研究・個人利用等と商用利用で扱いが異なり、公式は商用利用について連絡を求め、一般的な再配布は認めていない。
+      テキストやタグのCC表示を音声全体の無条件利用許可と混同しない。clone参照や学習済みモデル配布も用途に含めて確認する。
+    </p>
+  </section>
+
+  <section id="revisions">
+    <h2>確認したsource revisionと残る検証</h2>
+    <ul>
+      <li>
+        Irodori main: <code>671c62b078acc6477662488d12da8e5814029e45</code>。v4 tagのcommit:
+        <code>f01c08cd40c0afa62a862439a5de12f6dcf62054</code>。
+      </li>
+      <li>
+        Irodori Server main: <code>274f55f8db3b127b902387a76999efd7006f9f0d</code>。Qwen3-TTS main:
+        <code>022e286b98fbec7e1e916cb940cdf532cd9f488e</code>。
+      </li>
+      <li>
+        Irodori v4.1 Small: <code>2b28324dc263ed5e6638b3cf3dd94c82ead07b4b</code>、MF:
+        <code>ccc78f5d480b6e51b69b2d5042a14c4da04fea6e</code>。
+      </li>
+      <li>
+        Irodori v5 Small: <code>4d96f8a7c51ae62c70b89ee34b735e521eb074c6</code>、MF:
+        <code>add78d8687cf8b99808ca79adf2212e1c3ee2aa6</code>。
+      </li>
+      <li>
+        Qwen3-TTS 1.7B Base: <code>fd4b254389122332181a7c3db7f27e918eec64e3</code>、VoiceDesign:
+        <code>5ecdb67327fd37bb2e042aab12ff7391903235d3</code>。
+      </li>
+    </ul>
+    <p>
+      revisionは公開APIで確認した参照先であり、重みを取得・実行した記録ではない。CosyVoiceの掲載コードと論文は公開資料による比較で、
+      実験採用時にはそのsource・checkpointも固定する。未検証事項は現行ROCmでの起動、GPUでの短区間速度、
+      合成教師の日本語品質、学習資源、chunk境界の自然さ、ライセンスの不一致。
+      公開機能やruntime登録を変更していないため、今回の調査だけでcanonical
+      Pagesの現行能力一覧を更新しない。
+    </p>
+  </section>
+</article>

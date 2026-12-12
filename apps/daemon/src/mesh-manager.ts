@@ -9,6 +9,7 @@ import type { MeshProvider } from "./mesh-provider";
 
 const recordSchema = z.object({ key: z.string().uuid(), requestHash: z.string(), job: meshJobSchema,
   queuedAt: z.string().datetime().optional(), retryKey: z.string().uuid().optional(),
+  retryKeys: z.array(z.string().uuid()).optional(), cancelRequested: z.boolean().optional(),
   request: meshGenerationRequestSchema.optional(), sourceMimeType: z.enum(["image/png", "image/webp"]).optional(), sourceImageId: z.string().optional() });
 type Record = z.infer<typeof recordSchema>;
 const terminal = (job: MeshJob) => ["completed", "failed", "cancelled"].includes(job.status);
@@ -45,7 +46,12 @@ export class MeshManager {
       try {
         const r = recordSchema.parse(JSON.parse((await safeFile(this.store.root, join(this.store.root, "jobs", file), 256 * 1024)).toString()));
         if (`${r.job.jobId}.json` !== file) continue;
-        this.records.set(r.job.jobId, r); this.keys.set(r.key, r);
+        r.key = r.key.toLowerCase();
+        r.retryKeys = [...new Set([...(r.retryKeys ?? []), ...(r.retryKey ? [r.retryKey] : [])].map(key => key.toLowerCase()))];
+        r.retryKey = undefined;
+        this.records.set(r.job.jobId, r);
+        if (this.keys.has(r.key)) throw new Error("duplicate normalized 3D creation key");
+        this.keys.set(r.key, r);
         const asset = [...this.store.assets.values()].find((a) => a.asset.jobId === r.job.jobId)?.asset;
         if (asset) r.job = { ...r.job, status: "completed", stage: "completed", assetId: asset.id, asset, error: undefined };
         else if (r.job.assetId || r.job.deleted || this.store.deletedJobs.has(r.job.jobId)) this.redact(r);
@@ -53,6 +59,8 @@ export class MeshManager {
           // Startup recovery runs only after main has stopped orphan workers.
           if (this.options.workerAvailable?.() === false) {
             r.job = { ...r.job, status: "failed", stage: "failed", error: { code: "worker_stop_failed", message: "worker stop is unconfirmed; saved output remains private" } };
+          } else if (r.cancelRequested) {
+            r.job = { ...r.job, status: "cancelled", stage: "cancelled", error: undefined };
           } else {
           const prepared = await safeFile(this.store.root, join(this.workPath(r.job.jobId), "prepared.json"), 128 * 1024).catch(() => undefined);
           if (prepared) {
@@ -88,10 +96,26 @@ export class MeshManager {
   }
   private async save(r: Record) { await durableJson(this.recordPath(r.job.jobId), r); }
   private async update(r: Record, patch: Partial<MeshJob>) {
-    await this.serial(async () => { if (r.job.deleted) return; r.job = meshJobSchema.parse({ ...r.job, ...patch, updatedAt: new Date().toISOString() }); await this.save(r); this.emit(r.job); });
+    await this.serial(() => this.commitJob(r, patch));
   }
-  private emit(job: MeshJob) { for (const fn of this.listeners.get(job.jobId) ?? []) fn(structuredClone(job)); }
-  get(id: string) { const r = this.records.get(id); return r ? structuredClone(r.job) : undefined; }
+  private async commitJob(r: Record, patch: Partial<MeshJob>) {
+    if (r.job.deleted) return;
+    const job = meshJobSchema.parse({ ...r.job, ...patch, updatedAt: new Date().toISOString() });
+    await this.save({ ...r, job });
+    r.job = job;
+    this.emit(job);
+  }
+  private emit(job: MeshJob) {
+    for (const fn of this.listeners.get(job.jobId) ?? []) {
+      try { fn(this.get(job.jobId)!); } catch { /* Subscribers cannot change the persisted outcome. */ }
+    }
+  }
+  get(id: string) {
+    const job = this.records.get(id)?.job;
+    if (!job) return undefined;
+    const asset = job.assetId ? this.store.get(job.assetId) : undefined;
+    return structuredClone(asset ? { ...job, asset } : job);
+  }
   subscribe(id: string, fn: (job: MeshJob) => void) {
     const listeners = this.listeners.get(id) ?? new Set(); listeners.add(fn); this.listeners.set(id, listeners);
     return () => { listeners.delete(fn); if (!listeners.size) this.listeners.delete(id); };
@@ -99,11 +123,12 @@ export class MeshManager {
   async create(value: unknown, key: string) {
     const parsedKey = z.string().uuid().safeParse(key);
     if (!parsedKey.success) throw new MeshError("invalid_idempotency_key", 400, "Idempotency-Key must be a UUID");
+    key = parsedKey.data.toLowerCase();
     const workload = this.options.captureWorkload?.();
     const request = meshGenerationRequestSchema.parse(value), hash = meshHash(Buffer.from(JSON.stringify(request)));
     return this.serial(async () => {
       const previous = this.keys.get(key);
-      if (previous) { if (previous.requestHash !== hash) throw new MeshError("idempotency_conflict", 409, "key already used for another request"); return structuredClone(previous.job); }
+      if (previous) { if (previous.requestHash !== hash) throw new MeshError("idempotency_conflict", 409, "key already used for another request"); return this.get(previous.job.jobId)!; }
       if (!this.storageReady || this.closed || this.options.workerAvailable?.() === false) throw new MeshError("storage_unavailable", 503, "3D generation unavailable");
       this.options.admission?.();
       const reserved = [...this.records.values()].filter((r) => !terminal(r.job) || r.job.error?.code === "worker_stop_failed").length;
@@ -127,7 +152,7 @@ export class MeshManager {
     return this.serial(async () => {
       const r = this.records.get(id);
       if (!r) throw new MeshError("not_found", 404, "3D job not found");
-      if (r.retryKey === key || r.job.status === "completed") return structuredClone(r.job);
+      if (r.retryKeys?.includes(key) || r.job.status === "completed") return this.get(id)!;
       if (r.job.status !== "failed" || r.job.error?.code === "worker_stop_failed" || !r.request || this.controllers.has(id)) {
         throw new MeshError("job_not_retryable", 409, "job is active, unavailable, or requires worker recovery");
       }
@@ -142,7 +167,9 @@ export class MeshManager {
       try {
         const image = r.sourceImageId ?? (r.request.source.type === "image-artifact" ? r.request.source.id : undefined);
         if (image) await this.pinImage(r, image);
-        r.queuedAt = new Date().toISOString(); r.retryKey = key;
+        r.queuedAt = new Date().toISOString();
+        r.retryKeys = [...(r.retryKeys ?? []), key];
+        r.cancelRequested = undefined;
         r.job = { ...r.job, status: "queued", stage: "queued", updatedAt: r.queuedAt, error: undefined };
         await this.save(r);
       } catch (error) { Object.assign(r, previous); await rm(this.workPath(id), { recursive: true, force: true }); throw error; }
@@ -191,17 +218,26 @@ export class MeshManager {
         });
         signal.throwIfAborted();
         const prepared = meshAssetSchema.parse(JSON.parse(await readFile(join(this.workPath(r.job.jobId), "prepared.json"), "utf8")));
-        const asset = await this.store.publish(this.workPath(r.job.jobId), prepared);
-        await this.update(r, { status: "completed", stage: "completed", assetId: asset.id, asset });
+        await this.serial(async () => {
+          signal.throwIfAborted();
+          const asset = await this.store.publish(this.workPath(r.job.jobId), prepared);
+          await this.commitJob(r, { status: "completed", stage: "completed", assetId: asset.id, asset });
+        });
       } catch (e) {
         const error = e instanceof MeshError ? e : new MeshError(signal.aborted ? "cancelled_or_timeout" : "generation_failed", 503, signal.aborted ? "generation cancelled or timed out" : "3D generation failed; inspect restricted logs");
         preserve = error.code === "worker_stop_failed";
         console.warn(`3D job ${r.job.jobId} failed: ${error.code}`);
         await this.update(r, { status: controller.signal.aborted && !preserve ? "cancelled" : "failed", stage: controller.signal.aborted && !preserve ? "cancelled" : "failed", error: error.resourceError ?? memoryResourceError(error.code, error.message) ?? { code: error.code, message: error.message } });
       } finally {
-        this.controllers.delete(r.job.jobId); this.workloads.delete(r.job.jobId); finish?.();
-        if (!preserve) await rm(this.workPath(r.job.jobId), { recursive: true, force: true });
-        this.runningDone?.resolve(); this.runningDone = undefined;
+        try {
+          this.controllers.delete(r.job.jobId);
+          this.workloads.delete(r.job.jobId);
+          finish?.();
+          if (!preserve) await this.cleanWork(r.job.jobId);
+        } finally {
+          this.runningDone?.resolve();
+          this.runningDone = undefined;
+        }
       }
     }
   }
@@ -220,19 +256,38 @@ export class MeshManager {
     await this.serial(async () => {
       const r = this.records.get(id); if (!r || terminal(r.job)) return;
       const controller = this.controllers.get(id);
-      if (controller) { controller.abort(); return; }
-      r.job = { ...r.job, status: "cancelled", stage: "cancelled", updatedAt: new Date().toISOString() };
+      if (controller) {
+        if (!r.cancelRequested) {
+          await this.save({ ...r, cancelRequested: true });
+          r.cancelRequested = true;
+        }
+        controller.abort();
+        return;
+      }
       this.workloads.delete(id);
-      await this.save(r); await rm(this.workPath(id), { recursive: true, force: true }); this.emit(r.job);
+      await this.commitJob(r, { status: "cancelled", stage: "cancelled" });
+      await this.cleanWork(id);
     });
     if (this.runningDone?.id === id) await this.runningDone.promise;
     return this.get(id);
+  }
+  private async cleanWork(id: string) {
+    try { await rm(this.workPath(id), { recursive: true, force: true }); }
+    catch { console.warn(`3D work cleanup deferred for ${id}`); }
   }
   private redact(r: Record) { r.request = undefined; r.sourceImageId = undefined; r.sourceMimeType = undefined;
     r.job = { jobId: r.job.jobId, createdAt: r.job.createdAt, updatedAt: new Date().toISOString(), status: "completed", stage: "deleted", deleted: true, statusUrl: r.job.statusUrl, eventsUrl: r.job.eventsUrl }; }
   async deleteAsset(id: string) {
     const jobId = this.store.get(id)?.jobId;
-    return this.store.remove(id, () => this.serial(async () => { for (const r of this.records.values()) if (r.job.assetId === id || (jobId !== undefined && r.job.jobId === jobId)) { this.redact(r); await this.save(r); this.emit(r.job); } }));
+    return this.serial(() => this.store.remove(id, async () => {
+      for (const r of this.records.values()) {
+        if (r.job.assetId === id || r.job.jobId === jobId) {
+          this.redact(r);
+          await this.save(r);
+          this.emit(r.job);
+        }
+      }
+    }));
   }
   async close() { this.closed = true; if (this.janitor) clearInterval(this.janitor); for (const c of this.controllers.values()) c.abort(); await this.draining; await this.tail; }
 }

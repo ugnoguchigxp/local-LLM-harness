@@ -85,6 +85,22 @@ test("parseRunning accepts array and legacy single-object shapes", () => {
   expect(parseRunning("{}")).toEqual([]);
 });
 
+test("observation shares one running response per listener and observes again on the next tick", async () => {
+  const calls = new Map<string, number>();
+  const first = "http://127.0.0.1:8083", second = "http://127.0.0.1:8084";
+  const runtimes = Array.from({ length: 21 }, (_, index) => ({
+    ...definition(index === 20 ? second : first), id: `runtime-${index}`,
+  }));
+  const backend = new LlamaSwapBackend(runtimes, { request: async url => {
+    calls.set(url, (calls.get(url) ?? 0) + 1);
+    return { ok: true, status: 200, body: JSON.stringify({ running: [] }) };
+  } });
+  expect(await backend.list()).toHaveLength(21);
+  expect([...calls.values()]).toEqual([1, 1]);
+  await backend.list();
+  expect([...calls.values()]).toEqual([2, 2]);
+});
+
 test("HOT when llama-swap reports ready and upstream health is ok", async () => {
   const fake = fakeSwap({ states: new Map([["qwen-worker", "ready"]]) });
   try {
@@ -126,14 +142,21 @@ test("STARTING when llama-swap reports starting", async () => {
   }
 });
 
-test("COLD when llama-swap itself is unreachable", async () => {
+test("unreachable llama-swap cannot confirm that the runtime is cold", async () => {
   const backend = new LlamaSwapBackend([definition("http://127.0.0.1:1")], {
     probeTimeoutMs: 200,
   });
   const probe = await backend.health("qwen-worker");
   expect(probe.service).toBe("Unknown");
   expect(probe.detail).toBe("llama-swap is unreachable");
-  expect(deriveStatus({ ...probe, startingGraceExpired: false })).toBe("COLD");
+  expect(deriveStatus({ ...probe, startingGraceExpired: false })).toBe("FAILED");
+});
+
+test("an incomplete running response cannot confirm that a model has stopped", async () => {
+  const backend = new LlamaSwapBackend([definition("http://127.0.0.1:8083")], {
+    request: async () => ({ ok: true, status: 200, body: '{"running":[null]}' }),
+  });
+  expect(await backend.health("qwen-worker")).toMatchObject({ service: "Unknown", healthOk: false });
 });
 
 test("COLD when the model is not in /running", async () => {
@@ -196,13 +219,16 @@ test("instance lifecycle manages a resident revision without legacy protection",
     expect((await backend.healthInstance(instance.id)).healthOk).toBeTrue();
     states.set("qwen-general", "stopped");
     const recovered = await backend.ensureInstance(revision, runtime);
-    expect(recovered.id).toBe(instance.id);
+    expect(recovered.id).not.toBe(instance.id);
+    expect(recovered.generation).toBe(instance.generation + 1);
     expect(fake.loads).toEqual(["qwen-general", "qwen-general"]);
     const replacement = compileProviderRevision({ runtime, runtimeRelease: "resident-r2" });
     await expect(backend.ensureInstance(replacement, runtime)).rejects.toMatchObject({
       code: "revision_conflict",
     });
     await backend.stopInstance(instance.id);
+    expect(fake.unloads).toEqual([]);
+    await backend.stopInstance(recovered.id);
     expect(fake.unloads).toEqual(["qwen-general"]);
   } finally {
     fake.server.stop(true);

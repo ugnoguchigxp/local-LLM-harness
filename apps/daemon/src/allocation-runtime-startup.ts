@@ -12,7 +12,7 @@ export async function startAndVerifyAllocationRuntimes(input: {
   backend: RuntimeBackend;
   observer: Pick<Observer, "getState" | "tick">;
   providerInstances: Pick<ProviderInstanceManager, "acquire" | "hasManagedRuntime">;
-  deadline: number;
+  deadline: number | (() => number);
   signal: AbortSignal;
   isActive: () => boolean;
   ensureDeployment?: (
@@ -31,10 +31,18 @@ export async function startAndVerifyAllocationRuntimes(input: {
   observation?.attribute("larm.allocation_id", input.allocation.id);
   let outcome = "complete";
   let probes = 0;
+  const deadlinePassed = () => {
+    const deadline = typeof input.deadline === "function" ? input.deadline() : input.deadline;
+    if (input.now() < deadline) return false;
+    outcome = "timed_out";
+    return true;
+  };
   try {
     const runtimeIds = [...new Set(input.allocation.bindings.map((binding) => binding.runtime))];
     for (const runtimeId of runtimeIds) {
       if (!input.isActive()) return "ready";
+      if (deadlinePassed()) return "timed_out";
+      input.signal.throwIfAborted();
       if (input.allocation.deploymentPolicy === "allow-listed") {
         if (!input.ensureDeployment) {
           throw new Error("allow-listed deployment is not configured");
@@ -46,6 +54,7 @@ export async function startAndVerifyAllocationRuntimes(input: {
           input.signal,
         );
         if (!input.isActive()) return "ready";
+        if (deadlinePassed()) return "timed_out";
         if (input.signal.aborted) throw input.signal.reason;
       }
       const runtime = getRuntime(input.registry, runtimeId);
@@ -64,6 +73,9 @@ export async function startAndVerifyAllocationRuntimes(input: {
           catch (error) { failed = true; throw error; }
           finally { startup?.finish(failed ? "error" : "complete"); }
         })();
+        if (!input.isActive()) return "ready";
+        if (deadlinePassed()) return "timed_out";
+        input.signal.throwIfAborted();
         for (const binding of input.allocation.bindings) {
           if (binding.runtime !== runtimeId) continue;
           binding.providerRevision = instance.revision;
@@ -76,10 +88,15 @@ export async function startAndVerifyAllocationRuntimes(input: {
 
     input.setPhase("verifying-runtime");
     while (input.isActive()) {
+      if (deadlinePassed()) return "timed_out";
+      input.signal.throwIfAborted();
       const probeStarted = performance.now();
       let state;
       try { state = await input.observer.tick(); }
       finally { observation?.measure("health_probe", performance.now() - probeStarted); probes++; }
+      if (!input.isActive()) return "ready";
+      if (deadlinePassed()) return "timed_out";
+      input.signal.throwIfAborted();
       for (const binding of input.allocation.bindings) {
         const snapshot = state.runtimes.find((item) => item.id === binding.runtime);
         if (snapshot) binding.status = snapshot.status;
@@ -93,7 +110,6 @@ export async function startAndVerifyAllocationRuntimes(input: {
       if (input.allocation.bindings.some((binding) => binding.status === "FAILED")) {
         throw new Error("one or more allocated runtimes failed during startup");
       }
-      if (input.now() >= input.deadline) { outcome = "timed_out"; return "timed_out"; }
       const waitStarted = performance.now();
       await input.sleep(input.pollIntervalMs);
       observation?.measure("poll_wait", performance.now() - waitStarted);

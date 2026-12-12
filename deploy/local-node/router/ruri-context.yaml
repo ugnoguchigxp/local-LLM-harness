@@ -26,6 +26,7 @@ runtime:
       minInstances: 1
       idleTtlSeconds: 60
   resources:
+    startupMemory: accelerator
     estimatedMemoryGB: 4
     maxConcurrentAllocations: 4
     maxConcurrentRequests: 1

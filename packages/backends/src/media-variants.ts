@@ -67,7 +67,7 @@ export class MediaVariantManager {
     script: string;
     idleTtlMs: { image: number; music: number; mesh?: number; "stable-audio"?: number; video?: number };
     beforeStart?: (variant: MediaVariant, signal?: AbortSignal) => void | Promise<void>;
-    acquireStartup?: (signal: AbortSignal) => Promise<() => void>;
+    acquireStartup?: (signal: AbortSignal, variant: MediaVariant) => Promise<() => void>;
     afterStart?: (variant: MediaVariant) => void | Promise<void>;
     afterStop?: (variant: MediaVariant) => void;
     onResourceWait?: (variant: MediaVariant, error: MediaVariantResourceError) => void;
@@ -103,7 +103,7 @@ export class MediaVariantManager {
         this.starting = true;
         try {
           const startSignal = AbortSignal.any([this.shutdown.signal, ...(signal ? [signal] : [])]);
-          this.startupLeases[variant] = await this.options.acquireStartup?.(startSignal);
+          this.startupLeases[variant] = await this.options.acquireStartup?.(startSignal, variant);
           try { await this.options.beforeStart?.(variant, startSignal); }
           catch (error) { this.releaseStartup(variant); throw error; }
           try {

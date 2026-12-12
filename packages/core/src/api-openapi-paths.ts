@@ -272,6 +272,12 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
               pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]*$",
               enum: agentProfileSelectorIdSchema.options,
             },
+          }, {
+            name: "contextCapacity",
+            in: "query",
+            required: false,
+            description: "Include default and selectable context sizes. Choices may require fallback.",
+            schema: { type: "string", enum: ["true"] },
           }],
         }
         : operationId === "provisionContextSource"
@@ -331,6 +337,19 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
               required: false,
               description: "Bounded readiness wait, formatted as wait=N where N is 1 through 300 seconds",
               schema: { type: "string", pattern: "^wait=([1-9][0-9]{0,2})$" },
+            }, {
+              name: "X-LARM-Connection-Idempotency",
+              in: "header",
+              required: false,
+              description: "Use expiring replay entries for additional demand on an existing connection.",
+              schema: { type: "string", enum: ["demand-v1"] },
+            }]
+            : operationId === "renewAgentConnection" ? [{
+              name: "X-LARM-Renewal-Idempotency",
+              in: "header",
+              required: false,
+              description: "Retain successful renewal results for the configured idempotency TTL.",
+              schema: { type: "string", enum: ["ttl-v1"] },
             }]
             : [])],
         }

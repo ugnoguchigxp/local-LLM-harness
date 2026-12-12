@@ -2,7 +2,7 @@ import { getRuntime, type Allocation, type Registry } from "@larm/core";
 import type { Operation } from "./controller";
 
 export type WaitingPromotionDecision =
-  | { kind: "admit" }
+  | { kind: "admit"; victims?: readonly Allocation[] }
   | { kind: "wait"; retryDelayMs?: number };
 
 export type WaitingPromotionQueuePort = {
@@ -18,11 +18,11 @@ export type WaitingPromotionQueuePort = {
 
 export type WaitingPromotionAdmissionPort = {
   registry: Registry;
-  prepareAdmission?: (allocation: Allocation) => void;
   providerSwitchHoldUntil: (runtimeIds: string[], priority: number) => number | undefined;
   isRuntimeBusy: (runtimeId: string) => boolean;
   hasHigherPriorityConflict: (allocation: Allocation, runtimeIds: string[]) => boolean;
-  evaluateAdmission: (allocation: Allocation) => { ok: boolean };
+  evaluateAdmission: (allocation: Allocation) => { ok: boolean; victims?: readonly Allocation[] };
+  preempt?: (victims: readonly Allocation[], priority: number) => void;
   reclaimMemory?: (allocation: Allocation) => Promise<void>;
   hasAdmittedResourceConflict: (runtimeIds: string[]) => boolean;
 };
@@ -65,7 +65,6 @@ export async function promoteWaitingAllocationBatch(input: {
   for (const allocation of prioritizeWaitingAllocations(queue.allocations())) {
     if (allocation.status !== "waiting" || Date.parse(allocation.expiresAt) <= queue.now()) continue;
     const runtimeIds = [...new Set(allocation.bindings.map((binding) => binding.runtime))];
-    admission.prepareAdmission?.(allocation);
     const evaluate = () => evaluateWaitingPromotion({
       registry: admission.registry,
       runtimeIds,
@@ -92,6 +91,7 @@ export async function promoteWaitingAllocationBatch(input: {
       if (promotionDecision.retryDelayMs !== undefined) requestRetry(promotionDecision.retryDelayMs);
       continue;
     }
+    admission.preempt?.(promotionDecision.victims ?? [], allocation.priority ?? 0);
     await commitWaitingAllocationPromotion({
       allocation,
       runtimeStatuses: lifecycle.runtimeStatuses(),
@@ -128,7 +128,7 @@ export function evaluateWaitingPromotion(input: {
   pollIntervalMs: number;
   isRuntimeBusy: (runtimeId: string) => boolean;
   hasHigherPriorityConflict: () => boolean;
-  evaluateAdmission: () => { ok: boolean };
+  evaluateAdmission: () => { ok: boolean; victims?: readonly Allocation[] };
   hasAdmittedResourceConflict: () => boolean;
 }): WaitingPromotionDecision {
   if (input.providerSwitchHoldUntil !== undefined) {
@@ -159,7 +159,7 @@ export function evaluateWaitingPromotion(input: {
       ? { kind: "wait" }
       : { kind: "wait", retryDelayMs: input.pollIntervalMs };
   }
-  return { kind: "admit" };
+  return { kind: "admit", ...(admission.victims?.length ? { victims: admission.victims } : {}) };
 }
 
 export async function commitWaitingAllocationPromotion(input: {

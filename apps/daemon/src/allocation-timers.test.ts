@@ -38,6 +38,21 @@ test("waiting promotion coalesces timers, cancels, and does not schedule during 
   expect(promoted).toEqual(["promote"]);
 });
 
+test("waiting promotion keeps the earliest scheduled callback", () => {
+  const { timers, scheduled } = fakeTimers();
+  let calls = 0;
+  const input = { draining: false, hasWaiting: true, promote: () => { calls++; } };
+  timers.scheduleWaitingPromotion({ ...input, delayMs: 300_000 });
+  timers.scheduleWaitingPromotion({ ...input, delayMs: 500 });
+  timers.scheduleWaitingPromotion({ ...input, delayMs: 1_000 });
+  expect(scheduled).toHaveLength(2);
+  expect(scheduled[0]?.cancelled).toBe(true);
+  scheduled[0]?.callback();
+  expect(calls).toBe(0);
+  scheduled[1]?.callback();
+  expect(calls).toBe(1);
+});
+
 test("idle stop replaces its timer, supports immediate stop, and respects drain", () => {
   const { timers, scheduled } = fakeTimers();
   const queued: Array<() => Promise<void>> = [];

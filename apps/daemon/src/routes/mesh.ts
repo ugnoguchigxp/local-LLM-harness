@@ -74,23 +74,34 @@ export function registerMeshRoutes(parent: Hono, options: { manager?: MeshManage
   });
   app.delete("/v1/3d/assets/:id", async (c) => await manager!.deleteAsset(c.req.param("id")) ? c.body(null, 204) : c.json(errorBody("not_found", "3D asset not found"), 404));
   const binary = async (c: Context, kind: "source" | "content") => {
-    const artifact = await manager!.store.content(c.req.param("id") ?? "", kind);
+    const artifact = await manager!.store.openContent(c.req.param("id") ?? "", kind);
     if (!artifact) return c.json(errorBody("not_found", "3D artifact not found"), 404);
-    const etag = `"${artifact.hash}"`;
-    c.header("etag", etag); c.header("content-type", artifact.mimeType); c.header("accept-ranges", "bytes");
-    if (c.req.header("if-none-match") === etag) return c.body(null, 304);
-    const data = artifact.data, range = c.req.header("range");
-    if (range && (!c.req.header("if-range") || c.req.header("if-range") === etag)) {
-      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-      const start = match?.[1] ? Number(match[1]) : match?.[2] ? Math.max(0, data.length - Number(match[2])) : NaN;
-      const end = match?.[1] && match[2] ? Math.min(Number(match[2]), data.length - 1) : data.length - 1;
-      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= data.length || end < start || (match?.[1] === "" && Number(match?.[2]) === 0)) {
-        c.header("content-range", `bytes */${data.length}`); return c.body(null, 416);
+    try {
+      const etag = `"${artifact.hash}"`;
+      c.header("etag", etag);
+      c.header("content-type", artifact.mimeType);
+      c.header("accept-ranges", "bytes");
+      if (c.req.header("if-none-match") === etag) return c.body(null, 304);
+      const size = artifact.size, range = c.req.header("range");
+      if (range && (!c.req.header("if-range") || c.req.header("if-range") === etag)) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+        const start = match?.[1] ? Number(match[1]) : match?.[2] ? Math.max(0, size - Number(match[2])) : NaN;
+        const end = match?.[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= size || end < start) {
+          c.header("content-range", `bytes */${size}`);
+          return c.body(null, 416);
+        }
+        const data = await artifact.read(start, end + 1);
+        c.header("content-range", `bytes ${start}-${end}/${size}`);
+        c.header("content-length", String(data.length));
+        return new Response(data, { status: 206, headers: c.res.headers });
       }
-      c.header("content-range", `bytes ${start}-${end}/${data.length}`); c.header("content-length", String(end - start + 1));
-      return new Response(data.subarray(start, end + 1), { status: 206, headers: c.res.headers });
+      const data = await artifact.read();
+      c.header("content-length", String(data.length));
+      return new Response(data, { headers: c.res.headers });
+    } finally {
+      await artifact.close();
     }
-    c.header("content-length", String(data.length)); return new Response(data, { headers: c.res.headers });
   };
   app.get("/v1/3d/assets/:id/content", (c) => binary(c, "content"));
   app.get("/v1/3d/assets/:id/source", (c) => binary(c, "source"));

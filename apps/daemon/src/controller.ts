@@ -1,7 +1,7 @@
 import { currentObservation, type Observability } from "./observability";
 import { AllocationNotifications } from "./allocation-notifications";
 import { AllocationLifecycleError } from "./allocation-lifecycle";
-import { resolveAllocationBindings } from "./allocation-binding-resolver";
+import { resolveAllocationBindings, type AllocationRuntimeConstraints } from "./allocation-binding-resolver";
 import { UsageProtectionError, type UsageCoordinator } from "./usage-coordinator";
 import type { ServiceMemoryReservation } from "@larm/core";
 import {
@@ -39,9 +39,9 @@ import {
   promoteWaitingAllocationBatch,
 } from "./allocation-waiting-promotion";
 import { reconcileOrphanedPreferredRuntimes } from "./control-plane-startup-reconciliation";
-import { AllocationPreemption } from "./allocation-preemption";
+import { AllocationPreemption, planAllocationPreemption } from "./allocation-preemption";
 import { MemoryReclaimer } from "./memory-reclaimer";
-import { admitLiveMemory } from "@larm/core";
+import { admitRuntimeStartupMemory } from "@larm/core";
 import { MemoryRetirements } from "./memory-retirements";
 import { ProviderRequestAdmissionError } from "./provider-request-admission";
 import { LegacyLeaseRegistry } from "./legacy-lease-registry";
@@ -299,6 +299,7 @@ export class ControlPlane {
       isoNow: () => this.isoNow(),
       sleep: options.sleep ?? ((ms) => Bun.sleep(ms)),
       pollIntervalMs: options.pollIntervalMs ?? 500,
+      startupTimeoutMs: options.startupTimeoutMs ?? 300_000,
       allocationLabels: (allocation) => this.allocationLabels(allocation),
       emit: (name, labels, value) => this.emit(name, labels, value),
       clearAllocationTimer: (id) => this.clearAllocationTimer(id),
@@ -320,9 +321,11 @@ export class ControlPlane {
       hasFreshState: () => this.hasFreshState(),
       getState: () => this.observer.getState(),
       scheduleAllocationExpiry: (allocation) => this.scheduleAllocationExpiry(allocation),
+      updateStartupDeadline: (allocation, operation) => this.allocationStartup.updateDeadline(allocation, operation),
       clearAllocationTimer: (id) => this.clearAllocationTimer(id),
       detachLegacyAllocation: (id) => this.detachLegacyAllocation(id),
       providerInstances: this.providerInstances,
+      currentInstance: (id) => this.providerInstances.isCurrentInstance(id),
       foregroundPriorityThreshold: () => this.foregroundPriorityThreshold(),
       holdForegroundProviders: (allocation) => this.holdForegroundProviders(allocation),
       allocationLabels: (allocation) => this.allocationLabels(allocation),
@@ -388,12 +391,9 @@ export class ControlPlane {
   async activateUsageProtection(priority: number): Promise<void> {
     if (!this.usage) return;
     this.usage.check();
-    for (const [id, owner] of [...this.usageAllocations]) {
-      if (owner !== this.usage.owner && activeAllocation(this.allocations.get(id)?.status ?? "released")) {
-        const result = await this.preemptAllocation(id, priority);
-        if (result.status !== 200) throw new UsageProtectionError(1);
-      }
-    }
+    const victims = [...this.usageAllocations].filter(([id, owner]) =>
+      owner !== this.usage?.owner && activeAllocation(this.allocations.get(id)?.status ?? "released"));
+    if (this.preemptAllocations(victims.map(([id]) => id), priority).status !== 200) throw new UsageProtectionError(1);
   }
 
   retainProviderRequest(allocationId: string, capability: string, requestId: string): string | undefined {
@@ -496,9 +496,18 @@ export class ControlPlane {
     return candidate ? getRuntime(this.registry, candidate.runtime)?.contextPools : undefined;
   }
 
+  getRouteContextCandidates(routeId: string) {
+    const route = this.registry.routes.find(route => route.id === routeId);
+    return (route?.candidates ?? []).map(candidate => ({
+      runtimeId: candidate.runtime,
+      fallback: candidate.purpose === "fallback",
+      pools: getRuntime(this.registry, candidate.runtime)?.contextPools,
+    }));
+  }
+
   getRuntimeStartupPolicy(runtimeId: string) {
     const runtime = this.registry.runtimes.find((item) => item.id === runtimeId);
-    return runtime ? providerStartupPolicy(runtime) : undefined;
+    return runtime ? providerStartupPolicy(runtime, this.options.idleTtlMs) : undefined;
   }
 
   getAllocationSignal(id: string): AbortSignal | undefined {
@@ -533,16 +542,20 @@ export class ControlPlane {
     return countActiveAllocations([...this.allocations.values()]);
   }
 
-  async allocate(request: AllocationRequest, options: { waitForSemanticReadiness?: boolean; independentAudio?: boolean } = {}) {
+  resolveAllocationRequest(request: AllocationRequest, runtimeConstraints?: AllocationRuntimeConstraints) {
+    return resolveAllocationBindings({
+      registry: this.registry,
+      state: this.observer.getState(),
+      request,
+      runtimeConstraints,
+      getRuntimeRelease: this.options.getRuntimeRelease,
+      getRuntimeReleaseDefinition: this.options.getRuntimeReleaseDefinition,
+      onRejected: (reason, route) => this.emit("allocation_rejected", { reason, route }),
+    });
+  }
+
+  async allocate(request: AllocationRequest, options: { waitForSemanticReadiness?: boolean; independentAudio?: boolean; runtimeConstraints?: AllocationRuntimeConstraints } = {}) {
     this.options.admitOnDemand?.();
-    if (options.independentAudio) {
-      const resolved = resolveAllocationBindings({ registry: this.registry, state: this.observer.getState(), request,
-        getRuntimeRelease: this.options.getRuntimeRelease, getRuntimeReleaseDefinition: this.options.getRuntimeReleaseDefinition, onRejected: () => {} });
-      if (!resolved.ok) return resolved.result;
-      if (resolved.bindings.some(binding => !["openai.audio-transcriptions.v1", "openai.audio-speech.v1"].includes(getRuntime(this.registry, binding.runtime)?.protocol ?? ""))) {
-        throw new Error("independent audio allocation contains a non-audio runtime");
-      }
-    }
     this.usage?.check();
     if (this.draining) {
       return {
@@ -562,15 +575,19 @@ export class ControlPlane {
         },
       };
     }
-    if (!options.independentAudio && this.usage && (this.retainedOwner !== undefined || (this.usage.canProtect && this.usage.protection.snapshot().preparing > 0))) {
-      const resolved = resolveAllocationBindings({
-        registry: this.registry, state: this.observer.getState(), request,
-        getRuntimeRelease: this.options.getRuntimeRelease,
-        getRuntimeReleaseDefinition: this.options.getRuntimeReleaseDefinition,
-        onRejected: () => {},
-      });
-      if (!resolved.ok) return resolved.result;
+    let resolved = this.resolveAllocationRequest(request, options.runtimeConstraints);
+    if (!resolved.ok) return resolved.result;
+    if (options.independentAudio) {
+      if (resolved.bindings.some(binding => !["openai.audio-transcriptions.v1", "openai.audio-speech.v1"].includes(getRuntime(this.registry, binding.runtime)?.protocol ?? ""))) {
+        throw new Error("independent audio allocation contains a non-audio runtime");
+      }
+    } else if (this.usage && (this.retainedOwner !== undefined || (this.usage.canProtect && this.usage.protection.snapshot().preparing > 0))) {
       await this.prepareUsageHandover(resolved.bindings.map(binding => binding.runtime));
+      resolved = this.resolveAllocationRequest(request, options.runtimeConstraints);
+      if (!resolved.ok) {
+        this.rollbackUsageProfile();
+        return resolved.result;
+      }
     }
     this.expireDueAllocations();
     const activeLimit = Math.max(1, this.options.maxActiveAllocations ?? 1_000);
@@ -588,40 +605,34 @@ export class ControlPlane {
       };
     }
     const admissionEnd = currentObservation()?.stage("allocation_admission");
-    const resolvedForMemory = resolveAllocationBindings({
-      registry: this.registry, state: this.observer.getState(), request,
-      getRuntimeRelease: this.options.getRuntimeRelease,
-      getRuntimeReleaseDefinition: this.options.getRuntimeReleaseDefinition,
-      onRejected: () => {},
-    });
-    if (resolvedForMemory.ok) {
-      const recovery = this.reclaimAllocationMemory(resolvedForMemory.bindings.map(b => b.runtime), request.priority ?? 0);
-      if (recovery) {
-        try { await recovery; }
-        catch (error) {
-          if (!options.independentAudio) this.rollbackUsageProfile();
-          admissionEnd?.();
-          this.emit("allocation_rejected", { reason: "memory_reclamation_failed" });
-          return { status: 503 as const, body: { error: { code: "memory_reclamation_failed", message: "could not safely reclaim runtime memory" } } };
-        }
-        // Recovery yields to other admissions; enforce the limit again before commit.
-        if (this.draining || this.activeAdmissionCount() >= activeLimit) {
-          if (!options.independentAudio) this.rollbackUsageProfile();
-          return { status: 503 as const, body: { error: { code: this.draining ? "draining" : "allocation_capacity", message: "allocation admission is unavailable" } } };
-        }
+    const recovery = this.reclaimAllocationMemory(resolved.bindings.map(binding => binding.runtime), request.priority ?? 0);
+    if (recovery) {
+      try { await recovery; }
+      catch (error) {
+        if (!options.independentAudio) this.rollbackUsageProfile();
+        admissionEnd?.();
+        this.emit("allocation_rejected", { reason: "memory_reclamation_failed" });
+        return { status: 503 as const, body: { error: { code: "memory_reclamation_failed", message: "could not safely reclaim runtime memory" } } };
+      }
+      // Recovery yields to other admissions; enforce the limit again before commit.
+      this.expireDueAllocations();
+      if (this.draining || this.activeAdmissionCount() >= activeLimit) {
+        if (!options.independentAudio) this.rollbackUsageProfile();
+        admissionEnd?.();
+        return { status: 503 as const, body: { error: { code: this.draining ? "draining" : "allocation_capacity", message: "allocation admission is unavailable" } } };
       }
     }
     const admission = planAllocationRequestAdmission({
       registry: this.registry,
       request,
+      runtimeConstraints: options.runtimeConstraints,
       getState: () => this.observer.getState(),
       getAllocations: () => [...this.allocations.values()],
       isLifecycleReserved: (runtimeId) => this.lifecycleReservations.has(runtimeId),
       isRuntimeMutating: (runtimeId) => this.options.isRuntimeMutating?.(runtimeId),
-      hasResourceConflict: (runtimeIds, predicate) => this.hasResourceConflict(runtimeIds, predicate),
       providerSwitchHoldUntil: (runtimeIds, priority) => this.providerSwitchHoldUntil(runtimeIds, priority),
-      preemptLowerPriorityConflicts: (priority, runtimeIds) =>
-        this.preemptLowerPriorityConflicts(priority, runtimeIds),
+      lowerPriorityConflicts: (priority, runtimeIds, allocations) =>
+        this.lowerPriorityConflicts(priority, runtimeIds, allocations),
       getRuntimeRelease: this.options.getRuntimeRelease,
       getRuntimeReleaseDefinition: this.options.getRuntimeReleaseDefinition,
       serviceReservations: this.options.getServiceReservations?.(),
@@ -635,6 +646,7 @@ export class ControlPlane {
     });
     admissionEnd?.();
     if (!admission.ok) { if (!options.independentAudio) this.rollbackUsageProfile(); return admission.result; }
+    this.commitPreemption(admission.victims, request.priority ?? 0);
     const now = this.now();
     const allocationId = this.uniqueId(
       createAllocationId(this.getBootEpoch(), this.options.random),
@@ -674,8 +686,8 @@ export class ControlPlane {
       createOperationId: () => this.createOperationId(),
       storeOperation: (operation) => this.operations.set(operation.id, operation),
       enqueueWaitingPromotion: () => this.enqueueWaitingPromotions(),
-      enqueueStartup: (allocation, operation, deadline) => {
-        const work = () => this.runAllocationEnsure(allocation, operation, deadline);
+      enqueueStartup: (allocation, operation) => {
+        const work = () => this.runAllocationEnsure(allocation, operation);
         if (options.independentAudio) this.enqueueAudio(work);
         else this.enqueue(work, "allocation_startup");
       },
@@ -685,6 +697,10 @@ export class ControlPlane {
 
   renewAllocation(id: string, ttlSeconds: number) {
     return this.allocationApi.renewAllocation(id, ttlSeconds);
+  }
+
+  renewAllocations(ids: readonly string[], ttlSeconds: number) {
+    return this.allocationApi.renewAllocations(ids, ttlSeconds);
   }
 
   resolveAllocation(id: string, capability: string) {
@@ -704,6 +720,10 @@ export class ControlPlane {
 
   async preemptAllocation(id: string, preemptingPriority: number) {
     return await this.allocationApi.preemptAllocation(id, preemptingPriority);
+  }
+
+  preemptAllocations(ids: readonly string[], preemptingPriority: number) {
+    return this.allocationApi.preemptAllocations(ids, preemptingPriority);
   }
 
   async prepare(request: PrepareRequest) {
@@ -794,7 +814,6 @@ export class ControlPlane {
   private async runAllocationEnsure(
     allocation: Allocation,
     operation: Operation,
-    deadline: number,
   ): Promise<void> {
     try { this.usage?.check(); }
     catch (error) {
@@ -802,7 +821,7 @@ export class ControlPlane {
       await this.releaseAllocation(allocation.id, "released", new AllocationLifecycleError("foreground_protected", "request stopped because another consumer is protected"));
       return;
     }
-    await this.allocationStartup.run(allocation, operation, deadline);
+    await this.allocationStartup.run(allocation, operation);
   }
 
   private async runEnsure(operation: Operation, abort: AbortController): Promise<void> {
@@ -843,6 +862,12 @@ export class ControlPlane {
         });
         if (!plan.stop.includes(runtimeId)) {
           continue;
+        }
+        // The managed idle timer may have stopped this runtime after the tick
+        // began. Recheck before issuing a second lifecycle command.
+        if (this.providerInstances.hasManagedRuntime(runtimeId)) {
+          const health = await this.backend.health(runtimeId);
+          if (health.service !== "Running" || this.providerInstances.hasRuntime(runtimeId)) continue;
         }
         await this.backend.stop(runtimeId);
       } catch (err) {
@@ -887,14 +912,17 @@ export class ControlPlane {
     return this.preemption.foregroundPriorityThreshold();
   }
 
-  private preemptLowerPriorityConflicts(priority: number, runtimeIds: string[]): void {
-    this.preemption.preemptLowerPriorityConflicts({
+  private lowerPriorityConflicts(priority: number, runtimeIds: string[], allocations: readonly Allocation[]): Allocation[] {
+    return this.preemption.lowerPriorityConflicts({
       priority,
       runtimeIds,
-      allocations: [...this.allocations.values()],
+      allocations,
       canPreempt: allocation => !this.allocationHasProviderRequests(allocation),
-      preempt: (allocationId, requestedPriority) => this.preemptAllocation(allocationId, requestedPriority),
     });
+  }
+
+  private commitPreemption(victims: readonly Allocation[], priority: number): void {
+    for (const victim of victims) this.allocationApi.preemptAllocation(victim.id, priority);
   }
 
   private holdForegroundProviders(allocation: Allocation): void {
@@ -946,17 +974,14 @@ export class ControlPlane {
   }
 
   private allocationStartupDeadline(allocation: Allocation): number {
-    return Math.min(
-      Date.parse(allocation.expiresAt),
-      this.now() + (this.options.startupTimeoutMs ?? 300_000),
-    );
+    return this.allocationStartup.deadline(allocation);
   }
 
-  private allocationAdmission(allocation: Allocation) {
+  private allocationAdmission(allocation: Allocation, allocations: readonly Allocation[] = this.admittedAllocations()) {
     return evaluateAllocationAdmission({
       registry: this.registry,
       state: this.observer.getState(),
-      allocations: this.admittedAllocations(),
+      allocations,
       candidateRuntimeIds: allocation.bindings.map((binding) => binding.runtime),
       serviceReservations: this.options.getServiceReservations?.(),
       requireFreshTelemetry: this.options.requireFreshTelemetry ?? false,
@@ -992,13 +1017,17 @@ export class ControlPlane {
       // Memory reclamation must not be hidden by a separate swap-group conflict.
       // Only actual cold loading needs new physical headroom.
       const state = this.observer.getState();
-      const cold = runtimeIds.map(id => getRuntime(this.registry, id)).find(runtime => runtime
+      const cold = runtimeIds.map(id => getRuntime(this.registry, id)).filter(runtime => runtime
         && !state.runtimes.some(s => s.id === runtime.id && (s.status === "HOT" || s.status === "BUSY")));
-      if (!cold || !this.options.requireFreshTelemetry) return { ok: true };
-      const node = this.registry.nodes.find(n => n.id === cold.node)!;
-      return admitLiveMemory({ state, node: cold.node, now: this.now(),
-        maxAgeMs: this.options.telemetryMaxAgeMs ?? 10_000, accelerator: true,
-        safetyFloorBytes: node.resources.reservedMemoryGB * 1024 ** 3 });
+      if (!this.options.requireFreshTelemetry) return { ok: true };
+      for (const runtime of cold) {
+        if (!runtime) continue;
+        const node = this.registry.nodes.find(n => n.id === runtime.node)!;
+        const result = admitRuntimeStartupMemory({ state, node, runtime, now: this.now(),
+          maxAgeMs: this.options.telemetryMaxAgeMs ?? 10_000 });
+        if (!result.ok) return result;
+      }
+      return { ok: true };
     };
     if (!isMemoryPressure(evaluateAdmission())) return;
     const recovery = Symbol("memory-recovery");
@@ -1109,16 +1138,6 @@ export class ControlPlane {
       },
       admission: {
         registry: this.registry,
-        prepareAdmission: allocation => {
-          const runtimeIds = allocation.bindings.map(binding => binding.runtime);
-          if (this.providerSwitchHoldUntil(runtimeIds, allocation.priority ?? 0) === undefined
-            && !this.registry.runtimes.some(runtime =>
-              (runtimeIds.includes(runtime.id) || (runtime.policy.swapGroup && runtimeIds.some(id =>
-                getRuntime(this.registry, id)?.policy.swapGroup === runtime.policy.swapGroup)))
-              && (this.lifecycleReservations.has(runtime.id) || this.options.isRuntimeMutating?.(runtime.id)))) {
-            this.preemptLowerPriorityConflicts(allocation.priority ?? 0, runtimeIds);
-          }
-        },
         providerSwitchHoldUntil: (runtimeIds, priority) =>
           this.providerSwitchHoldUntil(runtimeIds, priority),
         isRuntimeBusy: (runtimeId) =>
@@ -1130,7 +1149,18 @@ export class ControlPlane {
             (candidate) => admittedAllocation(candidate.status)
               && (candidate.priority ?? 0) > (allocation.priority ?? 0),
           ),
-        evaluateAdmission: (allocation) => this.allocationAdmission(allocation),
+        evaluateAdmission: (allocation) => {
+          const allocations = this.admittedAllocations();
+          const runtimeIds = allocation.bindings.map(binding => binding.runtime);
+          const { result, victims } = planAllocationPreemption(
+            allocations,
+            () => this.lowerPriorityConflicts(allocation.priority ?? 0, runtimeIds, allocations),
+            remaining => this.allocationAdmission(allocation, remaining),
+            result => result.ok,
+          );
+          return { ok: result.ok, victims };
+        },
+        preempt: (victims, priority) => this.commitPreemption(victims, priority),
         reclaimMemory: async (allocation) => {
           await this.reclaimAllocationMemory(allocation.bindings.map(b => b.runtime), allocation.priority ?? 0, allocation);
         },
@@ -1158,8 +1188,8 @@ export class ControlPlane {
         onReady: (allocation) => this.emit("allocation_ready", this.allocationLabels(allocation)),
         failMissingOperation: (allocation) =>
           this.allocationLifecycleAborts.get(allocation.id)?.abort(new Error("allocation failed")),
-        runEnsure: (allocation, operation, deadline) =>
-          this.runAllocationEnsure(allocation, operation, deadline),
+        runEnsure: (allocation, operation) =>
+          this.runAllocationEnsure(allocation, operation),
       },
     });
   }

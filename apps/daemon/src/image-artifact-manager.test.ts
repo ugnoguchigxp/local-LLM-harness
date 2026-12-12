@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
+import { Database } from "bun:sqlite";
 import { ImageArtifactManager } from "./image-artifact-manager";
 
 const roots: string[] = [];
@@ -99,5 +100,28 @@ describe("ImageArtifactManager", () => {
     } finally {
       manager.close();
     }
+  });
+
+  test("restart completes a deletion whose database transaction rolled back after file removal", async () => {
+    const { root, id, manager } = await fixture();
+    const path = join(root, "generation.sqlite3");
+    const db = new Database(path);
+    let restarted: ImageArtifactManager | undefined;
+    try {
+      db.exec("PRAGMA user_version=1; CREATE TABLE image_generations (artifact_id TEXT PRIMARY KEY, record_json TEXT)");
+      const insert = db.query("INSERT INTO image_generations VALUES (?, '{}')");
+      insert.run(id); insert.run("unrelated");
+      db.exec("CREATE TRIGGER fail_delete BEFORE DELETE ON image_generations BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END;");
+      await expect(manager.delete(id)).rejects.toThrow("image generation history is unavailable");
+      expect(await manager.get(id)).toBeUndefined();
+      expect(db.query("SELECT artifact_id FROM image_generations ORDER BY artifact_id").values()).toEqual([[id], ["unrelated"]]);
+      expect(await Bun.file(join(root, ".generation-removals", `${id}.json`)).exists()).toBe(true);
+      manager.close();
+      db.exec("DROP TRIGGER fail_delete");
+      restarted = new ImageArtifactManager(root, { pruneIntervalMs: 60_000 });
+      await restarted.initialize();
+      expect(db.query("SELECT artifact_id FROM image_generations").values()).toEqual([["unrelated"]]);
+      expect(await Bun.file(join(root, ".generation-removals", `${id}.json`)).exists()).toBe(false);
+    } finally { restarted?.close(); manager.close(); db.close(); }
   });
 });

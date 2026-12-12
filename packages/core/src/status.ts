@@ -31,5 +31,5 @@ export function deriveStatus(input: StatusInput): RuntimeStatus {
   if (isStartingCondition(input)) {
     return input.startingGraceExpired ? "FAILED" : "STARTING";
   }
-  return "COLD";
+  return input.service === "Stopped" ? "COLD" : "FAILED";
 }

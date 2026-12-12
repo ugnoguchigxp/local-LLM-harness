@@ -28,16 +28,18 @@ async function setup(custom?: (root: string) => MeshProvider, opts = {}) {
 async function done(m: MeshManager, id: string) { for (let i = 0; i < 200; i++) { const j = m.get(id)!; if (["completed", "failed", "cancelled"].includes(j.status)) return j; await Bun.sleep(5); } throw new Error("job did not finish"); }
 test("durable idempotency, pinning, publication, prompt chain, search edit, restart and deletion tombstones", async () => {
   const { root, store, m, counts } = await setup(), key = randomUUID();
-  const first = await m.create(input(), key), same = await m.create(input(), key);
+  const first = await m.create(input(), key), same = await m.create(input(), key.toUpperCase());
   expect(first.jobId).toBe(same.jobId);
   await expect(m.create({ ...input(), seed: 43 }, key)).rejects.toMatchObject({ code: "idempotency_conflict" });
   const job = await done(m, first.jobId); expect(job.status).toBe("completed"); expect(counts().generations).toBe(1);
   expect((await store.content(job.assetId!, "content"))!.data).toEqual(meshFixtureGlb());
   expect(store.list(meshQuerySchema.parse({ q: "ＲＯＢＯＴ ロボ", tags: "試作" })).total).toBe(1);
   await store.patch(job.assetId!, { title: "編集済み", tags: ["変更"] });
+  expect(m.get(job.jobId)?.asset?.title).toBe("編集済み");
   expect(store.list(meshQuerySchema.parse({ q: "編集", tags: "変更" })).total).toBe(1);
   await m.close(); const restored = new MeshManager(new MeshStore(root, { freeFloorBytes: 0, workBytes: 0 }), { image: async () => { throw Error(); }, generate: async () => { throw Error(); } }, { copyImage: async () => undefined });
   managers.push(restored); await restored.initialize(); expect(restored.get(first.jobId)!.status).toBe("completed");
+  expect(restored.get(job.jobId)?.asset?.title).toBe("編集済み");
   expect(await restored.deleteAsset(job.assetId!)).toBe(true); expect(await restored.store.content(job.assetId!, "content")).toBeUndefined();
   expect((await restored.create(input(), key)).deleted).toBe(true);
   const saved = await readFile(join(root, "jobs", `${first.jobId}.json`), "utf8"); expect(saved).not.toContain("ロボット"); expect(saved).not.toContain("image_aaa");
@@ -66,6 +68,25 @@ test("running cancellation stops only that job and queued cancellation does not 
   } }));
   const a = await m.create(input(), randomUUID()); await Bun.sleep(20); const b = await m.create(input(), randomUUID());
   expect((await m.cancel(b.jobId))!.status).toBe("cancelled"); expect((await m.cancel(a.jobId))!.status).toBe("cancelled"); expect(started).toBe(1); expect(aborted).toBe(true);
+});
+
+test("cancel observes a terminal job even when removing its work directory fails", async () => {
+  const started = Promise.withResolvers<void>();
+  const { m, root } = await setup(root => ({ image: async () => "", generate: async (_id, _seed, signal) => {
+    // Simulate an unavailable working volume during cancellation.
+    await rename(join(root, "work"), join(root, "detached-work"));
+    await writeFile(join(root, "work"), "unavailable");
+    started.resolve();
+    await new Promise<never>((_resolve, reject) => {
+      if (signal.aborted) reject(signal.reason);
+      else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  } }));
+  const j = await m.create(input(), randomUUID());
+  await started.promise;
+  expect((await m.cancel(j.jobId))?.status).toBe("cancelled");
+  expect(m.busy).toBe(false);
+  expect(await Bun.file(join(root, "detached-work", j.jobId, "source.image")).exists()).toBe(true);
 });
 test("SSE snapshot, Range, ETag, metadata patch and deletion endpoints work without a worker", async () => {
   const { m } = await setup(), j = await m.create(input(), randomUUID()), completed = await done(m, j.jobId), id = completed.assetId!;
@@ -110,9 +131,33 @@ test("stop failure keeps validated files private and recovery publishes without 
   } }));
   const j = await m.create(input(), randomUUID()), result = await done(m, j.jobId); expect(result.error!.code).toBe("worker_stop_failed"); expect(m.store.assets.size).toBe(0);
   expect(await Bun.file(join(root, "work", j.jobId, "prepared.json")).exists()).toBe(true); await m.close();
+  const prepared = await Bun.file(join(root, "work", j.jobId, "prepared.json")).json();
+  const incompleteStage = join(root, "work", `publish-${prepared.id}`);
+  await mkdir(incompleteStage);
+  await writeFile(join(incompleteStage, "model.glb"), "incomplete");
   let generated = false;
   const recovery = new MeshManager(new MeshStore(root, { freeFloorBytes: 0, workBytes: 0 }), { image: async () => "", generate: async () => { generated = true; } }, { copyImage: async () => undefined });
   managers.push(recovery); await recovery.initialize(); expect(recovery.get(j.jobId)!.status).toBe("completed"); expect(generated).toBe(false); expect(recovery.store.assets.size).toBe(1);
+});
+
+test("a retry key keeps its replay result across later attempts and restart", async () => {
+  let generates = 0;
+  const { m, root } = await setup(() => ({ image: async () => "", generate: async () => {
+    generates++;
+    throw new MeshError("memory_exhausted", 503, "fixture failure");
+  } }));
+  const job = await m.create(input(), randomUUID());
+  await done(m, job.jobId);
+  const a = randomUUID(), b = randomUUID();
+  for (const key of [a, b]) {
+    await m.retry(job.jobId, key);
+    await done(m, job.jobId);
+  }
+  await m.close();
+  const recovered = new MeshManager(new MeshStore(root), m.provider, { copyImage: async () => undefined });
+  managers.push(recovered); await recovered.initialize();
+  expect((await recovered.retry(job.jobId, a.toUpperCase())).status).toBe("failed");
+  expect(generates).toBe(3);
 });
 
 test("a deletion intent wins over a validated pre-completion recovery result", async () => {

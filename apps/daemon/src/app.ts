@@ -145,7 +145,6 @@ export function createAppComponents(deps: AppDeps) {
   const modelBroker = deps.modelBroker ?? (deps.agentConnectionCatalog
     ? new ModelBroker(deps.control, deps.agentConnectionCatalog, {
       startupTimeoutMs: deps.connectionReadyTimeoutMs ?? 300_000,
-      pollIntervalMs: deps.connectionPollIntervalMs ?? 50,
       leaseTtlSeconds: Math.min(
         86_400,
         Math.max(1, Math.ceil(((deps.connectionReadyTimeoutMs ?? 300_000) + (deps.gatewayTimeoutMs ?? 300_000)) / 1_000) + 60),

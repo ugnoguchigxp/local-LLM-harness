@@ -101,6 +101,8 @@ def health(request: Request):
     work = request.app.state.work
     return {"ready": True, "service": "embeddingd", "modelLoaded": True,
             "activeRequests": work.active, "queueDepth": work.queue.qsize(),
+            "maxConcurrentRequests": 1, "maxQueuedRequests": work.queue.maxsize,
+            "queueTimeoutMs": REQUEST_TIMEOUT * 1000,
             "embeddingSpace": work.engine.space}
 
 

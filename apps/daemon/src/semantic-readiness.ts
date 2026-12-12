@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import {
   getRuntime,
+  embeddingSpaceSchema,
+  type EmbeddingSpace,
   inspectEmbeddingResponse,
   inspectOpenAiChatCompletionJson,
   inspectOpenAiChatCompletionSse,
@@ -186,49 +188,71 @@ export class SemanticReadiness {
     if (!resolved.ok) return undefined;
     const cached = this.cache.get(resolved.key);
     if (!cached || cached.expiresAt <= this.now()) return undefined;
-    return this.withExecutionCapacity(
-      { ...cached.health, probe: cached.health.probe ? { ...cached.health.probe, cached: true } : undefined },
-      resolved.runtime!,
-    );
+    return this.present(cached.health, input, resolved, true);
   }
 
   async check(input: SemanticProbeInput): Promise<AgentProviderHealth> {
     const resolved = this.resolve(input);
     if (!resolved.ok) return resolved.health;
     const cached = this.cache.get(resolved.key);
-    if (cached && cached.expiresAt > this.now()) {
-      if (resolved.busy && cached.successful) {
-        return this.withExecutionCapacity({
-          ...cached.health,
-          acceptingRequests: false,
-          probe: cached.health.probe ? { ...cached.health.probe, cached: true } : undefined,
-        }, resolved.runtime!);
-      }
-      if (resolved.busy) {
-        return this.failure(input.provider, "provider_busy");
-      }
-      return this.withExecutionCapacity({
-        ...cached.health,
-        probe: cached.health.probe ? { ...cached.health.probe, cached: true } : undefined,
-      }, resolved.runtime!);
+    const valid = cached && cached.expiresAt > this.now() ? cached : undefined;
+    if (resolved.busy && !valid?.successful) return this.failure(input.provider, "provider_busy");
+    const refreshEmbedding = valid?.successful && input.provider.protocol === "larm.embedding.v1";
+    if (valid && !refreshEmbedding) return this.present(valid.health, input, resolved, true);
+
+    let task = this.inFlight.get(resolved.key);
+    if (!task) {
+      task = (refreshEmbedding ? this.refreshEmbedding(input, resolved, valid.health) : this.probe(input, resolved))
+        .finally(() => this.inFlight.delete(resolved.key));
+      this.inFlight.set(resolved.key, task);
     }
-    if (resolved.busy) {
-      return this.remember(resolved.key, this.failure(input.provider, "provider_busy"), false);
+    const health = await task;
+    const current = this.resolve(input);
+    if (!current.ok) return current.health;
+    if (current.key !== resolved.key) return this.failure(input.provider, "binding_changed");
+    return this.present(health, input, current, Boolean(valid));
+  }
+
+  private present(
+    health: AgentProviderHealth,
+    input: SemanticProbeInput,
+    resolved: Extract<ReturnType<SemanticReadiness["resolve"]>, { ok: true }>,
+    cached: boolean,
+  ): AgentProviderHealth {
+    return this.withExecutionCapacity({
+      ...health,
+      name: input.provider.name,
+      acceptingRequests: health.acceptingRequests && !resolved.busy,
+      probe: health.probe ? { ...health.probe, cached } : undefined,
+    }, resolved.runtime);
+  }
+
+  private async refreshEmbedding(
+    input: SemanticProbeInput,
+    resolved: Extract<ReturnType<SemanticReadiness["resolve"]>, { ok: true }>,
+    cached: AgentProviderHealth,
+  ): Promise<AgentProviderHealth> {
+    try {
+      const capacity = await this.embeddingCapacity(resolved.endpoint, resolved.runtime, input.provider.embeddingSpace,
+        AbortSignal.timeout(this.options.timeoutMs));
+      if (!capacity) return this.remember(resolved.key, this.failure(input.provider, "invalid_response"), false);
+      const fresh = { ...cached, capacity };
+      const entry = this.cache.get(resolved.key);
+      if (entry?.health === cached) entry.health = fresh;
+      return fresh;
+    } catch {
+      return this.failure(input.provider, "invalid_response");
     }
-    const pending = this.inFlight.get(resolved.key);
-    if (pending) return await pending;
-    const task = this.probe(input, resolved).finally(() => this.inFlight.delete(resolved.key));
-    this.inFlight.set(resolved.key, task);
-    return await task;
   }
 
   private resolve(input: SemanticProbeInput):
-    | { ok: true; key: string; endpoint: string; runtime: ReturnType<typeof getRuntime>; release?: string; busy: boolean }
+    | { ok: true; key: string; endpoint: string; runtime: NonNullable<ReturnType<typeof getRuntime>>; release?: string; busy: boolean }
     | { ok: false; health: AgentProviderHealth } {
     const result = this.options.control.resolveAllocation(input.allocationId, input.provider.capability);
     if (result.status !== 200) {
       const error = result.body as { error?: { code?: string } };
-      const reason = error.error?.code === "stale_state" ? "stale_state" : "allocation_inactive";
+      const reason = error.error?.code === "stale_state" ? "stale_state"
+        : error.error?.code === "provider_generation_changed" ? "binding_changed" : "allocation_inactive";
       return { ok: false, health: this.failure(input.provider, reason) };
     }
     const binding = result.body;
@@ -246,6 +270,10 @@ export class SemanticReadiness {
       runtimeContract: digest(runtime),
       protocol: input.provider.protocol,
       publicModel: input.provider.publicModel,
+      embeddingSpace: input.provider.embeddingSpace,
+      providerRevision: binding.providerRevision,
+      instanceId: binding.instanceId,
+      instanceGeneration: binding.instanceGeneration,
       bindingRevision: digest({
         capability: binding.capability,
         route: binding.route,
@@ -278,27 +306,22 @@ export class SemanticReadiness {
     // TTS readiness observes service state; it must never synthesize or take an
     // inference slot away from a consumer's explicit speech request.
     const isSpeech = input.provider.protocol === "openai.audio-speech.v1";
+    const pools = resolved.runtime.contextPools;
+    const pool = pools?.pools.find(item => item.maxTokens === pools.defaultTokens);
     const release = isSpeech ? () => {} : this.options.executionGate.tryAcquire(
       resolved.runtime!.id,
       resolved.runtime!.resources,
       abort.signal,
+      pool ? { name: String(pool.maxTokens), slots: pool.slots } : undefined,
     );
     if (!release) {
       clearTimeout(timeout);
-      const previous = this.cache.get(resolved.key);
-      if (resolved.busy && previous?.successful && previous.expiresAt > this.now()) {
-        return {
-          ...previous.health,
-          acceptingRequests: false,
-          probe: previous.health.probe ? { ...previous.health.probe, cached: true } : undefined,
-        };
-      }
       return this.remember(resolved.key, this.failure(input.provider, "provider_busy"), false);
     }
     const startedAt = this.now();
     try {
       const upstreamCapacity = input.provider.protocol === "larm.embedding.v1"
-        ? await this.embeddingCapacity(resolved.endpoint, resolved.runtime!, abort.signal)
+        ? await this.embeddingCapacity(resolved.endpoint, resolved.runtime, input.provider.embeddingSpace, abort.signal)
         : undefined;
       if (input.provider.protocol === "larm.embedding.v1" && !upstreamCapacity) {
         return this.remember(resolved.key, this.failure(input.provider, "invalid_response"), false);
@@ -331,11 +354,12 @@ export class SemanticReadiness {
         }
       }
       const observedAt = new Date(this.now()).toISOString();
-      const health = this.withExecutionCapacity({
+      const health: AgentProviderHealth = {
         name: input.provider.name,
         capability: input.provider.capability,
         ready: true,
-        acceptingRequests: !resolved.busy,
+        acceptingRequests: true,
+        ...(upstreamCapacity ? { capacity: upstreamCapacity } : {}),
         probe: {
           kind: isSpeech ? "health-check" : "semantic-inference",
           protocol: input.provider.protocol,
@@ -345,7 +369,7 @@ export class SemanticReadiness {
           cached: false,
           observedAt,
         },
-      }, resolved.runtime!, isSpeech ? 0 : 1);
+      };
       return this.remember(resolved.key, health, true);
     } catch (error) {
       const reason = abort.signal.aborted ? "probe_timeout" : "invalid_response";
@@ -359,26 +383,24 @@ export class SemanticReadiness {
   private withExecutionCapacity(
     health: AgentProviderHealth,
     runtime: NonNullable<ReturnType<typeof getRuntime>>,
-    excludeActive = 0,
   ): AgentProviderHealth {
     if (!health.ready) return health;
     const snapshot = this.options.executionGate.snapshot(runtime.id);
-    const activeRequests = Math.max(0, snapshot.active - excludeActive);
-    const queueDepth = snapshot.queued;
-    const saturated = activeRequests >= runtime.resources.maxConcurrentRequests
-      && queueDepth >= runtime.resources.maxQueuedRequests;
+    const upstream = health.capacity;
+    const policy = runtime.resources;
+    const maxConcurrentRequests = Math.min(policy.maxConcurrentRequests, upstream?.maxConcurrentRequests ?? Infinity);
+    const maxQueuedRequests = Math.min(policy.maxQueuedRequests, upstream?.maxQueuedRequests ?? Infinity);
+    const queueTimeoutMs = Math.min(policy.queueTimeoutMs, upstream?.queueTimeoutMs ?? Infinity);
+    const activeRequests = Math.max(snapshot.active, upstream?.activeRequests ?? 0);
+    const queueDepth = Math.max(snapshot.queued, upstream?.queueDepth ?? 0);
+    const saturated = (snapshot.active >= policy.maxConcurrentRequests && snapshot.queued >= policy.maxQueuedRequests)
+      || Boolean(upstream?.retryAfterMs);
     return {
       ...health,
       acceptingRequests: health.acceptingRequests && !saturated,
       capacity: {
-        ready: true,
-        activeRequests,
-        maxConcurrentRequests: runtime.resources.maxConcurrentRequests,
-        queueDepth,
-        maxQueuedRequests: runtime.resources.maxQueuedRequests,
-        queueTimeoutMs: runtime.resources.queueTimeoutMs,
-        retryAfterMs: saturated ? runtime.resources.queueTimeoutMs : 0,
-        completionGuaranteed: false,
+        ready: true, activeRequests, maxConcurrentRequests, queueDepth, maxQueuedRequests, queueTimeoutMs,
+        retryAfterMs: saturated ? queueTimeoutMs : 0, completionGuaranteed: false,
       },
     };
   }
@@ -569,6 +591,7 @@ export class SemanticReadiness {
   private async embeddingCapacity(
     endpoint: string,
     runtime: NonNullable<ReturnType<typeof getRuntime>>,
+    expectedSpace: EmbeddingSpace | undefined,
     signal: AbortSignal,
   ): Promise<EmbeddingCapacity | undefined> {
     const response = await withAbort((this.options.fetchImpl ?? fetch)(`${endpoint.replace(/\/+$/, "")}/health`, {
@@ -602,24 +625,44 @@ export class SemanticReadiness {
       || Number(health.queueDepth) < 0
       || Number(health.queueDepth) > 100_000
     ) return undefined;
+    if (!expectedSpace) return undefined;
+    if (health.embeddingSpace !== undefined) {
+      const actual = embeddingSpaceSchema.safeParse(health.embeddingSpace);
+      const normalized = (space: EmbeddingSpace) => ({ ...space, inputTypes: [...space.inputTypes].sort() });
+      if (!actual.success || digest(normalized(actual.data)) !== digest(normalized(expectedSpace))) return undefined;
+    } else if (health.model && typeof health.model === "object") {
+      const model = health.model as Record<string, unknown>;
+      for (const key of ["id", "revision", "artifactDigest"] as const) {
+        if (model[key] !== undefined && model[key] !== expectedSpace.model[key]) return undefined;
+      }
+    }
+    const limit = (key: string, defaultValue: number, minimum: number) => {
+      const value = health[key];
+      return value === undefined ? defaultValue
+        : typeof value === "number" && Number.isSafeInteger(value) && value >= minimum && value <= 3_600_000 ? value : undefined;
+    };
+    const maxConcurrentRequests = limit("maxConcurrentRequests", runtime.resources.maxConcurrentRequests, 1);
+    const maxQueuedRequests = limit("maxQueuedRequests", runtime.resources.maxQueuedRequests, 0);
+    const queueTimeoutMs = limit("queueTimeoutMs", runtime.resources.queueTimeoutMs, 1);
+    if (maxConcurrentRequests === undefined || maxQueuedRequests === undefined || queueTimeoutMs === undefined) return undefined;
     const activeRequests = Number(health.activeRequests);
     const queueDepth = Number(health.queueDepth);
-    const saturated = activeRequests >= runtime.resources.maxConcurrentRequests
-      && queueDepth >= runtime.resources.maxQueuedRequests;
+    const saturated = activeRequests >= maxConcurrentRequests && queueDepth >= maxQueuedRequests;
     return {
-      ready: true,
-      activeRequests,
-      maxConcurrentRequests: runtime.resources.maxConcurrentRequests,
-      queueDepth,
-      maxQueuedRequests: runtime.resources.maxQueuedRequests,
-      queueTimeoutMs: runtime.resources.queueTimeoutMs,
-      retryAfterMs: saturated ? runtime.resources.queueTimeoutMs : 0,
-      completionGuaranteed: false,
+      ready: true, activeRequests, maxConcurrentRequests, queueDepth, maxQueuedRequests, queueTimeoutMs,
+      retryAfterMs: saturated ? queueTimeoutMs : 0, completionGuaranteed: false,
     };
   }
 
   private remember(key: string, health: AgentProviderHealth, successful: boolean): AgentProviderHealth {
-    this.cache.set(key, { health, successful, expiresAt: this.now() + (successful ? 10_000 : 1_000) });
+    const now = this.now();
+    if (this.cache.size >= 4096) {
+      for (const [previousKey, previous] of this.cache) {
+        if (previous.expiresAt <= now) this.cache.delete(previousKey);
+      }
+      if (this.cache.size >= 4096) this.cache.delete(this.cache.keys().next().value!);
+    }
+    this.cache.set(key, { health, successful, expiresAt: now + (successful ? 10_000 : 1_000) });
     return health;
   }
 

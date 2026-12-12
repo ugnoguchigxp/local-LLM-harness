@@ -19,6 +19,7 @@ type ManagedInstance = {
   idleDeadline?: string;
   idleTimer?: ReturnType<typeof setTimeout>;
   stopWhenIdle?: boolean;
+  stopFailures?: number;
 };
 
 type EnsureFlight = {
@@ -39,6 +40,7 @@ export type ProviderInstanceInspection = {
 
 export class ProviderInstanceManager {
   private readonly stopping = new Map<string, Promise<boolean>>();
+  private closed = false;
   private retainedRuntimes = new Set<string>();
   private readonly profileManagedRuntimes = new Set<string>();
 
@@ -104,6 +106,11 @@ export class ProviderInstanceManager {
     return this.managedRuntimeIds.has(runtimeId);
   }
 
+  isCurrentInstance(instanceId: string): boolean {
+    const record = this.byId.get(instanceId);
+    return Boolean(record && !record.stopFailures && !this.ensures.has(record.instance.revision) && this.isCurrent(record));
+  }
+
   async reclaimIdle(runtimeId: string): Promise<boolean> {
     const records = [...this.byId.values()].filter(record => record.runtime.id === runtimeId);
     if (this.isRetained(runtimeId) || [...this.ensures.values()].some(f => f.runtimeId === runtimeId)) return false;
@@ -125,6 +132,8 @@ export class ProviderInstanceManager {
     const record = [...this.byId.values()].find(
       (item) => item.instance.runtimeId === runtimeId
         && !this.stopping.has(item.instance.id)
+        && !item.stopFailures
+        && !this.ensures.has(item.instance.revision)
         && ["STARTING", "HOT", "BUSY"].includes(item.instance.status)
         && (!providerRevision || item.instance.revision === providerRevision),
     );
@@ -155,7 +164,16 @@ export class ProviderInstanceManager {
         await (signal ? withAbort(retirement, signal) : retirement);
         continue;
       }
-      if (record && this.backend.healthInstance && this.backend.ensureInstance) {
+      let recovering: ManagedInstance | undefined;
+      if (record?.stopFailures) {
+        if (!await this.stopIfIdle(record.instance.id, record.instance.generation)) {
+          throw new LifecycleError("revision_conflict", `runtime ${runtime.id} has an unconfirmed stop`);
+        }
+        continue;
+      }
+      if (record && this.ensures.has(revision.revision)) {
+        record = undefined;
+      } else if (record && this.backend.healthInstance && this.backend.ensureInstance) {
         let observed;
         try {
           const health = this.backend.healthInstance(record.instance.id);
@@ -165,12 +183,15 @@ export class ProviderInstanceManager {
           throw error;
         }
         if (!this.isCurrent(record)) continue;
-        record.instance.status = observed.status;
-        if (!["STARTING", "HOT", "BUSY"].includes(observed.status)) {
-          const recover = () => this.backend.ensureInstance!(revision, runtime, signal);
-          const recovered = await (this.options.withStartup?.(runtime, signal, recover) ?? recover());
-          if (!this.isCurrent(record)) continue;
-          record.instance = recovered;
+        if (this.ensures.has(revision.revision)) continue;
+        signal?.throwIfAborted();
+        if (observed.service === "Stopped" && observed.status === "COLD") {
+          recovering = record;
+          record = undefined;
+        } else if (!["STARTING", "HOT", "BUSY"].includes(observed.status)) {
+          throw new LifecycleError("start_failed", `cannot confirm a healthy or stopped instance for runtime ${runtime.id}`);
+        } else {
+          record.instance.status = observed.status;
         }
       }
       if (record?.instance.status === "FAILED" && this.referenceCount(record) === 0 && record.warmRefs === 0) {
@@ -217,6 +238,7 @@ export class ProviderInstanceManager {
 
         let flight = this.ensures.get(revision.revision);
         if (!flight) {
+          if (recovering) this.cancelIdle(recovering);
           const controller = new AbortController();
           let createdFlight!: EnsureFlight;
           const promise = (async () => {
@@ -230,17 +252,27 @@ export class ProviderInstanceManager {
               refs: { allocation: new Set(), request: new Set(), mutation: new Set() },
               warmRefs: 0,
             };
+            if (recovering?.instance.id === instance.id) {
+              // The backend re-observed the original service alive before loading.
+              recovering.instance = instance;
+              return recovering;
+            }
+            if (recovering) {
+              this.byId.delete(recovering.instance.id);
+              created.warmRefs = recovering.warmRefs;
+            }
             this.byRevision.set(revision.revision, created);
             this.byId.set(instance.id, created);
             this.managedRuntimeIds.add(runtime.id);
             this.emit("provider_instance_ensured", created);
-            if (createdFlight.waiters.size === 0) this.scheduleIfIdle(created);
             return created;
           })().finally(() => {
             createdFlight.settled = true;
             if (this.ensures.get(revision.revision) === createdFlight) {
               this.ensures.delete(revision.revision);
             }
+            const current = this.byRevision.get(revision.revision);
+            if (current && createdFlight.waiters.size === 0) this.scheduleIfIdle(current);
           });
           createdFlight = {
             runtimeId: runtime.id,
@@ -271,6 +303,7 @@ export class ProviderInstanceManager {
         }
       }
       if (!this.isCurrent(record)) continue;
+      signal?.throwIfAborted();
       this.cancelIdle(record);
       record.stopWhenIdle = false;
       record.refs.allocation.add(allocationId);
@@ -301,7 +334,8 @@ export class ProviderInstanceManager {
   }
 
   releaseRequest(instanceId: string, requestId: string): void {
-    const record = this.required(instanceId);
+    const record = this.byId.get(instanceId);
+    if (!record) return;
     record.refs.request.delete(requestId);
     this.scheduleIfIdle(record);
   }
@@ -314,7 +348,8 @@ export class ProviderInstanceManager {
   }
 
   releaseMutation(instanceId: string, mutationId: string): void {
-    const record = this.required(instanceId);
+    const record = this.byId.get(instanceId);
+    if (!record) return;
     record.refs.mutation.delete(mutationId);
     this.scheduleIfIdle(record);
   }
@@ -341,6 +376,7 @@ export class ProviderInstanceManager {
   }
 
   close(): void {
+    this.closed = true;
     for (const record of this.byId.values()) this.cancelIdle(record);
   }
 
@@ -379,14 +415,13 @@ export class ProviderInstanceManager {
   }
 
   private scheduleIfIdle(record: ManagedInstance): void {
+    if (this.closed || this.ensures.has(record.instance.revision)) return;
     if (this.isRetained(record.runtime.id)) return;
     if (this.referenceCount(record) > 0 || record.warmRefs > 0) return;
     this.cancelIdle(record);
-    const configured = managedWarmPolicy(record.runtime).idleTtlSeconds * 1_000;
-    // The daemon-wide Preferred grace period must not override an elastic
-    // runtime's explicit on-demand lifetime (including immediate release).
-    const ttl = record.stopWhenIdle ? 0 : record.runtime.policy.class === "preferred"
-      ? this.options.idleTtlMs ?? configured : configured;
+    const configured = managedWarmPolicy(record.runtime, this.options.idleTtlMs).idleTtlSeconds * 1_000;
+    const ttl = record.stopFailures ? Math.min(30_000, 500 * 2 ** (record.stopFailures - 1))
+      : record.stopWhenIdle ? 0 : configured;
     const expectedGeneration = record.instance.generation;
     record.idleDeadline = new Date(this.now() + Math.max(0, ttl)).toISOString();
     const stop = () => void this.stopIfIdle(record.instance.id, expectedGeneration);
@@ -409,9 +444,8 @@ export class ProviderInstanceManager {
     if (!record) return true;
     if (this.isRetained(record.runtime.id)) return false;
     if (record.instance.generation !== expectedGeneration) return false;
-    record.idleTimer = undefined;
-    record.idleDeadline = undefined;
-    if (this.referenceCount(record) > 0 || record.warmRefs > 0) return false;
+    this.cancelIdle(record);
+    if (this.referenceCount(record) > 0 || record.warmRefs > 0 || this.ensures.has(record.instance.revision)) return false;
     record.instance.status = "STOPPING";
     try {
       await this.backend.drainInstance?.(instanceId);
@@ -432,6 +466,8 @@ export class ProviderInstanceManager {
       return true;
     } catch {
       record.instance.status = "FAILED";
+      record.stopFailures = Math.min(7, (record.stopFailures ?? 0) + 1);
+      this.scheduleIfIdle(record);
       this.emit("provider_instance_stop_failed", record);
       return false;
     }

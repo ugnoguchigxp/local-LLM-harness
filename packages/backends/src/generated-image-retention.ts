@@ -87,6 +87,7 @@ export class GeneratedImageArtifactRetention {
   async prune(
     requiredBytes = 0,
     protectedArtifactIds = new Set<string>(),
+    beforeRemove?: (artifactId: string) => Promise<void>,
   ): Promise<GeneratedImagePruneResult> {
     if (!Number.isSafeInteger(requiredBytes) || requiredBytes < 0 || requiredBytes > this.maxBytes) {
       throw new GeneratedImageRetentionError(
@@ -102,6 +103,7 @@ export class GeneratedImageArtifactRetention {
       for (const artifact of artifacts) {
         if (remainingBytes <= targetBeforeWrite) break;
         if (protectedArtifactIds.has(artifact.artifactId)) continue;
+        await beforeRemove?.(artifact.artifactId);
         await this.removeDirectory(artifact.directory);
         remainingBytes = Math.max(0, remainingBytes - artifact.bytes);
         removedArtifactIds.push(artifact.artifactId);

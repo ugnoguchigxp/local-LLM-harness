@@ -524,6 +524,9 @@ test("v3 agent profile discovery preserves advertised Chat Completions context b
             protocol: "openai.chat-completions.v1",
             endpoint: "/v1/chat/completions",
             model: "qwen-agent-worker",
+            ...(new URL(observed.url).searchParams.get("contextCapacity") === "true" ? {
+              contextCapacity: { defaultTokens: 32_768, choices: [{ tokens: 32_768, requiresFallback: false }] },
+            } : {}),
             contextWindow: {
               maxTokens: 65_536,
               outputReserveTokens: 4_096,
@@ -547,6 +550,26 @@ test("v3 agent profile discovery preserves advertised Chat Completions context b
 
   await client.listAgentProfilesV3("SAAA-gemma4-26b");
   expect(new URL(observed!.url).searchParams.get("profile")).toBe("SAAA-gemma4-26b");
+  const options = await client.listAgentProfileContextCapacity("SAAA-gemma4-26b");
+  expect(new URL(observed!.url).searchParams.get("contextCapacity")).toBe("true");
+  expect(options.profiles[0]?.providers[0]?.contextCapacity?.defaultTokens).toBe(32_768);
+});
+
+test("wait for a selected non-audio provider checks claimability and replay policies are opt-in", async () => {
+  const { connection } = decisionConnectionFixture("aconn_epoch-test_probe", "2026-08-28T00:05:00.000Z");
+  const probing = { ...connection, status: "probing" as const, providers: connection.providers.map(provider => ({ ...provider, claimable: false })) };
+  const requests: Request[] = [];
+  const client = new LarmClient({
+    baseUrl: "http://127.0.0.1:9810",
+    fetch: async (input, init) => { requests.push(new Request(input.toString(), init)); return json(connection); },
+  });
+  const ready = await client.waitForAgentConnection(probing, { providers: [connection.providers[0]!.name], pollIntervalMs: 1 });
+  expect(ready.status).toBe("ready");
+  expect(requests).toHaveLength(1);
+  await client.createAgentConnection({ profile: "contextStill", audience: "same-host" }, { demandReplay: "demand-v1" });
+  await client.renewAgentConnection(connection.id, 120, { renewalReplay: "ttl-v1" });
+  expect(requests[1]?.headers.get("x-larm-connection-idempotency")).toBe("demand-v1");
+  expect(requests[2]?.headers.get("x-larm-renewal-idempotency")).toBe("ttl-v1");
 });
 
 test("reference client reads strict service activity and uses the optional control bearer", async () => {

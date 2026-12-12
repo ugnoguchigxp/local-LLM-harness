@@ -15,6 +15,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 0
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 12
       maxConcurrentAllocations: 1
       maxConcurrentRequests: 1
@@ -42,6 +43,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 0
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 12
       maxConcurrentAllocations: 1
       maxConcurrentRequests: 1
@@ -66,6 +68,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 0
     resources:
+      startupMemory: cpu
       estimatedMemoryGB: 2
       maxConcurrentAllocations: 1
       maxConcurrentRequests: 1
@@ -132,6 +135,7 @@ runtimes:
       allowedModes:
         - source-rebuild
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 40
       maxConcurrentAllocations: 1
       maxConcurrentRequests: 1
@@ -150,6 +154,7 @@ runtimes:
       - llm.reasoning
       - llm.coding
     protocol: openai.chat-completions.v1
+    chatCompatibility: qwen38-tool-choice-v1
     backend: llama-swap
     node: local-node
     policy:
@@ -179,6 +184,7 @@ runtimes:
       - llm.reasoning
       - llm.coding
     protocol: openai.chat-completions.v1
+    chatCompatibility: qwen38-tool-choice-v1
     backend: llama-swap
     node: local-node
     policy:
@@ -208,6 +214,7 @@ runtimes:
       - llm.reasoning
       - llm.coding
     protocol: openai.chat-completions.v1
+    chatCompatibility: qwen38-tool-choice-v1
     backend: llama-swap
     node: local-node
     policy:
@@ -267,6 +274,7 @@ runtimes:
       - llm.reasoning
       - llm.coding
     protocol: openai.chat-completions.v1
+    chatCompatibility: qwen38-tool-choice-v1
     backend: llama-swap
     node: local-node
     policy:
@@ -626,6 +634,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 60
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 10
       maxConcurrentRequests: 1
       maxQueuedRequests: 0
@@ -649,6 +658,7 @@ runtimes:
         minInstances: 1
         idleTtlSeconds: 60
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 1
       maxConcurrentRequests: 1
       maxQueuedRequests: 0
@@ -676,6 +686,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 0
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 8
       maxConcurrentRequests: 1
       maxQueuedRequests: 0
@@ -703,6 +714,7 @@ runtimes:
         minInstances: 1
         idleTtlSeconds: 0
     resources:
+      startupMemory: cpu
       estimatedMemoryGB: 1
       maxConcurrentRequests: 1
       maxQueuedRequests: 0
@@ -730,6 +742,7 @@ runtimes:
         minInstances: 1
         idleTtlSeconds: 60
     resources:
+      startupMemory: cpu
       estimatedMemoryGB: 1.5
       maxConcurrentRequests: 1
       maxQueuedRequests: 2
@@ -753,6 +766,7 @@ runtimes:
         minInstances: 1
         idleTtlSeconds: 60
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 5
       maxConcurrentRequests: 1
       maxQueuedRequests: 0
@@ -797,6 +811,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 60
     resources:
+      startupMemory: cpu
       estimatedMemoryGB: 1
       maxConcurrentAllocations: 8
       maxConcurrentRequests: 1
@@ -843,6 +858,7 @@ runtimes:
         minInstances: 1
         idleTtlSeconds: 60
     resources:
+      startupMemory: cpu
       estimatedMemoryGB: 16
       maxConcurrentAllocations: 8
       maxConcurrentRequests: 1
@@ -869,6 +885,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 60
     resources:
+      startupMemory: cpu
       estimatedMemoryGB: 2
       maxConcurrentAllocations: 1
       maxConcurrentRequests: 1
@@ -894,6 +911,7 @@ runtimes:
         minInstances: 1
         idleTtlSeconds: 60
     resources:
+      startupMemory: cpu
       estimatedMemoryGB: 1
       maxConcurrentAllocations: 4
       maxConcurrentRequests: 1
@@ -919,6 +937,7 @@ runtimes:
         minInstances: 1
         idleTtlSeconds: 60
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 3.5
       maxConcurrentRequests: 1
       maxQueuedRequests: 1
@@ -944,6 +963,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 120
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 10
       maxConcurrentAllocations: 4
       maxConcurrentRequests: 1
@@ -970,6 +990,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 0
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 4
       maxConcurrentAllocations: 1
       maxConcurrentRequests: 1
@@ -1148,6 +1169,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 120
     resources:
+      startupMemory: cpu
       estimatedMemoryGB: 2
       maxConcurrentAllocations: 4
       maxConcurrentRequests: 1
@@ -1173,6 +1195,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 60
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 4
       maxConcurrentAllocations: 4
       maxConcurrentRequests: 1

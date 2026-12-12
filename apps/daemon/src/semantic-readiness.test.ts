@@ -6,6 +6,7 @@ import { SemanticReadiness } from "./semantic-readiness";
 
 function fixture(protocol: AgentProviderProfile["protocol"], capability: string) {
   let status: "HOT" | "BUSY" = "HOT";
+  let generation = 1;
   const embeddingSpace = protocol === "larm.embedding.v1" ? {
     contractVersion: "larm-embedding.v1" as const,
     workload: "embedding" as const,
@@ -73,6 +74,8 @@ function fixture(protocol: AgentProviderProfile["protocol"], capability: string)
         fallback: false,
         selectionReason: "primary-live",
         release: "release-1",
+        instanceId: `instance-${generation}`,
+        instanceGeneration: generation,
       },
     }),
   } as unknown as ControlPlane;
@@ -94,8 +97,58 @@ function fixture(protocol: AgentProviderProfile["protocol"], capability: string)
       : "tts-speech",
     ...(embeddingSpace ? { embeddingSpace } : {}),
   };
-  return { registry, control, provider, setStatus: (value: "HOT" | "BUSY") => { status = value; } };
+  return { registry, control, provider, setStatus: (value: "HOT" | "BUSY") => { status = value; }, replace: () => { generation++; } };
 }
+
+test("generation changes discard late probes, and aliases share checks by generation", async () => {
+  const { registry, control, provider, replace } = fixture("openai.audio-transcriptions.v1", "speech.stt");
+  const first = Promise.withResolvers<Response>();
+  let probes = 0;
+  const semantic = new SemanticReadiness({
+    getRegistry: () => registry, control, executionGate: new ExecutionGate(), timeoutMs: 5_000,
+    fetchImpl: async () => ++probes === 1 ? await first.promise : Response.json({ text: "decoded" }),
+  });
+  const input = { allocationId: "one", provider };
+  const old = semantic.check(input);
+  replace();
+  first.resolve(Response.json({ text: "decoded" }));
+  expect(await old).toMatchObject({ ready: false, reason: "binding_changed" });
+  const [current, alias] = await Promise.all([
+    semantic.check(input),
+    semantic.check({ ...input, provider: { ...provider, name: "alias" } }),
+  ]);
+  expect(current).toMatchObject({ ready: true, name: provider.name });
+  expect(alias).toMatchObject({ ready: true, name: "alias" });
+  expect(probes).toBe(2);
+});
+
+test("embedding checks verify the advertised space and report live upstream saturation", async () => {
+  const { registry, control, provider } = fixture("larm.embedding.v1", "embedding.test");
+  const space = structuredClone(provider.embeddingSpace!);
+  let activeRequests = 0;
+  let infers = 0;
+  const semantic = new SemanticReadiness({
+    getRegistry: () => registry, control, executionGate: new ExecutionGate(), timeoutMs: 1000,
+    fetchImpl: async (value, init) => {
+      if (String(value).endsWith("/health")) return Response.json({
+        embeddingSpace: space, ready: true, modelLoaded: true, service: "embeddingd", activeRequests, queueDepth: 0,
+        maxConcurrentRequests: 1, maxQueuedRequests: 0, queueTimeoutMs: 10,
+      });
+      infers++;
+      const req = JSON.parse(String(init?.body));
+      return Response.json({
+        embeddings: [[1, ...Array(383).fill(0)]], count: 1, dimension: 384, normalize: true, type: req.type, queueWaitMs: 0, encodeMs: 1,
+      });
+    },
+  });
+  const input = { allocationId: "one", provider };
+  expect(await semantic.check(input)).toMatchObject({ ready: true, acceptingRequests: true });
+  activeRequests = 1;
+  expect(await semantic.check(input)).toMatchObject({ ready: true, acceptingRequests: false, capacity: { activeRequests: 1 } });
+  expect(infers).toBe(2);
+  space.model.revision = "f".repeat(40);
+  expect(await semantic.check(input)).toMatchObject({ ready: false, acceptingRequests: false });
+});
 
 test("System One readiness sends and validates a fixed Japanese typed decision", async () => {
   const { registry, control, provider } = fixture("larm.system-one.v1", "decision.system-one");

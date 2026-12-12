@@ -12,6 +12,7 @@ import type { SemanticReadiness } from "./semantic-readiness";
 async function fixture(options: {
   limit?: number;
   timeoutMs?: number;
+  replayLimit?: number;
   check?: (name: string) => Promise<AgentProviderHealth>;
   cold?: string[];
   unavailableLlm?: boolean;
@@ -61,7 +62,7 @@ async function fixture(options: {
   const controller = new AgentConnectionController({ control, getCatalog: () => catalog, getCatalogRevision: () => "a".repeat(64),
     semantic: { check: async ({ provider }: { provider: { name: string } }) => { calls.push(provider.name); return options.check ? options.check(provider.name) : ready(provider.name); }, peek: ({ provider }: { provider: { name: string } }) => ready(provider.name) } as unknown as SemanticReadiness,
     tokenCodec: new ConnectionTokenCodec(new Uint8Array(32).fill(7), now), now,
-    readyTimeoutMs: options.timeoutMs ?? 60_000, pollIntervalMs: 1, idempotencyTtlMs: 1000, idempotencyLimit: 100,
+    readyTimeoutMs: options.timeoutMs ?? 60_000, pollIntervalMs: 1, idempotencyTtlMs: 1000, idempotencyLimit: options.replayLimit ?? 100,
     onEvent: event => events.push(event),
   });
   const create = (client: string, key = client, subset?: string[]) => controller.create({ profile: "ornith1.5Strix-vision", client, audience: "local", ...(subset ? { providers: subset } : {}), ttlSeconds: 120, allowFallback: false, deploymentPolicy: "existing-only" }, "owner", key, "http://127.0.0.1:9810/v1/agent-connections");
@@ -403,6 +404,60 @@ test("rejected LLM allocation does not discard ready audio connections", async (
     expect((await f.controller.claim(parent.id, "owner", "openai-provider-v1", false, ["asr", "tts"])).status).toBe(200);
     await f.controller.release(parent.id, "owner");
     expect(f.control.getAllocations().every(allocation => allocation.status === "released")).toBeTrue();
+  } finally { f.control.beginDrain(); await f.control.flush(); }
+});
+
+test("a replacement parent reuses active audio and survives release of the prior connection", async () => {
+  const f = await fixture({ unavailableLlm: true });
+  try {
+    const old = publicAgentConnectionSchema.parse((await f.create("voice", "one")).body);
+    const replacement = publicAgentConnectionSchema.parse((await f.create("voice", "two")).body);
+    expect(replacement.id).not.toBe(old.id);
+    expect(f.control.getAllocations().filter(allocation => allocation.status === "ready")).toHaveLength(2);
+    expect(await f.controller.release(old.id, "owner")).toMatchObject({ status: 204 });
+    await Bun.sleep(1);
+    expect((await f.controller.claim(replacement.id, "owner", "openai-provider-v1", false, ["asr", "tts"])).status).toBe(200);
+    expect(f.control.getAllocations().filter(allocation => allocation.status === "ready")).toHaveLength(2);
+    await f.controller.release(replacement.id, "owner");
+  } finally { f.control.beginDrain(); await f.control.flush(); }
+});
+
+test("provider health completing after release cannot report success", async () => {
+  const checked = Promise.withResolvers<void>();
+  const late = Promise.withResolvers<AgentProviderHealth>();
+  let immediate = true;
+  const f = await fixture({ check: async name => {
+    if (immediate) return f.ready(name);
+    checked.resolve();
+    return late.promise;
+  } });
+  try {
+    const created = publicAgentConnectionSchema.parse((await f.create("voice", "individual", ["llm"])).body);
+    immediate = false;
+    const pending = f.controller.providerHealth(created.id, "llm", "owner");
+    await checked.promise;
+    await f.controller.release(created.id, "owner");
+    late.resolve(f.ready("llm"));
+    expect(await pending).toMatchObject({ status: 409, body: { error: { code: "connection_inactive" } } });
+  } finally { late.resolve(f.ready("llm")); f.control.beginDrain(); await f.control.flush(); }
+});
+
+test("mixed renewal rotates all selected credentials or preserves them on rejection", async () => {
+  const f = await fixture({ replayLimit: 2 });
+  try {
+    const parent = publicAgentConnectionSchema.parse((await f.create("voice")).body);
+    await Bun.sleep(1);
+    const selected = ["llm", "asr", "tts"];
+    const claim = () => f.controller.claim(parent.id, "owner", "openai-provider-v1", false, selected);
+    const before = agentConnectionClaimSchema.parse((await claim()).body);
+    const renewed = await f.controller.renew(parent.id, 240, "owner", "renew-one");
+    expect(renewed.status).toBe(200);
+    for (const provider of before.providers) expect(() => f.controller.verifyProviderToken(provider.credential.token)).toThrow();
+    expect((await f.controller.renew(parent.id, 240, "owner", "renew-two")).status).toBe(200);
+    const current = agentConnectionClaimSchema.parse((await claim()).body);
+    expect(await f.controller.renew(parent.id, 360, "owner", "full")).toMatchObject({ status: 503, body: { error: { code: "idempotency_capacity" } } });
+    expect(publicAgentConnectionSchema.parse(f.controller.get(parent.id, "owner").body).expiresAt).toBe(current.expiresAt);
+    for (const provider of current.providers) expect(f.controller.verifyProviderToken(provider.credential.token).provider.name).toBe(provider.name);
   } finally { f.control.beginDrain(); await f.control.flush(); }
 });
 

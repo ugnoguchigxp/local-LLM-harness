@@ -35,16 +35,24 @@ export function registerVideoRoutes(app: Hono, manager?: VideoManager): void {
     const id = c.req.param("id"), initial = manager?.get(id);
     if (!initial || !manager) return c.json(errorBody("not_found", "video job not found"), 404);
     let unsubscribe: (() => void) | undefined;
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    const cleanup = () => {
+      unsubscribe?.();
+      if (heartbeat) clearInterval(heartbeat);
+    };
     const encoder = new TextEncoder();
     return new Response(new ReadableStream<Uint8Array>({
       start(controller) {
         const send = (job: typeof initial) => {
           controller.enqueue(encoder.encode(`event: ${job.status}\ndata: ${JSON.stringify(job)}\n\n`));
-          if (["completed", "failed", "cancelled"].includes(job.status)) { unsubscribe?.(); controller.close(); }
+          if (["completed", "failed", "cancelled"].includes(job.status)) { cleanup(); controller.close(); }
         };
-        unsubscribe = manager.subscribe(id, send); send(initial);
-      }, cancel() { unsubscribe?.(); },
-    }), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" } });
+        unsubscribe = manager.subscribe(id, send);
+        heartbeat = setInterval(() => controller.enqueue(encoder.encode(": heartbeat\n\n")), 15_000);
+        heartbeat.unref?.();
+        send(manager.get(id) ?? initial);
+      }, cancel: cleanup,
+    }), { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" } });
   });
   for (const kind of ["content", "metadata"] as const) app.get(`/v1/videos/generations/:id/${kind}`, c => {
     if (!videoIdSchema.safeParse(c.req.param("id")).success) return c.json(errorBody("not_found", "video not found"), 404);

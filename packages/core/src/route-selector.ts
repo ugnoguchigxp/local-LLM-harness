@@ -86,6 +86,7 @@ export function selectRoute(input: {
   capability: string;
   mode: RouteSelectionMode;
   allowFallback: boolean;
+  candidateRuntimeIds?: ReadonlySet<string>;
 }): RouteSelectionResult {
   const route = input.registry.routes.find((item) => item.id === input.routeId);
   if (!route) {
@@ -115,6 +116,7 @@ export function selectRoute(input: {
 
   let availableFallback = false;
   for (const [index, candidate] of route.candidates.entries()) {
+    if (input.candidateRuntimeIds && !input.candidateRuntimeIds.has(candidate.runtime)) continue;
     const runtime = input.registry.runtimes.find((item) => item.id === candidate.runtime);
     const snapshot = input.state.runtimes.find((item) => item.id === candidate.runtime);
     if (!runtime) {

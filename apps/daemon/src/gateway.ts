@@ -513,6 +513,30 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
     return failure("context_capacity_unavailable", "requested context capacity is not configured", 503, "context_capacity_unavailable");
   }
   if (contextPool && options.chatInputWindow) options = { ...options, chatInputWindow: { ...options.chatInputWindow, maxTokens: contextTokens! } };
+  let slotWeight = 1;
+  if (contextPool || options.runtime.chatCompatibility) {
+    try {
+      const body = options.requestBody ?? await readBodyLimited(options.request, options.maxBodyBytes, abort.signal);
+      const chat = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)) as Record<string, unknown>;
+      if (contextPool) {
+        const count = chat.n === undefined ? 1 : chat.n;
+        if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1
+          || count > Math.min(contextPool.slots, options.runtime.resources.maxConcurrentRequests)) {
+          return failure("invalid_request", "completion count exceeds this context pool capacity", 400, "invalid_request");
+        }
+        slotWeight = count;
+      }
+      if (options.runtime.chatCompatibility) prepareLlamaChatRequest(body, options.runtime);
+      options = { ...options, requestBody: body };
+    } catch (error) {
+      if (timedOut) return failure("gateway_timeout", "gateway request timed out", 504, "timeout");
+      if (options.lifecycleSignal?.aborted) return lifecycleFailure();
+      if (error instanceof LlamaChatRequestError || error instanceof RequestBodyError) {
+        return failure(error.code, error.message, error.status, error.code);
+      }
+      return failure("invalid_request", "request body must be valid chat JSON", 400, "invalid_request");
+    }
+  }
   const queueEnd = observation?.stage("execution_wait");
   const queueState = options.executionGate.snapshot(options.runtime.id);
   observation?.attribute("larm.queue_depth_at_arrival", queueState.queued);
@@ -526,7 +550,7 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
         options.priority ?? 0,
       )
       : contextPool ? options.executionGate.acquirePartition(options.runtime.id, String(contextPool.maxTokens), contextPool.slots,
-        options.runtime.resources, abort.signal, options.priority ?? 0)
+        options.runtime.resources, abort.signal, options.priority ?? 0, slotWeight)
       : options.executionGate.acquire(
       options.runtime.id,
       options.runtime.resources,
@@ -627,8 +651,8 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
       if (!chatCompletionRequestSchema.shape.prompt_cache_key.safeParse(chatFields?.prompt_cache_key).success) {
         throw new ChatInputError(400, "invalid_request");
       }
-      if (contextPool && (chatFields.n !== undefined && (!Number.isInteger(chatFields.n) || (chatFields.n as number) < 1 || (chatFields.n as number) > contextPool.slots))) {
-        throw new GatewayRequestPreparationError(400, "invalid_request", "completion count exceeds this context pool capacity");
+      if (contextPool && (chatFields.n === undefined ? 1 : chatFields.n) !== slotWeight) {
+        throw new GatewayRequestPreparationError(400, "invalid_request", "completion count changed during request preparation");
       }
       body = prepareLlamaChatRequest(body, options.runtime);
       if (options.runtime.chatInput || options.runtime.textInput) {

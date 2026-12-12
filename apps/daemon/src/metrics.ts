@@ -1,4 +1,5 @@
 import type { ControlEvent } from "./controller";
+import type { NodeTelemetry } from "@larm/core";
 
 const HIGH_CARDINALITY_LABELS = new Set([
   "allocation",
@@ -11,6 +12,9 @@ const HIGH_CARDINALITY_LABELS = new Set([
   "releases",
   "routes",
   "runtimes",
+  "generation",
+  "revision",
+  "until",
 ]);
 
 function metricName(name: string): string {
@@ -84,15 +88,15 @@ export class MetricsRegistry {
     this.increment(metricName(`${event.name}_total`), labels, event.value ?? 1);
   }
 
-  setGauge(name: string, labels: Record<string, string>, value: number): void {
-    if (!Number.isFinite(value)) {
-      return;
-    }
+  setGauge(name: string, labels: Record<string, string>, value: number | undefined): void {
     const safeLabels = Object.fromEntries(
       Object.entries(labels).filter(([label]) => !HIGH_CARDINALITY_LABELS.has(label)),
     );
     const normalized = metricName(name);
-    this.values.set(keyOf(normalized, safeLabels), {
+    const key = keyOf(normalized, safeLabels);
+    if (value === undefined) { this.values.delete(key); return; }
+    if (!Number.isFinite(value)) return;
+    this.values.set(key, {
       name: normalized,
       labels: safeLabels,
       value,
@@ -180,4 +184,15 @@ export class RequestTracker {
       this.waiters.add(complete);
     });
   }
+}
+
+export function publishNodeTelemetry(metrics: MetricsRegistry, telemetry: NodeTelemetry | undefined): void {
+  const current = telemetry?.status === "available" ? telemetry : undefined;
+  const at = current ? Date.parse(current.observedAt) : NaN;
+  metrics.setGauge("node_telemetry_available", {}, Number(Boolean(current) && Number.isFinite(at)));
+  if (Number.isFinite(at)) metrics.setGauge("node_telemetry_last_success_timestamp_seconds", {}, at / 1_000);
+  metrics.setGauge("system_memory_available_bytes", {}, current?.systemMemoryAvailableBytes);
+  metrics.setGauge("system_cpu_utilization", {}, current?.systemCpuUtilization);
+  metrics.setGauge("accelerator_busy_max_percent", {}, current?.acceleratorBusyMaxPercent);
+  metrics.setGauge("accelerator_memory_available_bytes", {}, current?.acceleratorMemoryAvailableBytes);
 }

@@ -1,8 +1,9 @@
 import { VideoManager } from "./video-manager";
 import { OnDemandExecution } from "@larm/core";
 import { StartupGate } from "./startup-gate";
+import { StartupAdmission } from "./startup-admission";
 import { DoclingFileSocket } from "@larm/backends";
-import { admitLiveMemory } from "@larm/core";
+import { admitLiveMemory, admitRuntimeStartupMemory } from "@larm/core";
 import { pythonImageNormalizer } from "@larm/backends";
 import { ImageImportManager } from "./image-import-manager";
 import { MediaVariantBusyError, MediaVariantResourceError } from "@larm/backends";
@@ -38,7 +39,7 @@ import { createAppComponents } from "./app";
 import { ArtifactManager } from "./artifact-manager";
 import { parseDaemonConfig } from "./config";
 import { ControlPlane, type ControlEvent } from "./controller";
-import { MetricsRegistry, RequestTracker } from "./metrics";
+import { MetricsRegistry, RequestTracker, publishNodeTelemetry } from "./metrics";
 import { Observer } from "./observer";
 import { createBootEpoch, loadReleaseCommit } from "./identity";
 import { ExecutionGate } from "./execution-gate";
@@ -85,50 +86,23 @@ const stopProcessMetrics = observability ? startProcessMetrics(metrics) : () => 
 const observer = new Observer(registry, backend, {
   graceMs: config.graceMs,
   telemetry: new LinuxNodeTelemetry({ utilization: observability !== undefined }),
-  onTelemetry: (telemetry) => {
-    if (telemetry?.status !== "available") return;
-    metrics.setGauge(
-      "system_memory_available_bytes",
-      {},
-      telemetry.systemMemoryAvailableBytes ?? 0,
-    );
-    if (telemetry.systemCpuUtilization !== undefined) metrics.setGauge("system_cpu_utilization", {}, telemetry.systemCpuUtilization);
-    if (telemetry.acceleratorBusyMaxPercent !== undefined) metrics.setGauge("accelerator_busy_max_percent", {}, telemetry.acceleratorBusyMaxPercent);
-    if (telemetry.acceleratorMemoryAvailableBytes !== undefined) {
-      metrics.setGauge(
-        "accelerator_memory_available_bytes",
-        {},
-        telemetry.acceleratorMemoryAvailableBytes,
-      );
-    }
-  },
+  onTelemetry: telemetry => publishNodeTelemetry(metrics, telemetry),
 });
 const startupGate = new StartupGate();
 const onDemandExecution = new OnDemandExecution();
-async function waitForStartupMemory(node: string, accelerator: boolean, signal: AbortSignal): Promise<void> {
-  let lastReason: string | undefined;
-  for (;;) {
-    signal.throwIfAborted();
-    await observer.refresh();
-    const evaluate = () => admitLiveMemory({ state: observer.getState(), node, now: Date.now(),
-      maxAgeMs: config.telemetryMaxAgeMs, accelerator,
-      safetyFloorBytes: (registry.nodes.find(n => n.id === node)?.resources.reservedMemoryGB ?? 16) * 1024 ** 3 });
-    let admission = evaluate();
-    if (admission.ok) return;
-    if (admission.reason !== lastReason) {
-      lastReason = admission.reason;
-      writeEvent({ name: "startup_resource_wait", labels: { node, reason: admission.reason } });
-      if (admission.reason === "live_memory_exhausted") await control.reclaimMemory({ signal, evaluateAdmission: evaluate });
-      admission = evaluate();
-      if (admission.ok) return;
-    }
-    await new Promise<void>((resolve, reject) => {
-      const abort = () => { clearTimeout(timer); reject(signal.reason); };
-      const timer = setTimeout(() => { signal.removeEventListener("abort", abort); resolve(); }, 250);
-      signal.addEventListener("abort", abort, { once: true });
-      if (signal.aborted) abort();
-    });
-  }
+const startupAdmission = new StartupAdmission({
+  gate: startupGate,
+  refresh: async () => {
+    try { await observer.refresh(); }
+    catch (error) { observer.invalidate(); throw error; }
+  },
+  reclaim: (evaluateAdmission, signal) => control.reclaimMemory({ evaluateAdmission, signal }),
+  onEvent: event => observeEvent(event),
+});
+function evaluateStartupMemory(node: string, accelerator: boolean) {
+  return admitLiveMemory({ state: observer.getState(), node, now: Date.now(),
+    maxAgeMs: config.telemetryMaxAgeMs, accelerator,
+    safetyFloorBytes: (registry.nodes.find(n => n.id === node)?.resources.reservedMemoryGB ?? 16) * 1024 ** 3 });
 }
 const requestTracker = new RequestTracker();
 const mutationCoordinator = new MutationCoordinator(observability);
@@ -212,9 +186,12 @@ const observeEvent = (event: ControlEvent) => {
 };
 const executionGate = new ExecutionGate({
   onEvent: observeEvent,
-  onState: (runtime, state) => {
+  onState: (runtime, state, stages) => {
     metrics.setGauge("execution_active", { runtime }, state.active);
     metrics.setGauge("execution_queued", { runtime }, state.queued);
+    metrics.setGauge("execution_queued_context_pool", { runtime }, stages.contextPool);
+    metrics.setGauge("execution_queued_runtime", { runtime }, stages.runtime);
+    metrics.setGauge("execution_queued_exclusive", { runtime }, stages.exclusive);
   },
 });
 const artifactStore = new LocalArtifactStore({
@@ -237,12 +214,11 @@ control = new ControlPlane(registry, backend, observer, {
   stateMaxAgeMs: config.stateMaxAgeMs,
   withStartup: (runtime, signal, work) => {
     const finish = onDemandExecution.enter();
-    return startupGate.run(async () => {
     const bounded = signal ?? AbortSignal.timeout(config.startupTimeoutMs);
-    await waitForStartupMemory(runtime.node, runtime.backend === "llama-swap", bounded);
-    try { return await work(); }
-    finally { await observer.refresh(); }
-  }, signal).finally(finish);
+    const node = registry.nodes.find(item => item.id === runtime.node)!;
+    return startupAdmission.run(runtime.id, () => admitRuntimeStartupMemory({
+      runtime, node, state: observer.getState(), now: Date.now(), maxAgeMs: config.telemetryMaxAgeMs,
+    }), bounded, work).finally(finish);
   },
   requireFreshTelemetry: true,
   telemetryMaxAgeMs: config.telemetryMaxAgeMs,
@@ -270,10 +246,7 @@ if (config.localServicesEnabled) {
     runStartup: (d, work) => {
       const signal = AbortSignal.timeout(d.readiness.timeoutSeconds * 1000);
       const finish = onDemandExecution.enter();
-      return startupGate.run(async () => {
-        await waitForStartupMemory(d.node, d.resources.gpuAccess, signal);
-        try { await work(); } finally { await observer.refresh(); }
-      }, signal).finally(finish);
+      return startupAdmission.run(d.id, () => evaluateStartupMemory(d.node, d.resources.gpuAccess), signal, work).finally(finish);
     },
     onEvent: (name, service, reason) => observeEvent({ name, labels: { service, ...(reason ? { reason } : {}) } }),
   });
@@ -394,10 +367,9 @@ if (mediaPolicy.variants.image.defaultModel !== imageModels.defaultModel
 const stableAudioEndpoint = new URL(mediaPolicy.variants["stable-audio"].healthUrl).origin;
 const musicEndpoint = config.musicProviderEndpoint ?? new URL(mediaPolicy.variants.music.healthUrl).origin;
 const mediaVariants = new MediaVariantManager({
-  acquireStartup: signal => startupGate.acquire(signal),
-  beforeStart: async (_variant, signal) => {
-    if (_variant !== "video") onDemandExecution.check();
-    await waitForStartupMemory(observer.getState().node.id, true, signal!);
+  acquireStartup: (signal, variant) => {
+    if (variant !== "video") onDemandExecution.check();
+    return startupAdmission.acquire(variant, () => evaluateStartupMemory(observer.getState().node.id, true), signal);
   },
   afterStart: async () => { await observer.refresh(); },
   afterStop: () => {},

@@ -33,6 +33,7 @@ import type { ArtifactManager, ArtifactOperation } from "./artifact-manager";
 import { ControlPlane, type ControlEvent, type ControlPlaneOptions } from "./controller";
 import { MetricsRegistry, RequestTracker } from "./metrics";
 import { Observer } from "./observer";
+import { ModelBroker } from "./model-broker";
 import type { RuntimeReleaseManager } from "./runtime-release-manager";
 import type {
   InferenceAuditFinish,
@@ -456,6 +457,7 @@ async function makeApp(
   workerHot = false,
   controlOptions: ControlPlaneOptions = {},
   appOptions: Omit<Partial<AppDeps>, "registry" | "getState" | "control"> = {},
+  testRegistry = registry,
 ) {
   const probes = new Map<string, RuntimeHealth>([
     ["qwen-general", probe("qwen-general", generalHot)],
@@ -463,16 +465,16 @@ async function makeApp(
   ]);
   const log = { ensure: [] as string[], stop: [] as string[] };
   const backend = stubBackend(probes, log);
-  const observer = new Observer(registry, backend);
+  const observer = new Observer(testRegistry, backend, { now: controlOptions.now });
   await observer.tick();
-  const control = new ControlPlane(registry, backend, observer, {
+  const control = new ControlPlane(testRegistry, backend, observer, {
     idleTtlMs: 0,
     random: () => "fixed",
     onRouteShadowComparison: () => undefined,
     ...controlOptions,
   });
   const app = createApp({
-    registry,
+    registry: testRegistry,
     getState: () => observer.getState(),
     control,
     ...appOptions,
@@ -2135,6 +2137,40 @@ test("v1 admission enforces declared runtime allocation capacity", async () => {
   });
 });
 
+test("an incompatible runtime combination leaves an existing allocation and active request alone", async () => {
+  const config = structuredClone(registry);
+  for (const runtime of config.runtimes) runtime.policy.swapGroup = "workers";
+  const calls: string[] = [];
+  const backend: RuntimeBackend = {
+    list: async () => [probe("qwen-general", true), probe("qwen-worker", false)],
+    health: async id => probe(id, id === "qwen-general"),
+    ensure: async runtime => { calls.push(`start:${runtime.id}`); return probe(runtime.id, true); },
+    stop: async id => { calls.push(`stop:${id}`); },
+  };
+  const observer = new Observer(config, backend);
+  await observer.tick();
+  const control = new ControlPlane(config, backend, observer);
+  const requirement = { capability: "llm.general", route: "llm-default" };
+  const options = { allowFallback: false, deploymentPolicy: "existing-only" as const, ttlSeconds: 60 };
+  const existing = await control.allocate({ ...options, requirements: [requirement], priority: 0, capacityPolicy: "reject" });
+  expect(existing.status).toBe(200);
+  const id = (existing.body as { id: string }).id;
+  const signal = control.getAllocationSignal(id);
+  const requirements = [
+    { capability: "llm.reasoning", route: "llm-default" },
+    { capability: "llm.general", route: "llm-speed" },
+  ];
+  for (const capacityPolicy of ["reject", "wait"] as const) {
+    const rejected = await control.allocate({ ...options, requirements, priority: 3000, capacityPolicy });
+    expect(rejected).toMatchObject({ status: 409, body: { error: { code: "incompatible_runtimes" } } });
+    expect(control.getAllocations().map(value => ({ id: value.id, status: value.status }))).toEqual([{ id, status: "ready" }]);
+    expect(signal?.aborted).toBe(false);
+  }
+  await control.flush();
+  expect(calls).toEqual([]);
+  await control.releaseAllocation(id);
+});
+
 test("SAAA preempts ordinary foreground and background work and retains priority order", async () => {
   const priorityRegistry: Registry = {
     nodes: [{
@@ -2195,6 +2231,7 @@ test("SAAA preempts ordinary foreground and background work and retains priority
     ["resident", probe("resident", true)],
     ["contextstill", probe("contextstill", true)],
     ["nightworker", probe("nightworker", false)],
+    ["foreground", probe("foreground", false)],
     ["saaa", probe("saaa", false)],
   ]);
   const ensured: string[] = [];
@@ -2538,8 +2575,56 @@ test("exclusive Chat Completions requires the separate management credential", a
   expect(upstreamCalls).toBe(1);
 });
 
+test("broker replaces a shared expired lease while the old handle is still open", async () => {
+  let now = Date.now();
+  const { control } = await makeApp(true, false, { now: () => now });
+  const broker = new ModelBroker(control, agentConnectionCatalog, { now: () => now, leaseTtlSeconds: 2 });
+  const first = await broker.acquire("test-model", "openai.chat-completions.v1");
+  now += 2_100;
+  const next = await broker.acquire("test-model", "openai.chat-completions.v1");
+  try {
+    expect(next.allocationId).not.toBe(first.allocationId);
+    expect(first.lifecycleSignal?.aborted).toBe(true);
+    expect(next.lifecycleSignal?.aborted).toBe(false);
+    await first.close();
+    expect(control.getAllocation(next.allocationId)?.status).toBe("ready");
+  } finally { await next.close(); await first.close(); }
+});
+
+test("allocation renewals update the effective startup deadline within its absolute limit", async () => {
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const epoch = Date.now();
+  let now = epoch;
+  const { control } = await makeApp(true, false, {
+    now: () => now, startupTimeoutMs: 5_000,
+    withStartup: async (_runtime, _signal, work) => { started.resolve(); await resume.promise; return await work(); },
+  });
+  try {
+    const result = await control.allocate({
+      requirements: [{ capability: "llm.general", route: "llm-speed" }],
+      allowFallback: false, ttlSeconds: 1, deploymentPolicy: "existing-only", priority: 0, capacityPolicy: "reject",
+    });
+    if (result.status !== 202) throw new Error("expected pending allocation");
+    const { id, operationId } = result.body;
+    await started.promise;
+    expect(control.getOperation(operationId!)?.deadlineAt).toBe(new Date(epoch + 1_000).toISOString());
+    expect(control.renewAllocation(id, 20).status).toBe(200);
+    expect(control.getOperation(operationId!)?.deadlineAt).toBe(new Date(epoch + 5_000).toISOString());
+    now += 700;
+    expect(control.renewAllocation(id, 1).status).toBe(200);
+    expect(control.getOperation(operationId!)?.deadlineAt).toBe(new Date(epoch + 1_700).toISOString());
+    now += 1_001;
+    resume.resolve();
+    await control.flush();
+    expect(control.getOperation(operationId!)?.status).toBe("timed_out");
+  } finally { resume.resolve(); control.beginDrain(); await control.flush(); }
+});
+
 test("Qwen 3.8 requests disable implicit thinking and normalize named tool choice", async () => {
   let upstreamBody: Record<string, unknown> | undefined;
+  const qwenRegistry = structuredClone(registry);
+  qwenRegistry.runtimes[0]!.chatCompatibility = "qwen38-tool-choice-v1";
   const { app } = await makeApp(true, false, {}, {
     gatewayFetch: async (_input, init) => {
       upstreamBody = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)) as Record<string, unknown>;
@@ -2563,7 +2648,7 @@ test("Qwen 3.8 requests disable implicit thinking and normalize named tool choic
         }],
       });
     },
-  });
+  }, qwenRegistry);
   const allocation = await app.request("/v1/allocations", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -2605,20 +2690,20 @@ test("Qwen 3.8 requests disable implicit thinking and normalize named tool choic
     }),
   });
   expect(exact.status).toBe(200);
-  expect(upstreamBody).toMatchObject({
-    grammar: 'root ::= "OK"',
-    "speculative.n_max": 0,
-  });
+  expect(upstreamBody).not.toHaveProperty("grammar");
+  expect(upstreamBody).not.toHaveProperty("speculative.n_max");
 });
 
 test("Qwen 3.8 preserves explicit reasoning controls and rejects unknown named tools", async () => {
   let upstreamBody: Record<string, unknown> | undefined;
+  const qwenRegistry = structuredClone(registry);
+  qwenRegistry.runtimes[0]!.chatCompatibility = "qwen38-tool-choice-v1";
   const { app } = await makeApp(true, false, {}, {
     gatewayFetch: async (_input, init) => {
       upstreamBody = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)) as Record<string, unknown>;
       return Response.json({ choices: [{ message: { role: "assistant", content: "OK" }, finish_reason: "stop" }] });
     },
-  });
+  }, qwenRegistry);
   const allocation = await app.request("/v1/allocations", {
     method: "POST",
     headers: { "content-type": "application/json" },

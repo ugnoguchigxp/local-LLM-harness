@@ -123,7 +123,11 @@ test("cold starts need fresh physical headroom above the host floor", () => {
 });
 test("accelerator and system headroom are not added on UMA", () => {
   const value=live(); value.node.telemetry!.acceleratorMemoryAvailableBytes=10*gib;
-  expect(check(value)).toMatchObject({ok:false,reason:"live_memory_exhausted"});
+  const changed = structuredClone(registry);
+  changed.runtimes[1]!.resources.startupMemory = "accelerator";
+  expect(check(value, { registry: changed })).toMatchObject({ok:false,reason:"live_memory_exhausted"});
+  changed.runtimes[1]!.resources.startupMemory = "cpu";
+  expect(check(value, { registry: changed }).ok).toBe(true);
 });
 test("pending references do not reserve a guessed number of bytes", () => {
   expect(check(live([snapshot("resident","STARTING")]),{allocations:[allocation("resident")]}).ok).toBe(true);
@@ -142,7 +146,7 @@ test("unknown runtime and node references remain rejected", () => {
 });
 test("two members of one swap group cannot be requested together", () => {
   const changed=structuredClone(registry); changed.runtimes.forEach(r=>{r.policy.swapGroup="shared";});
-  expect(check(live(),{registry:changed,candidateRuntimeIds:["resident","worker"]})).toMatchObject({ok:false,reason:"swap_group_conflict"});
+  expect(check(live(),{registry:changed,candidateRuntimeIds:["resident","worker"]})).toMatchObject({ok:false,reason:"incompatible_runtimes"});
 });
 test("duplicate requirements do not duplicate physical accounting", () => {
   expect(check(live(),{candidateRuntimeIds:["worker","worker"]})).toMatchObject({ok:true,nodes:[{incrementalMemoryGB:0}]});

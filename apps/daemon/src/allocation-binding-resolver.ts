@@ -2,6 +2,7 @@ import {
   compileProviderRevision,
   getRuntime,
   selectRoute,
+  validateRuntimeSelection,
   type AllocationBinding,
   type AllocationRequest,
   type ClusterState,
@@ -19,10 +20,13 @@ export type AllocationBindingResolution =
     };
   };
 
+export type AllocationRuntimeConstraints = ReadonlyMap<string, ReadonlySet<string>>;
+
 export function resolveAllocationBindings(input: {
   registry: Registry;
   state: ClusterState;
   request: AllocationRequest;
+  runtimeConstraints?: AllocationRuntimeConstraints;
   getRuntimeRelease?: (runtimeId: string) => string | undefined;
   getRuntimeReleaseDefinition?: (runtimeId: string) => RuntimeReleaseDefinition | undefined;
   onRejected?: (reason: string, route: string) => void;
@@ -52,6 +56,7 @@ export function resolveAllocationBindings(input: {
       capability: requirement.capability,
       mode: "explicit",
       allowFallback: input.request.allowFallback,
+      candidateRuntimeIds: input.runtimeConstraints?.get(requirement.route),
     });
     if (!selected.ok) {
       const notFound = selected.reason === "unknown_route" || selected.reason === "unsupported_capability";
@@ -92,6 +97,14 @@ export function resolveAllocationBindings(input: {
           }).revision
         : undefined,
     });
+  }
+  const invalid = validateRuntimeSelection(input.registry, bindings.map(binding => binding.runtime));
+  if (invalid) {
+    input.onRejected?.(invalid.reason, bindings[0]!.route);
+    return {
+      ok: false,
+      result: { status: 409, body: { error: { code: invalid.reason, message: invalid.message } } },
+    };
   }
   return { ok: true, bindings, capabilities: [...capabilities] };
 }

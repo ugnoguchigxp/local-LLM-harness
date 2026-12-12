@@ -1,0 +1,920 @@
+<article lang="ja">
+  <h1>LARM 安定性改善の実装計画</h1>
+  <p>
+    2026年12月13日提案。基準は
+    <code>e7772f19b225cebff4a6a919de8dcccd1c66ae14</code>。<a href="./larm-review-2026-12-12.html"
+      >12月12日の評価報告書</a
+    >にある55件を対象とする。修正と検証の結果は末尾に記載する。
+  </p>
+  <section id="strategy">
+    <h2>最初に守る動作と着手順</h2>
+    <p>
+      最初の変更は、成立しない要求を受け取っただけで他の利用者の割り当てが解除される問題を直す。次に隔離と期限を守り、停止からの復旧、接続の更新、保存の復旧へ進む。利用者が成功応答を受けた時点で何が保証されるかを、各変更の合否基準にする。
+    </p>
+    <table>
+      <caption>
+        実装の順序と各段階の終了条件
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">段階</th>
+          <th scope="col">作業</th>
+          <th scope="col">終了条件</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">1　割り当てと起動</th>
+          <td>A1 → A2 → A3 → A4 → A5</td>
+          <td>
+            拒否、隔離、期限切れの後に禁止された処理が開始されない。再取得が一度で復旧し、起動待ちの理由が観測できる。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">2　接続と推論</th>
+          <td>B1〜B5。A3 完了後は B4 を先行可能。</td>
+          <td>
+            再送、更新、親の失敗をまたいで権利と参照数が一致し、世代交代後は新しい Provider
+            を確認する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">3　保存と再起動</th>
+          <td>C1〜C4。A1 の試験整備後から他の段階と並行可能。</td>
+          <td>中断後に再起動を二度繰り返しても、生成回数、公開物、削除状態が変わらない。</td>
+        </tr>
+        <tr>
+          <th scope="row">4　契約と運用</th>
+          <td>D1〜D5。D5 の試験基盤は初日から整備する。</td>
+          <td>受付上限、容量表示、計測値と SDK の解釈が一致し、環境依存の未検証項目が分かる。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      各作業は独立してレビューできる単位とする。優先度「高」15件を含む A1〜A4、B1〜B4、C1・C3
+      と、それらの前提作業を先行する。中・低の項目でも同じ状態遷移や保存形式を扱うものは一緒に検証する。人員と期間は未指定のため、日程は固定せず、依存関係と合否で進捗を判断する。
+    </p>
+  </section>
+  <section id="first-change">
+    <h2>最初の変更 A1 の実装手順</h2>
+    <ol>
+      <li>
+        <code>packages/core/src/admission.test.ts</code> に、異なる capability が同じ swap group
+        の別々の runtime に解決される例を作る。同一 runtime で二つの capability
+        を提供できる正常例も置く。
+      </li>
+      <li>
+        <code>apps/daemon/src/allocation-request-admission.test.ts</code> と
+        <code>app.test.ts</code> で、既存の低優先度の接続を ready にする。優先度
+        3000 の矛盾する要求を <code>reject</code> と
+        <code>wait</code>
+        で投入し、既存の状態、参照数、実行中要求、保持対象、待機列、backend
+        呼び出し回数を前後で比較する。修正前の不一致を記録する。
+      </li>
+      <li>
+        core に要求単体の検査を抽出し、解決された一意な runtime
+        集合に適用する。要求内の排他違反と他の利用者による一時的な競合を区別する。daemon の
+        <code>ControlPlane.allocate</code>
+        では保持対象の引き継ぎ、メモリ回収、割り込みより前に検査する。Agent Connection
+        作成時の先行する背景接続の解放も対象にする。
+      </li>
+      <li>
+        低優先度の退避候補を除いた仮の状態で受理可否を計算する。非同期処理を挟んだら最新の割り当て、優先度、実行中の参照、保持期限を再確認する。即時受付と待機列からの昇格が同じ判定を通るようにする。停止後の実メモリは再観測する。
+      </li>
+      <li>
+        変更後は両モードとも 409、既存接続は ready、追加の停止・待機登録は 0
+        件とする。正常な高優先度要求で必要な割り込みが維持されることも確認する。物理停止後の起動失敗は別の復旧試験で扱う。
+      </li>
+    </ol>
+    <pre><code>bun test packages/core/src/admission.test.ts \
+  apps/daemon/src/allocation-request-admission.test.ts \
+  apps/daemon/src/allocation-preemption.test.ts \
+  apps/daemon/src/allocation-waiting-promotion.test.ts \
+  apps/daemon/src/app.test.ts</code></pre>
+  </section>
+  <section id="work">
+    <h2>19の作業単位と受入条件</h2>
+    <p>
+      指摘番号は評価報告書の該当行を示す。主な変更先は
+      <code>apps/daemon/src/</code> 配下を基本とし、core、backends、client
+      はそれぞれのパッケージの src を表す。対象コードの行番号と再現条件は各指摘に記載した。
+    </p>
+    <h3 id="group-a">A　割り当てと起動</h3>
+    <table>
+      <caption>
+        割り当てと起動の実装と検証
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">作業と指摘番号</th>
+          <th scope="col">前提と主な変更先</th>
+          <th scope="col">実装内容</th>
+          <th scope="col">合格条件</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr id="task-a1">
+          <th scope="row">
+            A1　受付前の矛盾検査<br /><a href="./larm-review-2026-12-12.html#finding-01">01</a>、<a
+              href="./larm-review-2026-12-12.html#finding-02"
+              >02</a
+            >
+          </th>
+          <td>
+            前提　なし<br />core/admission、controller、allocation-request-admission、allocation-waiting-promotion
+          </td>
+          <td>前節の検査を共通化し、退避対象を列挙する段階と実際に解除する段階を分ける。</td>
+          <td>
+            静的に矛盾した要求では既存 lease と保持対象が不変。一時競合の wait
+            は解放後に一度だけ昇格する。
+          </td>
+        </tr>
+        <tr id="task-a2">
+          <th scope="row">
+            A2　隔離・期限・再試行<br /><a href="./larm-review-2026-12-12.html#finding-03">03</a
+            >、<a href="./larm-review-2026-12-12.html#finding-06">06</a>、<a
+              href="./larm-review-2026-12-12.html#finding-09"
+              >09</a
+            >
+          </th>
+          <td>
+            前提　A1<br />execution-gate、allocation-runtime-startup、allocation-startup-lifecycle、allocation-timers
+          </td>
+          <td>
+            隔離時に未開始の排他予約を拒否し、保留中の通常要求を再開する。観測後と成功確定前に期限を検査する。再評価タイマーは最も早い予定を残す。
+          </td>
+          <td>
+            A 実行中に予約した B を隔離後、A を解放しても B の開始は 0 件。期限 100 に対し時刻 200
+            の HOT は timeout。300000 ms の後から指定した 500 ms が優先される。
+          </td>
+        </tr>
+        <tr id="task-a3">
+          <th scope="row">
+            A3　インスタンスの復旧<br /><a href="./larm-review-2026-12-12.html#finding-04">04</a
+            >、<a href="./larm-review-2026-12-12.html#finding-33">33</a>、<a
+              href="./larm-review-2026-12-12.html#finding-37"
+              >37</a
+            >
+          </th>
+          <td>
+            前提　A2<br />backends/systemd、backends/routing、core/status、provider-instance-manager
+          </td>
+          <td>
+            観測不能を停止確認から区別する。停止が確定した同一 revision
+            の再取得を一つにまとめ、再起動成功時に世代と管理索引を一緒に更新する。停止未確認は再照合し、再試行間隔に上限を設ける。
+          </td>
+          <td>
+            初回起動と外部停止後の並行再取得で start は累計 2
+            回。古い解放通知で新世代を止めない。観測不能では重複起動せず、停止失敗後は成功または隔離まで追跡できる。
+          </td>
+        </tr>
+        <tr id="task-a4">
+          <th scope="row">
+            A4　実測メモリと音声起動<br /><a href="./larm-review-2026-12-12.html#finding-05">05</a
+            >、<a href="./larm-review-2026-12-12.html#finding-07">07</a>、<a
+              href="./larm-review-2026-12-12.html#finding-38"
+              >38</a
+            >
+          </th>
+          <td>
+            前提　A3<br />core/admission、core/live-memory、main、startup-gate、memory-reclaimer
+          </td>
+          <td>
+            CPU と GPU の使用条件を runtime
+            の宣言から解決し、受付と起動直前に同じ判定を使う。参照解放で回収を再評価する。音声の受付、起動ゲート待ち、実ロードを別々に計測する。
+          </td>
+          <td>
+            CPU は RAM 空き 16 GiB、GPU 空き 1 GiB、下限 2 GiB で通る。GPU 必須なら待つ。LLM
+            の容量待ち中も独立音声が進み、共通ゲート待ちの取消後に起動しない。
+          </td>
+        </tr>
+        <tr id="task-a5">
+          <th scope="row">
+            A5　受付から利用可能までの期限<br /><a href="./larm-review-2026-12-12.html#finding-08"
+              >08</a
+            >、<a href="./larm-review-2026-12-12.html#finding-24">24</a>
+          </th>
+          <td>
+            前提　A2<br />core/provider-lifecycle、provider-instance-manager、allocation-api-lifecycle、agent-connection-controller
+          </td>
+          <td>
+            個別 TTL
+            を優先し、未指定時に全体既定を適用する案を検証する。常駐下限と保持ポリシーは維持する。起動の絶対上限と更新可能な
+            lease 期限の早い側にタイマーと公開時刻をそろえる。
+          </td>
+          <td>
+            TTL が 0、60、120
+            秒の設定で公開値と停止予約が一致。更新で短縮・延長しても絶対上限を越えず、古いタイマーが新期限を上書きしない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <h3 id="group-b">B　接続と推論</h3>
+    <table>
+      <caption>
+        接続と推論の実装と検証
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">作業と指摘番号</th>
+          <th scope="col">前提と主な変更先</th>
+          <th scope="col">実装内容</th>
+          <th scope="col">合格条件</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr id="task-b1">
+          <th scope="row">
+            B1　再送と容量の管理<br /><a href="./larm-review-2026-12-12.html#finding-14">14</a>、<a
+              href="./larm-review-2026-12-12.html#finding-17"
+              >17</a
+            >、<a href="./larm-review-2026-12-12.html#finding-18">18</a>、<a
+              href="./larm-review-2026-12-12.html#finding-19"
+              >19</a
+            >
+          </th>
+          <td>
+            前提　A1<br />agent-connection-controller の idempotent、routes/allocations、config
+          </td>
+          <td>
+            処理中と確定済みを区別する。確定前の例外は該当 entry
+            だけ除去し、確定後の応答喪失は結果を復元する。作成と更新の再送履歴を分け、更新履歴の保持期限を契約化する。
+          </td>
+          <td>
+            同一キーで TTL をまたぐ実行は 1 回、本文違いは 409。更新履歴の上限 3、保持 1 秒、1.2
+            秒間隔で 5 回更新しても別接続の受付を妨げない。
+          </td>
+        </tr>
+        <tr id="task-b2">
+          <th scope="row">
+            B2　親と音声の更新・再利用<br /><a href="./larm-review-2026-12-12.html#finding-13">13</a
+            >、<a href="./larm-review-2026-12-12.html#finding-15">15</a>
+          </th>
+          <td>
+            前提　B1、A5<br />agent-connection-controller の
+            create、renew、release、allocation-api-lifecycle
+          </td>
+          <td>
+            親と子の更新対象を固定し、一括検査後に期限と資格情報の世代を確定する。主系が失敗しても有効な音声の所有関係を保持し、同一セッションで再利用する。
+          </td>
+          <td>
+            更新枠が不足したら変更前の期限と全トークンが維持される。成功時に対象の旧トークンは全て無効。同じ
+            client で再作成しても ASR・TTS は合計 2 割り当てのまま。
+          </td>
+        </tr>
+        <tr id="task-b3">
+          <th scope="row">
+            B3　共有 lease の更新<br /><a href="./larm-review-2026-12-12.html#finding-16">16</a>、<a
+              href="./larm-review-2026-12-12.html#finding-55"
+              >55</a
+            >
+          </th>
+          <td>前提　A5<br />model-broker、app、app-model-broker-gateway</td>
+          <td>
+            共有前に lease
+            の状態、残存時間、世代を再検査する。必要に応じて更新または新規取得を一つにまとめる。通知方式で使わないポーリング設定を整理する。
+          </td>
+          <td>
+            TTL 2 秒で最初の参照を保持し、失効後の要求に中断済み signal を渡さない。旧参照の close
+            は新しい割り当てに影響しない。
+          </td>
+        </tr>
+        <tr id="task-b4">
+          <th scope="row">
+            B4　世代と Embedding の照合<br /><a href="./larm-review-2026-12-12.html#finding-25"
+              >25</a
+            >、<a href="./larm-review-2026-12-12.html#finding-26">26</a>、<a
+              href="./larm-review-2026-12-12.html#finding-27"
+              >27</a
+            >、<a href="./larm-review-2026-12-12.html#finding-28">28</a>、<a
+              href="./larm-review-2026-12-12.html#finding-29"
+              >29</a
+            >
+          </th>
+          <td>
+            前提　A3<br />core/provider-lifecycle、semantic-readiness、apps/embedding-provider/embedding_api.py
+          </td>
+          <td>
+            契約 digest に contextPools、chatInput、speech
+            の該当項目を含める。確認結果と進行中の確認をインスタンス世代で分離し、応答時に要求名を付ける。Embedding
+            の空間識別情報と上流容量を検証する。
+          </td>
+          <td>
+            世代変更で再確認し、同一世代の並行確認は 1
+            組。別名の応答名は要求に一致。同次元でもモデル版違いは利用不可。上流飽和時は
+            acceptingRequests=false。
+          </td>
+        </tr>
+        <tr id="task-b5">
+          <th scope="row">
+            B5　接続状態と SDK の整合<br /><a href="./larm-review-2026-12-12.html#finding-20">20</a
+            >、<a href="./larm-review-2026-12-12.html#finding-21">21</a>、<a
+              href="./larm-review-2026-12-12.html#finding-22"
+              >22</a
+            >、<a href="./larm-review-2026-12-12.html#finding-23">23</a>
+          </th>
+          <td>前提　B2、B4<br />agent-connection-controller、client/client-agent-connections</td>
+          <td>
+            新しい要求では再利用前に期待版を照合する。個別 health
+            の確認後に解放と世代変更を再検査する。ready 確定を一度に集約し、SDK は指定した Provider
+            が実際に claim できる条件を待つ。
+          </td>
+          <td>
+            新規キーでの期待版違いは 409。解放後に遅れて届いた正常応答は成功扱いしない。親が probing
+            でも独立音声だけを取得でき、非音声の未確定状態では待機が続く。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <h3 id="group-c">C　保存と再起動</h3>
+    <table>
+      <caption>
+        保存と再起動の実装と検証
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">作業と指摘番号</th>
+          <th scope="col">前提と主な変更先</th>
+          <th scope="col">実装内容</th>
+          <th scope="col">合格条件</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr id="task-c1">
+          <th scope="row">
+            C1　動画の容量と初期化<br /><a href="./larm-review-2026-12-12.html#finding-40">40</a
+            >、<a href="./larm-review-2026-12-12.html#finding-41">41</a>
+          </th>
+          <td>前提　A1 の試験整備後<br />video-manager の create、initialize、delete</td>
+          <td>
+            保存物の件数と再送用記録を分離する。初回記録を一時領域で確定し、同一ファイルシステム上で公開する。未確定ディレクトリだけを隔離し、他の正常ジョブを復元する。
+          </td>
+          <td>
+            削除済み記録 1000
+            件でも空きがあれば新規作成できる。古いキーの再送では再生成しない。空のジョブ用ディレクトリが混在しても正常動画を取得できる。
+          </td>
+        </tr>
+        <tr id="task-c2">
+          <th scope="row">
+            C2　動画の取消・削除・購読<br /><a href="./larm-review-2026-12-12.html#finding-46">46</a
+            >、<a href="./larm-review-2026-12-12.html#finding-47">47</a>、<a
+              href="./larm-review-2026-12-12.html#finding-50"
+              >50</a
+            >
+          </th>
+          <td>
+            前提　C1<br />video-manager、routes/videos、client/client-videos、client/client-transport
+          </td>
+          <td>
+            保存をジョブ単位で順序付け、取消意図を永続化する。削除途中の残存ファイルを起動時に回収する。SDK
+            のイベント購読期限を通常要求と分離し、切断時は同一 jobId から再開する。
+          </td>
+          <td>
+            取消と完了の順番を入れ替えても確定結果が一つ。中断後の削除対象は出力と metadata
+            の両方が消える。模擬時計で 9 分相当の購読を試し、生成 POST は 1 回。
+          </td>
+        </tr>
+        <tr id="task-c3">
+          <th scope="row">
+            C3　3D ジョブの重複防止と復旧<br /><a href="./larm-review-2026-12-12.html#finding-42"
+              >42</a
+            >、<a href="./larm-review-2026-12-12.html#finding-43">43</a>、<a
+              href="./larm-review-2026-12-12.html#finding-44"
+              >44</a
+            >、<a href="./larm-review-2026-12-12.html#finding-45">45</a>、<a
+              href="./larm-review-2026-12-12.html#finding-48"
+              >48</a
+            >
+          </th>
+          <td>前提　A1 の試験整備後<br />mesh-manager、mesh-store、routes/mesh</td>
+          <td>
+            作成キーの UUID
+            表記を統一し、再試行をジョブとキーの組で記録する。公開途中のディレクトリを検査して復旧する。掃除失敗時も終了通知を確定し、ジョブ表示には最新の
+            asset を反映する。
+          </td>
+          <td>
+            初回失敗後の A、B、A で生成は累計 3 回。大小文字違いは同一
+            jobId。公開途中の再起動で二重公開しない。削除失敗でも cancel が戻り、PATCH
+            後のタイトルは再起動前後で一致。
+          </td>
+        </tr>
+        <tr id="task-c4">
+          <th scope="row">
+            C4　画像の削除と 3D 部分配信<br /><a href="./larm-review-2026-12-12.html#finding-49"
+              >49</a
+            >、<a href="./larm-review-2026-12-12.html#finding-51">51</a>
+          </th>
+          <td>
+            前提　C3 の保存方式確定後<br />image-generation-store、image-artifact-manager、mesh-store、routes/mesh
+          </td>
+          <td>
+            画像削除の意図を先に保存し、履歴の削除まで追跡する。3D
+            は検証済みファイルの同一性を確認して範囲配信し、変更時は再検証する。別々の変更としてレビューする。
+          </td>
+          <td>
+            SQLite の確定失敗後も再起動で対象履歴だけを削除する。正常な同一世代の 12
+            バイト範囲を繰り返し取得しても毎回ファイル全体を読まない。破損検出と 304・416
+            応答を維持する。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <h3 id="group-d">D　契約と運用</h3>
+    <table>
+      <caption>
+        契約と運用の実装と検証
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">作業と指摘番号</th>
+          <th scope="col">前提と主な変更先</th>
+          <th scope="col">実装内容</th>
+          <th scope="col">合格条件</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr id="task-d1">
+          <th scope="row">
+            D1　実行枠と待機予算<br /><a href="./larm-review-2026-12-12.html#finding-10">10</a>、<a
+              href="./larm-review-2026-12-12.html#finding-11"
+              >11</a
+            >、<a href="./larm-review-2026-12-12.html#finding-12">12</a>
+          </th>
+          <td>前提　A2、A4<br />execution-gate、gateway、semantic-readiness</td>
+          <td>
+            pool と runtime
+            全体で一つの受付予算と絶対期限を共有する。待機段階ごとの数と合計を重複なく記録する。複数候補の枠消費は後述の実測で決める。
+          </td>
+          <td>
+            1 枠使用中の次要求が queued=1。取消後に 0。二つの pool
+            の合計が上限を超えず、段階移動でタイムアウトが延びない。候補数の扱いは実測結果と一致。
+          </td>
+        </tr>
+        <tr id="task-d2">
+          <th scope="row">
+            D2　コンテキスト容量の選択<br /><a href="./larm-review-2026-12-12.html#finding-30">30</a
+            >、<a href="./larm-review-2026-12-12.html#finding-31">31</a>、<a
+              href="./larm-review-2026-12-12.html#finding-32"
+              >32</a
+            >
+          </th>
+          <td>
+            前提　B4、D1<br />core/agent-connection、controller、chat-input-gateway、routes/agent-profiles、client/client-agent-connections
+          </td>
+          <td>
+            明示出力と省略時の入力予算を共通関数で計算する。選択肢と既定値を一覧から取得可能にし、許可された候補ごとに容量を検査して実際の
+            binding で確定する。
+          </td>
+          <td>
+            上限 8192、余白 128、予約 2048 なら明示出力 100 で予算 7964、省略時の固定予約なら
+            6016。既定 131072 と明示 200000 を区別し、非対応の候補には転送しない。
+          </td>
+        </tr>
+        <tr id="task-d3">
+          <th scope="row">
+            D3　モデル別の入力変換<br /><a href="./larm-review-2026-12-12.html#finding-34">34</a>
+          </th>
+          <td>前提　D2 と契約を確認<br />app-http、app-gateway-request、backends/llama-chat</td>
+          <td>
+            互換変換を解決済み runtime の宣言で選ぶ。評価用の出力制約は評価側に移し、ツール指定と
+            reasoning の互換処理を個別に試験する。
+          </td>
+          <td>
+            末尾の引用文や assistant 発言だけで grammar を追加しない。利用者指定の
+            grammar、response_format、tools と既存の明示的な推論設定を維持する。
+          </td>
+        </tr>
+        <tr id="task-d4">
+          <th scope="row">
+            D4　観測コストと鮮度<br /><a href="./larm-review-2026-12-12.html#finding-35">35</a>、<a
+              href="./larm-review-2026-12-12.html#finding-36"
+              >36</a
+            >、<a href="./larm-review-2026-12-12.html#finding-39">39</a>
+          </th>
+          <td>前提　A3<br />backends/llama-swap、observer、metrics、main</td>
+          <td>
+            観測1回の中だけで listener
+            別に一覧を共有する。世代と時刻はログへ移し、計測の可否と最終成功時刻を公開する。欠落時の旧値の扱いを定める。
+          </td>
+          <td>
+            同じ listener の 20 定義に対し /running は 1 回。別 listener
+            や次の観測には結果を流用しない。1000
+            世代の反復で系列数が世代数に比例せず、古い値を現在値と区別できる。
+          </td>
+        </tr>
+        <tr id="task-d5">
+          <th scope="row">
+            D5　検証基盤とリリース証跡<br /><a href="./larm-review-2026-12-12.html#finding-52">52</a
+            >、<a href="./larm-review-2026-12-12.html#finding-53">53</a>、<a
+              href="./larm-review-2026-12-12.html#finding-54"
+              >54</a
+            >
+          </th>
+          <td>
+            前提　初日から各段階に適用<br />package.json、.github/workflows/ci.yml、scripts/check-coverage、scripts/check-release、main
+          </td>
+          <td>
+            Embedding テストを必須の実行列に追加し、uv と Python 3.13 を準備する。main
+            の依存構築を切り出し、実際の起動ゲートを含む試験を追加する。実環境試験の実行結果を分けて収集する。
+          </td>
+          <td>
+            Embedding の既存 5 件が実行される。CPU 実行系 10 件と Docling 1
+            件は成功、失敗、未実施と理由を記録する。既存のカバレッジ基準を維持する。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+  <section id="decisions">
+    <h2>実装前に確かめる契約と判断基準</h2>
+    <p>
+      次の方針は実装案である。既存の仕様と食い違う部分は、対象の変更で契約試験と仕様書を一緒に更新する。
+    </p>
+    <h3>音声の独立性と同時ロードの制限</h3>
+    <p>
+      <a href="./independent-audio-provider-connections.html">音声の独立性</a>と<a
+        href="./on-demand-live-memory-admission-repair-2026-11-01.html"
+        >実測に基づく起動判定</a
+      >を同時に守る。Provider の対象は要求された Profile と部分集合から route、runtime、backend
+      の順に特定する。LLM
+      が容量待ち、起動中、推論中の場合を分け、音声が既に起動済みの場合と冷起動の場合の計6通りを試験する。
+    </p>
+    <p>
+      共通ゲートは実際のロードと前後の観測に限定する。ゲート内でメモリ待ちが続く場合は一度譲り、再取得時に新しい観測で判定する。実ロード中の重複起動は既定で直列のままとし、音声の実ロード開始が遅れる制約を明示する。必要な独立性と両立しない場合は
+      A4
+      の未解決事項として残す。並行ロードを許可する案は、対象の資源が競合せず、安全余裕と停止確認を守れる実測が得られた場合に限り別途評価する。固定メモリ予約は導入しない。
+    </p>
+    <h3>再送保証と複数 Provider の更新</h3>
+    <p>
+      <a href="./agent-provider-connection-api.html">接続 API</a>の作成キーは active
+      中と終了後の規定期間に同じ接続を返す。新しいキーによる継続需要が古いキーの無制限な増加につながる場合は、保存容量と保証期間の両方を測定する。更新キーに期限を設ける案は、その期間を越えた再送で世代を再更新し得るため、現行契約を維持する経路と区別し、版を分けて導入する。既存キーの保証を黙って短縮しない。
+    </p>
+    <p>
+      更新処理は、利用可能な親子の集合、所有者、接続世代、失効時刻を確認し、必要な容量を確保してから途中で待ちを挟まず確定する。既に主系が失敗し音声だけ生きている場合は音声だけを対象にできる。確定前の失敗は対象を変えず、確定後の応答喪失は同じ結果を再送する。子を別の親へ移す場合は旧親の
+      DELETE が新所有者の参照を解放しないことを確認する。
+    </p>
+    <h3>Provider の識別と公開 API</h3>
+    <p>
+      インスタンスの世代、Provider の契約版、カタログ版、daemon の起動世代を区別する。契約 digest
+      の算出規則を変更する場合は版を更新し、既存の保持情報とキャッシュの互換性を検査する。旧形式を安全に照合できない確認結果は再検査する。Embedding
+      で空間識別情報が欠落する旧 Provider
+      は、明示的な不一致と分けて記録し、従来契約に照らして扱いを決める。
+    </p>
+    <p>
+      新しい容量情報やエラーを公開するときは core
+      の厳密なスキーマ、OpenAPI、daemon、SDK、利用例の順に互換性を確認する。旧 SDK
+      が追加項目を拒否する場合は既存の応答を保ち、新版か明示的な要求で提供する。Profile
+      選択や常駐ポリシーにモデル名による例外を設けない。
+    </p>
+    <h3>実機測定が必要な指摘12</h3>
+    <p>
+      <code>ornith1.5Strix-vision</code> の llm を指定し、<code
+        >llm-ornith15-strix</code
+      >
+      から <code>ornith15-strix-conversation</code>、llama-swap
+      へ解決したことを確認する。基準版の設定は 131072 トークンが2枠、200000
+      トークンが1枠、割り当て上限4、同時実行上限3である。配備先の実効値も別に記録する。
+    </p>
+    <p>
+      2枠側で n=1 と n=2 の単発・同時2要求を比較し、1枠側の競合有無も変える。実使用枠、KV
+      使用量、待機時間、他の
+      Provider、取消後の解放を記録する。候補ごとに枠が必要なら必要数を一括取得し、途中まで枠を持って待たない。1要求1枠で完結するなら現在の取得方式を維持する。測定不能なら未検証として残し、推測で同時実行上限を変えない。
+    </p>
+  </section>
+  <section id="verification">
+    <h2>検証と完了判定</h2>
+    <p>
+      評価時の根拠は再現33件、静読21件、要検証1件である。再現例は恒久試験へ移し、静読項目は最初に失敗条件または設計上の意図を確認する。現行動作が妥当なら理由と維持する試験を記録する。数値は試験条件または基準版の観測値であり、新しい運用目標を意味しない。
+    </p>
+    <table>
+      <caption>
+        段階ごとの検証先
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">主に拡張する試験</th>
+          <th scope="col">確認方法</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">割り当て・起動</th>
+          <td>
+            execution-gate、allocation-runtime-startup、startup-gate、provider-instance-stop-race、systemd、memory-reclaimer
+          </td>
+          <td>
+            模擬時計と完了を明示的に制御する Promise
+            を使い、応答、取消、解放の順を入れ替える。固定時間の sleep に合否を依存させない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">接続・推論</th>
+          <td>
+            agent-connection-readiness、agent-connection-controller-lifecycle、semantic-readiness、usage-integration、client
+            の index
+          </td>
+          <td>
+            コントローラー試験に加え、HTTP で create、claim、renew、DELETE
+            を順に実行する。旧トークンと新トークンの可否、参照数、backend 呼び出し回数を照合する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">保存・復旧</th>
+          <td>video-manager、mesh-manager、image-artifact-manager、動画 SDK の新規試験</td>
+          <td>
+            一時領域でファイル確定、取消記録、DB
+            確定、削除の直前直後に失敗を注入する。別の管理インスタンスを生成し、保存先を開き直す。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">契約・観測</th>
+          <td>
+            agent-connection、chat-input-gateway、observer、metrics、llama-swap、check-release
+          </td>
+          <td>
+            旧 SDK と新 daemon、その逆の組合せ、観測欠落、同一 listener
+            の共有を検査する。待機者数と監視値を照合する。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      各変更で対象試験と型検査を行い、統合時に以下を実行する。公開契約を変える場合は HTTP Provider
+      の契約試験も実行する。リリース候補は既存の<a href="./stable-release-gate.html">リリース判定</a
+      >に従い、隔離した候補で <code>bun run check:release</code> の結果を残す。
+    </p>
+    <pre><code>bun run typecheck
+bun run test:http-provider-contract
+bun run test:embedding-provider
+bun run docs:check:fix
+bun run check
+bun run test:coverage</code></pre>
+    <p>
+      各指摘に対して、対象の版、テスト名、変更前後の結果、残る条件、判断理由を記録する。完了は「修正して確認済み」または「現行維持の理由を確認済み」とする。未実施、実機待ち、仕様未決は区別して残す。環境依存の試験は
+      <code>LARM_COMPUTE_TEST_RUNTIME</code
+      >、<code>LARM_DOCLING_TEST_PYTHON</code>、<code>LARM_DOCLING_TEST_RELEASE</code>
+      が揃う対応環境で実施する。
+    </p>
+  </section>
+  <section id="rollout">
+    <h2>移行、段階的な適用、切り戻し</h2>
+    <ol>
+      <li>
+        <strong>変更前の記録。</strong>
+        対象のソース版、配備版、カタログ版、実効設定、時刻を別々に記録する。固定した Profile と
+        Provider 部分集合で、拒否理由、受付時間、音声の起動待ち、重複生成、未回収参照数を比較する。
+      </li>
+      <li>
+        <strong>保存形式の移行。</strong>
+        先に新旧形式を読める実装を用意し、既存記録のコピーで移行と復元を試す。UUID
+        の正規化で複数ジョブが衝突したら自動統合せず、元の対応を保持して個別に照合する。旧形式で失われた再試行履歴は復元できると仮定しない。
+      </li>
+      <li>
+        <strong>限定環境での確認。</strong> 受付・復旧、接続更新、保存形式、公開 API
+        の変更を分けて適用する。他の接続の予期しない解除、隔離後の実行、更新成功後の期限不一致、重複生成、削除済みデータの再公開が1件でもあれば拡大を止める。
+      </li>
+      <li>
+        <strong>切り戻し。</strong>
+        対象の新規受付を止め、進行中の処理と停止確認を記録する。旧版が新記録を読める場合は直前の検証済み版へ戻す。読めない場合は互換読取版で復旧し、削除記録と新規ジョブを照合する。古いバックアップの一括復元や生成要求の自動再送は避ける。再起動後は新しい
+        boot epoch で再接続を確認する。
+      </li>
+      <li>
+        <strong>文書の同期。</strong> 公開機能、Profile
+        選択、API、ライフサイクルの変更を実装した時点で関連 Spec と正本
+        Page「LARMの全体コンセプト」「LARMのモデルとProfileの現行一覧」を更新する。配備・推論の未確認部分は前回確認日を保持し、アクセスできなければ保留内容を
+        Spec に残す。
+      </li>
+    </ol>
+  </section>
+  <section id="implementation-evidence">
+    <h2>実装と検証の記録</h2>
+    <p>
+      2026年12月13日確認。ソースは基準コミット <code>e7772f19b225cebff4a6a919de8dcccd1c66ae14</code>
+      に本計画の変更を加えた作業ツリー。稼働中の配備は
+      <code>e7ac27455403425ae3a6ffe82b981b8792266d6e</code>、 稼働カタログは
+      <code>44bcf2d39da139eb60d09f18969a0c6ddc8cbfecca650841b51818efba0940a6</code>。 修正をこの配備へ適用していない。
+    </p>
+    <table>
+      <caption>
+        作業ごとの実装と検証先
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">作業</th>
+          <th scope="col">変更</th>
+          <th scope="col">主な検証</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">A1</th>
+          <td>副作用前に要求内の排他を検査し、仮の退避後に受付可能な場合だけ解除する。</td>
+          <td>
+            <code>admission.test.ts</code
+            >、<code>allocation-request-admission.test.ts</code>、<code
+              >app.test.ts</code
+            >
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">A2</th>
+          <td>隔離済みの予約と期限後の結果を拒否し、最も早い再評価予定を使う。</td>
+          <td>
+            <code>execution-gate.test.ts</code
+            >、<code>allocation-runtime-startup.test.ts</code>、<code
+              >allocation-timers.test.ts</code
+            >
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">A3</th>
+          <td>
+            停止確認と観測不能を区別し、再取得を共有する。停止失敗は指数バックオフで再試行する。
+          </td>
+          <td>
+            <code>systemd.test.ts</code
+            >、<code>llama-swap.test.ts</code>、<code>provider-instance-manager.test.ts</code>、<code
+              >provider-instance-stop-race.test.ts</code
+            >
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">A4</th>
+          <td>runtimeの起動資源を使う。容量待ちの間は共有ゲートを解放し、実ロードは直列に行う。</td>
+          <td>
+            <code>admission.test.ts</code
+            >、<code>startup-admission.test.ts</code>、<code
+              >agent-connection-readiness.test.ts</code
+            >
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">A5</th>
+          <td>個別のアイドル時間を優先し、更新時は絶対上限内でタイマーと公開期限を更新する。</td>
+          <td>
+            <code>provider-instance-manager.test.ts</code
+            >、<code>allocation-timers.test.ts</code>、<code
+              >app.test.ts</code
+            >
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">B1</th>
+          <td>処理中のキーを保持し、完了後から再送期間を数える。作成と更新の枠を分ける。</td>
+          <td>
+            <code>agent-connection-controller-lifecycle.test.ts</code>、<a
+              href="./agent-provider-connection-api.html"
+              >接続API</a
+            >
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">B2</th>
+          <td>
+            有効な親子の期限と資格情報を一括で更新し、主系障害後に同じセッションの音声を引き継ぐ。
+          </td>
+          <td><code>agent-connection-readiness.test.ts</code></td>
+        </tr>
+        <tr>
+          <th scope="row">B3</th>
+          <td>共有leaseの有効性と残存時間を再確認し、失効した参照を別世代に置き換える。</td>
+          <td><code>app.test.ts</code></td>
+        </tr>
+        <tr>
+          <th scope="row">B4</th>
+          <td>
+            Provider契約digestを改版し、疎通確認をインスタンス世代で分離する。Embeddingは空間と上流容量を照合する。
+          </td>
+          <td>
+            <code>provider-lifecycle.test.ts</code
+            >、<code>semantic-readiness.test.ts</code>、<code
+              >test:embedding-provider</code
+            >
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">B5</th>
+          <td>
+            新しい接続要求では期待版を検査し、個別疎通の遅延結果を確認し直す。SDKはclaim可能になるまで待つ。
+          </td>
+          <td>
+            <code>agent-connection-controller-lifecycle.test.ts</code
+            >、<code>agent-connection-readiness.test.ts</code>、<code
+              >packages/client/src/index.test.ts</code
+            >
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">C1</th>
+          <td>動画の保存件数を再送キーの件数から分け、最初のジョブ記録を原子的に公開する。</td>
+          <td><code>video-manager.test.ts</code></td>
+        </tr>
+        <tr>
+          <th scope="row">C2</th>
+          <td>
+            動画の取消と完了を順序付け、削除途中のデータを再起動時に回収する。SDKは同じジョブから購読を再開する。
+          </td>
+          <td>
+            <code>video-manager.test.ts</code>、<code
+              >client-videos.test.ts</code
+            >
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">C3</th>
+          <td>
+            3DジョブのUUIDと再試行履歴を正規化し、公開途中と削除の記録を復元する。ジョブに最新assetを表示する。
+          </td>
+          <td><code>mesh-manager.test.ts</code></td>
+        </tr>
+        <tr>
+          <th scope="row">C4</th>
+          <td>
+            画像削除の意図を履歴削除まで記録する。3Dの範囲配信は検証済みファイルから指定範囲を読む。
+          </td>
+          <td>
+            <code>image-artifact-manager.test.ts</code>、<code
+              >mesh-manager.test.ts</code
+            >
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">D1</th>
+          <td>
+            runtimeごとに待機予算と期限を共有する。コンテキスト枠と全体枠を生成候補数だけ一括で取得する。
+          </td>
+          <td><code>execution-gate.test.ts</code>、下記の実機測定</td>
+        </tr>
+        <tr>
+          <th scope="row">D2</th>
+          <td>
+            入力予算を共通化し、明示オプションで選択肢を公開する。採用runtimeに対して容量を確定する。
+          </td>
+          <td>
+            <code>agent-connection-controller-lifecycle.test.ts</code
+            >、<code>chat-input-gateway.test.ts</code>、<code
+              >api-contract.test.ts</code
+            >
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">D3</th>
+          <td>実行時の変換をruntime宣言で選ぶ。評価で使う出力文法は評価要求に明示する。</td>
+          <td>
+            <code>app-gateway-request.test.ts</code
+            >、<code>app.test.ts</code>、<code
+              >smoke-http-provider-live.test.ts</code
+            >
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">D4</th>
+          <td>
+            同一listenerの観測を共有する。世代と期限はログに保持し、欠落した計測値を現在値から外す。
+          </td>
+          <td>
+            <code>llama-swap.test.ts</code>、<code
+              >metrics.test.ts</code
+            >
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">D5</th>
+          <td>
+            Embeddingの試験を必須列に加え、実環境試験を別に記録する。起動の組み立てを試験に接続する。
+          </td>
+          <td>
+            <code>check-environment.test.ts</code
+            >、<code>startup-admission.test.ts</code>、<a href="./stable-release-gate.html"
+              >リリース判定</a
+            >
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>指摘12の実機測定</h3>
+    <p>
+      稼働中の公開カタログの <code>ornith1.5Strix-vision</code> と配備設定を確認し、
+      <code>llm-ornith15-strix</code> が
+      <code>ornith15-strix-conversation</code> に解決されることを確認した。
+      稼働中と同じネイティブ実行ファイル、モデル、引数、コンテキスト枠を使い、一時ポートで別のプロセスを動かした。
+      ネイティブ実行ファイルの SHA-256 は <code>30f1731436a51a23552d9cb1b64e0a71dc4819ebade8675804be91c3195a9e65</code>。
+      認証情報は検証用に新しく生成し、終了後に検証プロセスを停止した。
+    </p>
+    <p>
+      131072トークン枠で、<code>n=1</code>の単発は1枠、<code>n=2</code>の単発は2枠を同時に使用した。
+      同時2要求では、<code>n=1</code>の2要求が並行し、<code>n=2</code>の2要求は2枠ずつ順に使った。
+      いずれも200000トークンの別枠で1要求を加えられた。1枠の補助枠を使ったときの割当KVは331264トークン、
+      補助枠を2つ使ったときは462336トークンだった。<code>n=2</code>のストリームを中断すると55
+      msで 全枠の処理が終了した。直後の割当KVはアイドル時の保持方針に従い、462336トークンだった。
+    </p>
+    <p>
+      <code>deploy/local-node/scripts/verify-aux-kv-idle.py</code> の
+      <code>--candidate-slots-only</code> で再実行できる。Gatewayはこの観測に従い、
+      コンテキスト枠とruntime全体の枠を
+      <code>n</code> 個まとめて取得する。
+      CPU実行系の10件と配備版Doclingを使った一時データでの連携1件もすべて通過した。
+    </p>
+  </section>
+</article>

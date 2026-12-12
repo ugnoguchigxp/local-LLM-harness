@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import { mkdir, open, readFile, readdir, rename, rm, lstat, realpath, statfs } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { meshIdSchema, meshJobIdSchema, meshAssetSchema, meshUrls, meshAssetPatchSchema, listMeshAssets, memoryResourceError, type MeshAsset, type MeshQuery } from "@larm/core";
@@ -27,6 +29,19 @@ export async function safeFile(root: string, path: string, maxBytes: number): Pr
   try { const after = await handle.stat(); if (after.ino !== info.ino || after.dev !== info.dev) throw new Error("file changed"); return await handle.readFile(); }
   finally { await handle.close(); }
 }
+
+function fileIdentity(info: BigIntStats): string {
+  return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
+}
+
+type MeshFile = {
+  hash: string;
+  mimeType: string;
+  size: number;
+  read: (start?: number, end?: number) => Promise<Buffer>;
+  close: () => Promise<void>;
+};
+
 export class MeshStore {
   readonly deletedIds = new Set<string>();
   readonly deletedJobs = new Set<string>();
@@ -34,6 +49,7 @@ export class MeshStore {
   readonly root: string;
   ready = false;
   private tail = Promise.resolve();
+  private readonly verifiedFiles = new Map<string, string>();
   constructor(root: string, readonly options: { maxBytes?: number; freeFloorBytes?: number; workBytes?: number; sameDeviceRoots?: string[] } = {}) { this.root = resolve(root); }
   serialized<T>(fn: () => Promise<T>): Promise<T> { const p = this.tail.then(fn); this.tail = p.then(() => {}, () => {}); return p; }
   async initialize() {
@@ -92,19 +108,81 @@ export class MeshStore {
   }
   get(id: string) { return this.assets.get(id)?.asset; }
   list(query: MeshQuery) { return listMeshAssets([...this.assets.values()].map((v) => v.asset), query); }
-  async content(id: string, kind: "content" | "source") {
-    return this.serialized(async () => {
+  async openContent(id: string, kind: "content" | "source"): Promise<MeshFile | undefined> {
+    return await this.serialized(async () => {
       const item = this.assets.get(id); if (!item) return undefined;
-      const data = await safeFile(this.root, join(item.directory, kind === "content" ? "model.glb" : "source.image"), kind === "content" ? 256 * 1024 ** 2 : 20 * 1024 ** 2).catch(() => { throw new MeshError("artifact_unavailable", 503, "saved artifact is unavailable"); });
+      const path = join(item.directory, kind === "content" ? "model.glb" : "source.image");
+      const limit = (kind === "content" ? 256n : 20n) * 1024n ** 2n;
       const hash = kind === "content" ? item.asset.sha256 : item.asset.sourceSha256;
-      if (meshHash(data) !== hash) throw new MeshError("artifact_corrupt", 503, "saved artifact failed integrity check");
-      return { data, hash, mimeType: kind === "content" ? "model/gltf-binary" : item.asset.sourceMimeType };
+      const key = `${id}:${kind}`;
+      const unavailable = () => new MeshError("artifact_unavailable", 503, "saved artifact is unavailable");
+      const corrupt = () => new MeshError("artifact_corrupt", 503, "saved artifact failed integrity check");
+      if (await realpath(path).catch(() => undefined) !== path) throw unavailable();
+      const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => { throw unavailable(); });
+      try {
+        const st = await handle.stat({ bigint: true });
+        if (!st.isFile() || st.size < 1n || st.size > limit) throw unavailable();
+        const identity = fileIdentity(st);
+        const size = Number(st.size);
+        const checkIdentity = async () => {
+          if (fileIdentity(await handle.stat({ bigint: true })) !== identity) {
+            this.verifiedFiles.delete(key);
+            throw corrupt();
+          }
+        };
+        if (this.verifiedFiles.get(key) !== identity) {
+          const digest = createHash("sha256");
+          const chunk = Buffer.allocUnsafe(Math.min(size, 256 * 1024));
+          for (let position = 0; position < size;) {
+            const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, size - position), position);
+            if (!bytesRead) throw corrupt();
+            digest.update(chunk.subarray(0, bytesRead));
+            position += bytesRead;
+          }
+          await checkIdentity();
+          if (digest.digest("hex") !== hash) throw corrupt();
+          this.verifiedFiles.set(key, identity);
+        }
+        return {
+          hash, size,
+          mimeType: kind === "content" ? "model/gltf-binary" : item.asset.sourceMimeType,
+          read: async (start = 0, end = size) => {
+            const data = Buffer.allocUnsafe(end - start);
+            for (let offset = 0; offset < data.length;) {
+              const { bytesRead } = await handle.read(data, offset, data.length - offset, start + offset);
+              if (!bytesRead) throw corrupt();
+              offset += bytesRead;
+            }
+            await checkIdentity();
+            return data;
+          },
+          close: () => handle.close(),
+        };
+      } catch (error) {
+        await handle.close();
+        throw error;
+      }
     });
   }
+
+  async content(id: string, kind: "content" | "source") {
+    const file = await this.openContent(id, kind);
+    if (!file) return undefined;
+    try { return { hash: file.hash, mimeType: file.mimeType, data: await file.read() }; }
+    finally { await file.close(); }
+  }
+
   async publish(work: string, asset: MeshAsset) {
     return this.serialized(async () => {
       asset = meshAssetSchema.parse({ ...asset, ...meshUrls(asset.id) });
       if (this.deletedIds.has(asset.id)) throw new MeshError("asset_deleted", 409, "asset was explicitly deleted");
+      const existing = this.assets.get(asset.id)?.asset;
+      if (existing) {
+        if (existing.jobId !== asset.jobId || existing.sha256 !== asset.sha256 || existing.sourceSha256 !== asset.sourceSha256) {
+          throw new MeshError("asset_conflict", 409, "asset ID belongs to a different publication");
+        }
+        return existing;
+      }
       const dir = join(this.root, "assets", asset.createdAt.slice(0, 4), asset.createdAt.slice(5, 7));
       await mkdir(dir, { recursive: true, mode: 0o700 });
       if (await realpath(dir) !== dir) throw new Error("unsafe asset directory");
@@ -113,9 +191,13 @@ export class MeshStore {
       await durableJson(join(work, "metadata.json"), asset);
       // Only validated asset files are retained. Logs and process scratch stay in work.
       const stage = join(this.root, "work", `publish-${asset.id}`);
+      // Before the final rename, the durable prepared job remains the source of truth.
+      await rm(stage, { recursive: true, force: true });
       await mkdir(stage, { mode: 0o700 });
       for (const name of ["model.glb", "source.image", "cutout.png", "metadata.json"]) {
         const data = await safeFile(this.root, join(work, name), name === "model.glb" ? 256 * 1024 ** 2 : 20 * 1024 ** 2);
+        const expected = name === "model.glb" ? asset.sha256 : name === "source.image" ? asset.sourceSha256 : undefined;
+        if (expected && meshHash(data) !== expected) throw new MeshError("artifact_corrupt", 503, "prepared artifact failed integrity check");
         const f = await open(join(stage, name), "wx", 0o600); try { await f.writeFile(data); await f.sync(); } finally { await f.close(); }
       }
       await syncDirectory(stage); const target = join(dir, asset.id); await rename(stage, target); await syncDirectory(dir);
@@ -142,6 +224,8 @@ export class MeshStore {
       this.deletedIds.add(id); if (item.asset.jobId) this.deletedJobs.add(item.asset.jobId);
       await rename(item.directory, trash); await syncDirectory(resolve(item.directory, ".."));
       this.assets.delete(id);
+      this.verifiedFiles.delete(`${id}:content`);
+      this.verifiedFiles.delete(`${id}:source`);
       await redact(); // A crash here is reconciled from missing assets on startup.
       await rm(trash, { recursive: true, force: true }); await syncDirectory(join(this.root, ".trash"));
       return true;

@@ -91,6 +91,7 @@ export type LarmClientOptions = {
 };
 
 export type AgentConnectionRefreshOptions = RequestOptions & {
+  renewalReplay?: "ttl-v1";
   ttlSeconds?: number;
   claimFormat?: AgentConnectionClaimRequest["format"];
 };
@@ -126,7 +127,7 @@ export class LarmClient {
     }
     this.images = new ClientImages((path, init) => this.request(path, init ?? {}));
     this.mesh = new ClientMesh((path, init) => this.request(path, init ?? {}));
-    this.videos = new ClientVideos((path, init) => this.request(path, init ?? {}));
+    this.videos = new ClientVideos((path, init, timeoutMs) => this.request(path, init ?? {}, false, timeoutMs));
     this.media = new ClientMedia((path, init) => this.request(path, init));
     this.compute = new ClientCompute((path, init) => this.request(path, init));
     this.allocationApi = new ClientAllocationApi({
@@ -369,9 +370,13 @@ export class LarmClient {
       : this.agentConnections.listAgentProfilesV3(profileOrSignal);
   }
 
+  async listAgentProfileContextCapacity(profile?: AgentProfileSelectorId, signal?: AbortSignal) {
+    return this.agentConnections.listContextCapacity(profile, signal);
+  }
+
   async createAgentConnection(
     request: AgentConnectionRequestInput,
-    options: RequestOptions = {},
+    options: RequestOptions & { demandReplay?: "demand-v1" } = {},
   ): Promise<PublicAgentConnection> {
     return this.agentConnections.create(request, options);
   }
@@ -405,7 +410,7 @@ export class LarmClient {
   async renewAgentConnection(
     id: string,
     ttlSeconds = 300,
-    options: RequestOptions = {},
+    options: RequestOptions & { renewalReplay?: "ttl-v1" } = {},
   ): Promise<PublicAgentConnection> {
     return this.agentConnections.renew(id, ttlSeconds, options);
   }

@@ -22,6 +22,76 @@
         </tr>
       </thead>
       <tbody>
+        <tr data-kind="plan" data-state="implemented" data-domain="larm-stability-improvements">
+          <th scope="row">
+            <a href="./larm-stability-implementation-plan-2026-12-13.html"
+              >LARM 安定性改善の実装計画</a
+            >
+          </th>
+          <td>
+            評価55件を19の作業に分け、変更先、依存関係、受入条件、切り戻し方法を示す。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>implemented</code> · 正本領域:
+              <code>larm-stability-improvements</code></small
+            >
+          </td>
+          <td>2026-12-13 作業ツリーに実装。基準版 e7772f1。配備は未適用。</td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="larm-review-20261212"
+          data-audit="point-in-time"
+          data-observed-on="2026-12-12"
+          data-target-revision="e7772f1"
+        >
+          <th scope="row"><a href="./larm-review-2026-12-12.html">LARM の改善点と再現条件</a></th>
+          <td>
+            割り当て、接続、状態確認、保存と復旧の評価。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>larm-review-20261212</code></small
+            >
+          </td>
+          <td>
+            55 件の指摘と修正順。<small data-audit-summary="true"
+              >2026-12-12、対象版 e7772f1。ソースと模擬試験による評価。</small
+            >
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="irodori-daytrial-20261212">
+          <th scope="row">
+            <a href="./irodori-daytrial-2026-12-12.html">Irodori低遅延日本語TTSの1日試行</a>
+          </th>
+          <td>
+            GPU事前確認、Qwen教師生成、RF追加学習、MF適応、文字・音声ストリーミングと実行上限。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>irodori-daytrial-20261212</code></small
+            >
+          </td>
+          <td>
+            2026-12-12 15:27
+            JST開始。最大24時間。教師音声生成中で、長時間学習結果と人間評価は未完了。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="proposed" data-domain="irodori-streaming-tts-training">
+          <th scope="row">
+            <a href="./irodori-streaming-tts-training-research-2026-12-12.html"
+              >Irodoriの低遅延日本語TTS追加学習とストリーミング調査</a
+            >
+          </th>
+          <td>
+            学習データの公開状況、Qwen合成教師、Small-MF蒸留、文字・音声ストリーミング、GPU評価案。<small
+              >分類: <code>research</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>irodori-streaming-tts-training</code></small
+            >
+          </td>
+          <td>2026-12-12。公開資料とホストのハードウェアを確認。学習・推論・配備は未実施。</td>
+        </tr>
         <tr data-kind="contract" data-state="current" data-domain="image-vectorization-quality">
           <th scope="row">
             <a href="./image-vectorization-quality-plan-2026-12-07.html"

@@ -7,7 +7,7 @@ import { ControlPlane } from "./controller";
 import { Observer } from "./observer";
 import type { SemanticReadiness } from "./semantic-readiness";
 
-async function fixture(limit = 8, idleSeconds?: number, pools = false, readyTimeoutMs = 10_000) {
+async function fixture(limit = 8, idleSeconds?: number, pools = false, readyTimeoutMs = 10_000, replay = { limit: 100, ttlMs: idleSeconds === undefined ? 5 : 300_000 }, fallback = false) {
   const registry: Registry = {
     nodes: [{ id: "node", endpoint: "http://127.0.0.1", resources: { memoryTotalGB: 32, reservedMemoryGB: 2 } }], profiles: [],
     runtimes: [{ id: "llm", capability: ["llm.general"], protocol: "openai.chat-completions.v1", backend: "systemd", node: "node",
@@ -23,8 +23,14 @@ async function fixture(limit = 8, idleSeconds?: number, pools = false, readyTime
       chatInput: chatInputPolicySchema.parse({}), promptRetention: promptRetentionPolicySchema.parse({}),
       contextPools: { defaultTokens: 131072, pools: [{ maxTokens: 200000, slots: 1 }, { maxTokens: 131072, slots: 2 }] } };
   }
+  if (fallback) {
+    const primary = registry.runtimes[0]!;
+    primary.contextPools = { defaultTokens: 131072, pools: [{ maxTokens: 131072, slots: 2 }] };
+    registry.runtimes.push({ ...primary, id: "fallback", contextPools: { defaultTokens: 200000, pools: [{ maxTokens: 200000, slots: 1 }] } });
+    registry.routes[0]!.candidates.push({ runtime: "fallback", purpose: "fallback" });
+  }
   const health = { runtimeId: "llm", service: "Running" as const, listening: true, healthOk: true, busy: false };
-  const backend: RuntimeBackend = { list: async () => [health], health: async () => health, ensure: async () => health, stop: async () => {} };
+  const backend: RuntimeBackend = { list: async () => registry.runtimes.map(runtime => ({ ...health, runtimeId: runtime.id })), health: async () => health, ensure: async () => health, stop: async () => {} };
   let now = Date.now();
   const observer = new Observer(registry, backend, { now: () => now });
   await observer.tick();
@@ -38,18 +44,20 @@ async function fixture(limit = 8, idleSeconds?: number, pools = false, readyTime
     }, profileSelectors: { "ornith1.5Strix-vision": { agentProfile: "foreground" }, contextStill: { agentProfile: "background" } },
   }, registry);
   const ready = { name: "llm", capability: "llm.general", ready: true, acceptingRequests: true };
-  const controller = new AgentConnectionController({ control, getCatalog: () => catalog, getCatalogRevision: () => "c".repeat(64),
+  let catalogRevision = "c".repeat(64);
+  const controller = new AgentConnectionController({ control, getCatalog: () => catalog, getCatalogRevision: () => catalogRevision,
     semantic: { check: async () => ready, peek: () => ready } as unknown as SemanticReadiness,
     tokenCodec: new ConnectionTokenCodec(new Uint8Array(32).fill(7), () => now),
-    readyTimeoutMs, pollIntervalMs: 1, idempotencyTtlMs: idleSeconds === undefined ? 5 : 300_000, idempotencyLimit: 100, historyLimit: 1,
+    readyTimeoutMs, pollIntervalMs: 1, idempotencyTtlMs: replay.ttlMs, idempotencyLimit: replay.limit, historyLimit: 1,
     random: () => "repeating-source", now: () => now,
   });
   const create = (profile: "ornith1.5Strix-vision" | "contextStill", client: string, contextTokens?: number) => controller.create({ profile, audience: "local", client, ...(contextTokens !== undefined ? { contextTokens } : {}),
     ttlSeconds: 120, allowFallback: false, deploymentPolicy: "existing-only" }, "owner", client, "http://127.0.0.1:9810/v1/agent-connections");
   const demand = (key: string, principal = "owner", profile: "ornith1.5Strix-vision" | "contextStill" = "ornith1.5Strix-vision", client = "screen", ttlSeconds = 300) =>
     controller.create({ profile, audience: "local", client, ttlSeconds, allowFallback: false, deploymentPolicy: "existing-only" },
-      principal, key, "http://127.0.0.1:9810/v1/agent-connections");
-  return { control, controller, create, demand, advance: (ms = 10) => { now += ms; }, now: () => now };
+      principal, key, "http://127.0.0.1:9810/v1/agent-connections", false, 0, false, key.startsWith("periodic-"));
+  return { control, controller, create, demand, advance: (ms = 10) => { now += ms; }, now: () => now,
+    setCatalogRevision: (next: string) => { catalogRevision = next; } };
 
 }
 
@@ -68,6 +76,56 @@ test("connection IDs stay unique with repeated random input; bounded history pre
   expect(replacement.status).toBe(201);
   expect((replacement.body as PublicAgentConnection).id).not.toBe(first.id);
   await controller.release((replacement.body as PublicAgentConnection).id, "owner");
+});
+
+test("pending create replay survives its TTL and an uncommitted error allows a retry", async () => {
+  const f = await fixture(8, undefined, false, 60_000, { limit: 3, ttlMs: 1000 });
+  const original = f.control.allocate.bind(f.control);
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let calls = 0;
+  f.control.allocate = async (...args) => {
+    if (++calls === 1) {
+      entered.resolve();
+      await resume.promise;
+      throw new Error("uncommitted allocate failure");
+    }
+    return original(...args);
+  };
+  try {
+    const previous = f.demand("retry");
+    const failed = previous.catch((error: Error) => error);
+    await entered.promise;
+    f.advance(1200);
+    const duplicate = f.demand("retry");
+    const alsoFailed = duplicate.catch((error: Error) => error);
+    expect(await f.demand("retry", "owner", "ornith1.5Strix-vision", "other")).toMatchObject({
+      status: 409, body: { error: { code: "idempotency_conflict" } },
+    });
+    resume.resolve();
+    expect(await Promise.all([failed, alsoFailed])).toEqual([
+      new Error("uncommitted allocate failure"), new Error("uncommitted allocate failure"),
+    ]);
+    expect(calls).toBe(1);
+    const accepted = await f.demand("retry");
+    f.advance(1200);
+    expect(await f.demand("retry")).toMatchObject({ status: 201, replay: true, body: { id: (accepted.body as PublicAgentConnection).id } });
+    expect(calls).toBe(2);
+  } finally { resume.resolve(); f.control.beginDrain(); await f.control.flush(); }
+});
+
+test("expiring renewal history and create history have independent capacity", async () => {
+  const f = await fixture(8, undefined, false, 60_000, { limit: 3, ttlMs: 1000 });
+  try {
+    const connection = (await f.demand("create")).body as PublicAgentConnection;
+    for (let i = 0; i < 5; i++) {
+      f.advance(1200);
+      const renewed = await f.controller.renew(connection.id, 120, "owner", `renew-${i}`, true);
+      expect(renewed.status).toBe(200);
+      expect(await f.controller.renew(connection.id, 120, "owner", `renew-${i}`, true)).toMatchObject({ replay: true, body: renewed.body });
+    }
+    expect((await f.demand("second", "owner", "ornith1.5Strix-vision", "second")).status).toBe(201);
+  } finally { f.control.beginDrain(); await f.control.flush(); }
 });
 
 test("a failing existing invalidator does not prevent the cache purge handler", async () => {
@@ -323,6 +381,41 @@ test("context selection defaults to the subagent pool and explicit main claims k
     expect(f.controller.verifyProviderToken(descriptor.credential.token).record.id).toBe(main.id);
     expect((await f.create("ornith1.5Strix-vision", "bad", 140000)).status).toBe(400);
     expect((await f.create("ornith1.5Strix-vision", "sub", 200000)).status).toBe(409);
+  } finally { f.control.beginDrain(); await f.control.flush(); }
+});
+
+test("context capacity is selected from the actual binding and listed on request", async () => {
+  const f = await fixture(8, undefined, true, 10_000, { limit: 100, ttlMs: 300_000 }, true);
+  try {
+    const discovery = f.controller.listProfilesV3("ornith1.5Strix-vision", "http://127.0.0.1:9810", true);
+    expect(discovery.body).toMatchObject({ profiles: [{ providers: [{
+      contextCapacity: { defaultTokens: 131072, choices: [
+        { tokens: 131072, requiresFallback: false }, { tokens: 200000, requiresFallback: true },
+      ] },
+    }] }] });
+    const response = await f.controller.create({
+      profile: "ornith1.5Strix-vision", audience: "local", client: "fallback", contextTokens: 200000,
+      ttlSeconds: 120, allowFallback: true, deploymentPolicy: "existing-only",
+    }, "owner", "fallback", "http://127.0.0.1:9810/v1/agent-connections");
+    expect(response.status).toBe(201);
+    const connection = response.body as PublicAgentConnection;
+    expect(f.control.getAllocation(connection.allocationId)?.bindings[0]).toMatchObject({ runtime: "fallback", fallback: true, candidateRank: 2 });
+    expect(connection.providers[0]?.contextWindow?.maxTokens).toBe(200000);
+  } finally { f.control.beginDrain(); await f.control.flush(); }
+});
+
+test("a new demand validates expected catalog revision before renewing a live session", async () => {
+  const f = await fixture();
+  try {
+    const request = {
+      profile: "ornith1.5Strix-vision" as const, audience: "local", client: "compare", expectedCatalogRevision: "c".repeat(64),
+      ttlSeconds: 120, allowFallback: false, deploymentPolicy: "existing-only" as const,
+    };
+    const url = "http://127.0.0.1:9810/v1/agent-connections";
+    expect((await f.controller.create(request, "owner", "first", url)).status).toBe(201);
+    f.setCatalogRevision("d".repeat(64));
+    expect(await f.controller.create(request, "owner", "first", url)).toMatchObject({ status: 201, replay: true });
+    expect(await f.controller.create(request, "owner", "second", url)).toMatchObject({ status: 409, body: { error: { code: "catalog_revision_mismatch" } } });
   } finally { f.control.beginDrain(); await f.control.flush(); }
 });
 

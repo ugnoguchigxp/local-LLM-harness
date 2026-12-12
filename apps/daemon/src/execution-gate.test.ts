@@ -101,6 +101,20 @@ test("runtime quarantine rejects queued and new work until stop confirmation cle
   releaseAfterConfirmation();
 });
 
+test("quarantine cancels a pending exclusive reservation and resumes ordinary queued work", async () => {
+  const gate = new ExecutionGate();
+  const signal = new AbortController().signal;
+  const policy = { maxConcurrentRequests: 1, maxQueuedRequests: 2, queueTimeoutMs: 1000 };
+  const release = await gate.acquire("a", policy, signal);
+  const queued = gate.acquire("a", policy, signal);
+  const exclusive = gate.acquireExclusive("b", policy, signal);
+  gate.quarantineRuntime("b");
+  await expect(exclusive).rejects.toMatchObject({ code: "runtime_quarantined" });
+  release();
+  (await queued)();
+  expect(gate.snapshot("b").active).toBe(0);
+});
+
 test("exclusive execution drains active work and blocks every runtime until release", async () => {
   const gate = new ExecutionGate();
   const signal = new AbortController().signal;
@@ -155,4 +169,30 @@ test("drain and quarantine reach queued partitions without interrupting active r
   gate.beginDrain(); await expect(waiting).rejects.toMatchObject({ code: "draining" });
   expect(gate.snapshot("runtime").active).toBe(1); next();
   await expect(gate.acquirePartition("runtime", "main", 1, p, signal)).rejects.toMatchObject({ code: "draining" });
+});
+
+test("context pools share one queue limit and may wait without occupying another execution slot", async () => {
+  let now = 0;
+  const gate = new ExecutionGate({ now: () => now });
+  const policy = { maxConcurrentRequests: 3, maxQueuedRequests: 2, queueTimeoutMs: 1000 };
+  const signal = new AbortController().signal;
+  const sub = await gate.acquirePartition("worker", "131072", 2, policy, signal);
+  const main = await gate.acquirePartition("worker", "200000", 1, policy, signal);
+  const double = gate.acquirePartition("worker", "131072", 2, policy, signal, 0, 2);
+  const nextMain = new AbortController();
+  const queued = gate.acquirePartition("worker", "200000", 1, policy, nextMain.signal);
+  expect(gate.snapshot("worker")).toEqual({ active: 2, queued: 2 });
+  expect(gate.queueStages("worker")).toEqual({ contextPool: 2, runtime: 0, exclusive: 0 });
+  await expect(gate.acquirePartition("worker", "131072", 2, policy, signal, 0, 2)).rejects.toMatchObject({ code: "queue_full" });
+  nextMain.abort();
+  await expect(queued).rejects.toMatchObject({ code: "request_cancelled" });
+  sub();
+  const releaseDouble = await double;
+  expect(gate.snapshot("worker")).toEqual({ active: 3, queued: 0 });
+  const late = gate.acquirePartition("worker", "131072", 2, policy, signal);
+  now = 1001;
+  releaseDouble();
+  await expect(late).rejects.toMatchObject({ code: "queue_timeout" });
+  main();
+  expect(gate.totals()).toEqual({ active: 0, queued: 0 });
 });

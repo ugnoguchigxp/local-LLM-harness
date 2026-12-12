@@ -56,6 +56,22 @@ function input(overrides: Record<string, unknown> = {}) {
 }
 
 describe("allocation runtime startup", () => {
+  test("a hot observation arriving after the deadline does not commit readiness", async () => {
+    let now = 0;
+    const fixture = input({
+      now: () => now,
+      observer: {
+        getState: () => ({ runtimes: [{ id: "runtime", status: "COLD" }] }),
+        tick: async () => {
+          now = 200;
+          return { runtimes: [{ id: "runtime", status: "HOT" }] };
+        },
+      },
+    });
+    expect(await startAndVerifyAllocationRuntimes(fixture.options as never)).toBe("timed_out");
+    expect(fixture.phases).not.toContain("runtime-ready");
+  });
+
   test("starts each distinct runtime, records its instance, and verifies HOT readiness", async () => {
     const calls: string[] = [];
     const fixture = input({

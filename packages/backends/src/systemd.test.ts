@@ -39,10 +39,11 @@ test("systemd user scope follows the runtime through health, start and instance 
   const server = Bun.serve({ port: 0, fetch: () => Response.json({ status: "ok" }) });
   const runtime = definition(server.port!); runtime.deployment.scope = "user";
   const calls: string[] = [];
+  let serviceState: "Running" | "Stopped" = "Running";
   const backend = new SystemdBackend([runtime], {
-    queryService: async (_name, scope) => { calls.push(`query:${scope}`); return "Running"; },
+    queryService: async (_name, scope) => { calls.push(`query:${scope}`); return serviceState; },
     control: { start: async (_name, _signal, scope) => { calls.push(`start:${scope}`); },
-      stop: async (_name, scope) => { calls.push(`stop:${scope}`); } },
+      stop: async (_name, scope) => { calls.push(`stop:${scope}`); serviceState = "Stopped"; } },
   });
   try {
     await backend.ensure(runtime);
@@ -151,14 +152,15 @@ test("resident systemd runtime is lifecycle protected", async () => {
 
 test("instance lifecycle starts and stops a resident revision under warm-policy control", async () => {
   const actions: string[] = [];
+  let serviceState: "Running" | "Stopped" = "Stopped";
   const server = Bun.serve({ port: 0, fetch: () => Response.json({ status: "ok" }) });
   try {
     const runtime = definition(server.port!, "resident");
     const backend = new SystemdBackend([runtime], {
-      queryService: async () => "Running",
+      queryService: async () => serviceState,
       control: {
-        start: async (service) => { actions.push(`start:${service}`); },
-        stop: async (service) => { actions.push(`stop:${service}`); },
+        start: async (service) => { actions.push(`start:${service}`); serviceState = "Running"; },
+        stop: async (service) => { actions.push(`stop:${service}`); serviceState = "Stopped"; },
       },
       sleep: async () => undefined,
     });
@@ -173,6 +175,35 @@ test("instance lifecycle starts and stops a resident revision under warm-policy 
   } finally {
     server.stop(true);
   }
+});
+
+test("systemd recovers the same revision only after confirming an external stop", async () => {
+  const server = Bun.serve({ port: 0, fetch: () => Response.json({ status: "ok" }) });
+  const runtime = definition(server.port!);
+  let service: "Running" | "Stopped" | "Unknown" = "Stopped";
+  let starts = 0, stops = 0;
+  const backend = new SystemdBackend([runtime], {
+    queryService: async () => service,
+    control: {
+      start: async () => { starts++; service = "Running"; },
+      stop: async () => { stops++; service = "Stopped"; },
+    },
+  });
+  try {
+    const revision = compileProviderRevision({ runtime });
+    const first = await backend.ensureInstance(revision, runtime);
+    service = "Unknown";
+    await expect(backend.ensureInstance(revision, runtime)).rejects.toMatchObject({ code: "start_failed" });
+    expect(starts).toBe(1);
+    service = "Stopped";
+    const next = await backend.ensureInstance(revision, runtime);
+    expect(next.generation).toBe(first.generation + 1);
+    expect(starts).toBe(2);
+    await backend.stopInstance(first.id);
+    expect(stops).toBe(0);
+    await backend.stopInstance(next.id);
+    expect(stops).toBe(1);
+  } finally { server.stop(true); }
 });
 
 test("ensure stops before health polling when caller cancellation follows start", async () => {
@@ -206,7 +237,7 @@ test("a stopped systemd runtime cannot borrow a different worker's healthy liste
       const backend = new SystemdBackend([runtime], { queryService: async () => service });
       const health = await backend.health(runtime.id);
       expect(health).toMatchObject({ service, listening: false, healthOk: false, busy: false });
-      expect(deriveStatus({ ...health, startingGraceExpired: false })).toBe(service === "NotFound" ? "FAILED" : "COLD");
+      expect(deriveStatus({ ...health, startingGraceExpired: false })).toBe(service === "Stopped" ? "COLD" : "FAILED");
     }
     expect(requests).toBe(0);
     const backend = new SystemdBackend([runtime], { queryService: async () => "Stopped",

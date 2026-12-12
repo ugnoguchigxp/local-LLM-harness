@@ -85,11 +85,11 @@ test("elastic lifetimes keep their runtime TTL under the production Preferred gr
   manager.close();
 });
 
-test("Preferred runtimes retain the configured daemon grace period", async () => {
+test("explicit preferred TTL overrides the daemon default", async () => {
   const { manager, stopped } = fixture(60_000);
-  await manager.acquire(runtime, "preferred", "release-a");
+  await manager.acquire({ ...runtime, policy: { ...runtime.policy, warm: { minInstances: 0, idleTtlSeconds: 120 } } }, "preferred", "release-a");
   manager.releaseAllocation("preferred");
-  expect(manager.inspect()[0]?.idleDeadline).toBe(new Date(60_000).toISOString());
+  expect(manager.inspect()[0]?.idleDeadline).toBe(new Date(120_000).toISOString());
   expect(stopped).toEqual([]);
   manager.close();
 });
@@ -188,14 +188,14 @@ test("warm policy preserves a zero-reference resident instance", async () => {
   expect(manager.inspect()[0]?.warmRefs).toBe(1);
 });
 
-test("rechecks and recovers a managed instance that became cold outside the manager", async () => {
+test("parallel recovery of an externally stopped runtime replaces its instance once", async () => {
   let status: ProviderInstance["status"] = "HOT";
   let ensureCount = 0;
   const instance = (revision: string): ProviderInstance => ({
-    id: "instance-recoverable",
+    id: `instance-recoverable-${ensureCount}`,
     runtimeId: runtime.id,
     revision,
-    generation: 1,
+    generation: ensureCount,
     node: runtime.node,
     endpoint: runtime.deployment.endpoint,
     backendEndpoint: runtime.deployment.endpoint,
@@ -229,11 +229,19 @@ test("rechecks and recovers a managed instance that became cold outside the mana
     }),
   };
   const manager = new ProviderInstanceManager(backend, { idleTtlMs: 10_000 });
-  await manager.acquire(runtime, "allocation-a", "release-a");
+  const first = await manager.acquire(runtime, "allocation-a", "release-a");
+  manager.retainRequest(first.id, "old-request");
   status = "COLD";
-  await manager.acquire(runtime, "allocation-b", "release-a");
+  const [second, third] = await Promise.all([
+    manager.acquire(runtime, "allocation-b", "release-a"),
+    manager.acquire(runtime, "allocation-c", "release-a"),
+  ]);
   expect(ensureCount).toBe(2);
-  expect(manager.inspect()[0]?.instance.status).toBe("HOT");
+  expect(second).toMatchObject({ generation: first.generation + 1, status: "HOT" });
+  expect(second.id).toBe(third.id);
+  manager.releaseRequest(first.id, "old-request");
+  manager.releaseAllocation("allocation-a");
+  expect(manager.inspect()).toMatchObject([{ instance: { id: second.id }, refs: { allocation: 2, request: 0 } }]);
   manager.close();
 });
 
@@ -366,6 +374,7 @@ test("a later acquire retries cleanup after an idle stop failure", async () => {
   manager.releaseAllocation("allocation-a");
   await Bun.sleep(0);
   expect(manager.inspect()[0]?.instance.status).toBe("FAILED");
+  expect(manager.inspect()[0]?.idleDeadline).toBeDefined();
   const recovered = await manager.acquire(runtime, "allocation-b", "release-a");
   expect(recovered.id).not.toBe(first.id);
   expect(stopCount).toBe(2);

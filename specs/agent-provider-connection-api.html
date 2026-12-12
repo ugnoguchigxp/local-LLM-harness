@@ -424,9 +424,16 @@ agentProfiles:
       responseの<code>requestedProfile</code>へechoし、<code>profiles</code>配列を具体的なAgent
       Profile一件へ解決する。不明なProfileは
       <code>404 unknown_agent_profile</code
-      >とし、重複した<code>profile</code>または他のqueryは
+      >とし、重複した<code>profile</code>や未定義のqueryは
       <code>400 invalid_request</code
       >とする。このfilterは発見結果だけを限定し、Connectionや Allocationを作成しない。
+    </p>
+    <p>
+      <code>contextCapacity=true</code>を付けると、対応するProviderに既定値と選択肢の
+      <code>contextCapacity</code>が加わります。fallbackでのみ選べる値には
+      <code>requiresFallback: true</code
+      >が付きます。作成時の<code>contextTokens</code>は
+      その容量を提供できる候補に対して検査し、採用されたbindingに基づく値を接続とclaimに返します。
     </p>
     <p>
       各Providerは相対<code>endpoint</code>と<code>model</code>を必ず返す。ImageとMusicはAgent
@@ -591,9 +598,11 @@ Content-Type: application/json
       <code>[A-Za-z0-9][A-Za-z0-9._:-]*</code
       >です。scopeはprincipal、method、pathの組で、同じkeyと canonical
       requestは同じConnectionを返し、異なるrequestへの再利用は
-      <code>409 idempotency_conflict</code>です。active
-      Connectionのentryは追い出さず、terminal後は既存
-      <code>LARM_IDEMPOTENCY_TTL_SECONDS</code>まで保持します。
+      <code>409 idempotency_conflict</code
+      >です。処理中のキーは期限で除去しません。作成キーは接続が有効な間と、
+      終了後の<code>LARM_IDEMPOTENCY_TTL_SECONDS</code>の間に再送できます。
+      既存接続への追加需要に<code>X-LARM-Connection-Idempotency: demand-v1</code>を指定すると、その追加需要の保存に期限を適用します。
+      この期限は処理完了またはアイドル期限のうち遅い時刻から数えます。
     </p>
 
     <h3>Secretを含まないresponse</h3>
@@ -738,13 +747,21 @@ Content-Type: application/json
       </li>
     </ol>
     <p>
-      DELETEはpending operationのcancelとAllocation releaseを行い、record保持中の再DELETEは204で
-      idempotentに成功します。renewはpending、probing、readyだけで許可し、
-      <code>{ "ttlSeconds": 1..86400 }</code>のstrict
-      bodyで既存Allocationと同様に現在時刻から期限を再計算します。renewには作成時と同じschemaの
+      DELETEはpending operationの取消とAllocationの解放を行い、記録保持中の再DELETEは204を返します。
+      更新は有効な親と独立音声の子を一括で検査してから、
+      <code>{ "ttlSeconds": 1..86400 }</code
+      >の期限を共通の現在時刻から設定します。主系が失敗しても有効な音声は更新できます。
+      成功時は全対象のcredential
+      generationを1増やし、旧tokenを即時失効させます。更新が拒否された場合は前の期限とtokenが有効です。
+      準備中の接続とAllocationの期限は、leaseとそれぞれの絶対上限の早い方です。
+    </p>
+    <p>
       <code>Idempotency-Key</code
-      >を必須とし、retryでgenerationを二重更新しません。renew成功時はcredential
-      generationを1増やし、全旧tokenを即時失効させます。
+      >は更新にも必須です。作成と更新の保存枠は独立しています。
+      <code>X-LARM-Renewal-Idempotency: ttl-v1</code>を指定すると、完了後
+      <code>LARM_IDEMPOTENCY_TTL_SECONDS</code
+      >の間に同じ結果を返します。期間後の同じキーは新しい更新として扱われ得ます。
+      ヘッダーを省略した更新は接続が有効な間の再送と、その終了後の保持期間に対応します。
     </p>
     <pre><code>POST /v1/agent-connections/aconn_epoch_uuid/renew
 Authorization: Bearer &lt;LARM_API_TOKEN&gt;
@@ -979,9 +996,12 @@ Content-Type: application/json
       </li>
       <li>
         成功cacheは10,000 ms、失敗cacheは1,000 ms。cache keyはboot epoch、Runtime、release、runtime
-        contract revision、protocol、public
-        model、<code>bindingRevision</code>の組とする。同じ固定Bindingを使う
-        Connection間でcacheとsingle-flightを共有し、credential renewだけでは失効させない。
+        契約、protocol、public model、Provider revision、インスタンスID、起動世代、binding
+        revisionの組です。
+        同じ世代の疎通確認は複数接続で共有し、応答には要求したProvider名を付けます。
+        Embeddingでは公開された空間識別情報を照合し、上流とGatewayのどちらかの受付枠が埋まれば
+        <code>acceptingRequests: false</code
+        >を返します。識別情報を省略する旧上流は従来の応答検証で扱います。
       </li>
       <li>
         RuntimeがBUSYでfreshな成功cacheがある場合は<code>ready: true</code>、

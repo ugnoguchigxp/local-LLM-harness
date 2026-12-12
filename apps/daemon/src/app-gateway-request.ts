@@ -15,7 +15,6 @@ import {
   type RuntimeProtocol,
   type SystemOneRequest,
 } from "@larm/core";
-import { normalizeQwen38ChatRequest } from "./app-http";
 import { RequestBodyError, readBodyLimited } from "./http-body";
 
 export type PreparedGatewayRequestBody = {
@@ -145,8 +144,11 @@ export async function prepareGatewayRequestBody(input: {
   if (input.protocol === "openai.chat-completions.v1") {
     try {
       const bytes = await readBodyLimited(input.request.clone() as unknown as Request, input.maxBodyBytes);
-      body.chatRequest = normalizeQwen38ChatRequest(decodeJson(bytes));
-      body.chatRequestBytes = new TextEncoder().encode(JSON.stringify(body.chatRequest));
+      body.chatRequest = decodeJson(bytes);
+      if (!body.chatRequest || typeof body.chatRequest !== "object" || Array.isArray(body.chatRequest)) {
+        throw new RequestBodyError("invalid_request", "chat request must be a JSON object", 400);
+      }
+      body.chatRequestBytes = bytes;
       if (
         body.chatRequest
         && typeof body.chatRequest === "object"

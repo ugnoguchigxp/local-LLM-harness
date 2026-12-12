@@ -179,7 +179,10 @@ export async function handleModelBrokerGateway(input: {
             body: openAiErrorBody("model_unavailable", "model binding is no longer ready", "model"),
           };
         }
-        if (current.body.runtime !== lease.runtime || current.body.endpoint !== lease.endpoint) {
+        if (current.body.runtime !== lease.runtime || current.body.endpoint !== lease.endpoint
+          || current.body.providerRevision !== lease.providerRevision
+          || current.body.instanceId !== lease.instanceId
+          || current.body.instanceGeneration !== lease.instanceGeneration) {
           return {
             ok: false,
             status: 409,

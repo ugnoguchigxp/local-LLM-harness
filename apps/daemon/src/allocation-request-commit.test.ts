@@ -29,6 +29,7 @@ function admitted(status: "HOT" | "COLD", waiting = false): Extract<
     runtimeIds: ["runtime"],
     bindings: [binding],
     waiting,
+    victims: [],
   };
 }
 

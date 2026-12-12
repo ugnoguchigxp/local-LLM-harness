@@ -312,11 +312,20 @@ export type ContextWindowProfileMatch = {
   inputBudgetTokens: number;
 };
 
-/**
- * Selects the smallest explicitly advertised context tier that can hold the
- * complete request budget. Token counting remains the consumer's responsibility
- * because it owns the final system prompt, tool schemas, history, and retrieval.
- */
+/** Calculate the same input budget for profile selection and the gateway. */
+export function chatContextBudget(
+  window: AgentProviderContextWindow,
+  input: { promptTokens?: number; outputTokens?: number } = {},
+): { outputTokens: number; inputBudgetTokens: number } | undefined {
+  const remaining = window.maxTokens - window.safetyMarginTokens;
+  const outputCeiling = window.outputLimit === "remaining-context" ? remaining - 1 : window.outputReserveTokens;
+  const outputTokens = input.outputTokens ?? (window.outputLimit === "remaining-context" && input.promptTokens !== undefined
+    ? Math.max(1, remaining - input.promptTokens) : window.outputReserveTokens);
+  if (!Number.isSafeInteger(outputTokens) || outputTokens < 1 || outputTokens > outputCeiling) return undefined;
+  return { outputTokens, inputBudgetTokens: remaining - outputTokens };
+}
+
+/** Select the smallest advertised tier that fits the caller's measured request. */
 export function matchAgentProfileContextWindow(input: {
   catalog: AgentConnectionCatalog;
   profileIds: string[];
@@ -334,18 +343,17 @@ export function matchAgentProfileContextWindow(input: {
     allowed.has(profile.id)
       ? profile.providers.flatMap((provider) => {
         const window = provider.contextWindow;
-        if (!window || (window.outputLimit !== "remaining-context" && input.requestedOutputTokens > window.outputReserveTokens)) return [];
+        if (!window) return [];
+        const budget = chatContextBudget(window, { outputTokens: input.requestedOutputTokens });
+        if (!budget || input.promptTokens > budget.inputBudgetTokens) return [];
         const requiredTokens = input.promptTokens
           + input.requestedOutputTokens
           + window.safetyMarginTokens;
-        if (requiredTokens > window.maxTokens) return [];
         return [{
           profile,
           provider,
           requiredTokens,
-          inputBudgetTokens: window.maxTokens
-            - (window.outputLimit === "remaining-context" ? input.requestedOutputTokens : window.outputReserveTokens)
-            - window.safetyMarginTokens,
+          inputBudgetTokens: budget.inputBudgetTokens,
         }];
       })
       : []
@@ -779,6 +787,13 @@ export const publicAgentProfileListV3Schema = z.object({
       model: agentIdentifierSchema,
       embeddingSpace: embeddingSpaceSchema.optional(),
       chatInput: chatInputContractSchema.optional(),
+      contextCapacity: z.object({
+        defaultTokens: z.number().int().positive().optional(),
+        choices: z.array(z.object({
+          tokens: z.number().int().positive(),
+          requiresFallback: z.boolean(),
+        }).strict()).min(1),
+      }).strict().optional(),
       contextWindow: z.object({
         maxTokens: z.number().int().min(1).max(1_000_000),
         outputReserveTokens: z.number().int().min(1).max(1_000_000),

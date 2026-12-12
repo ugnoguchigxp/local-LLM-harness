@@ -30,6 +30,7 @@ export type AllocationStartupLifecycleOptions = {
   isoNow: () => string;
   sleep: (ms: number) => Promise<void>;
   pollIntervalMs: number;
+  startupTimeoutMs: number;
   allocationLabels: (allocation: Allocation) => Record<string, string>;
   emit: (name: string, labels: Record<string, string>, value?: number) => void;
   clearAllocationTimer: (id: string) => void;
@@ -40,20 +41,48 @@ export type AllocationStartupLifecycleOptions = {
 };
 
 export class AllocationStartupLifecycle {
+  private readonly absoluteDeadlines = new WeakMap<Allocation, number>();
+  private readonly updateTimers = new WeakMap<Allocation, () => void>();
+
   constructor(private readonly options: AllocationStartupLifecycleOptions) {}
 
-  async run(allocation: Allocation, operation: Operation, deadline: number): Promise<void> {
+  deadline(allocation: Allocation): number {
+    let absolute = this.absoluteDeadlines.get(allocation);
+    if (absolute === undefined) {
+      absolute = this.options.now() + this.options.startupTimeoutMs;
+      this.absoluteDeadlines.set(allocation, absolute);
+    }
+    return Math.min(Date.parse(allocation.expiresAt), absolute);
+  }
+
+  updateDeadline(allocation: Allocation, operation: Operation): void {
+    const deadline = allocation.status === "waiting" ? Date.parse(allocation.expiresAt) : this.deadline(allocation);
+    operation.deadlineAt = new Date(deadline).toISOString();
+    this.updateTimers.get(allocation)?.();
+  }
+
+  async run(allocation: Allocation, operation: Operation): Promise<void> {
     const d = this.options;
     if (!activeAllocation(allocation.status)) return;
     operation.status = "running";
     const abort = new AbortController();
     d.allocationAborts.set(allocation.id, abort);
     let deadlineExceeded = false;
-    const deadlineTimer = setTimeout(() => {
-      deadlineExceeded = true;
-      abort.abort(new Error("allocation startup deadline exceeded"));
-    }, Math.max(0, deadline - d.now()));
-    deadlineTimer.unref?.();
+    const deadline = () => this.deadline(allocation);
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    const updateTimer = () => {
+      clearTimeout(deadlineTimer);
+      const delay = deadline() - d.now();
+      if (delay <= 0) {
+        deadlineExceeded = true;
+        abort.abort(new Error("allocation startup deadline exceeded"));
+        return;
+      }
+      deadlineTimer = setTimeout(updateTimer, delay);
+      deadlineTimer.unref?.();
+    };
+    this.updateTimers.set(allocation, updateTimer);
+    updateTimer();
     try {
       const result = await startAndVerifyAllocationRuntimes({
         allocation,
@@ -73,7 +102,7 @@ export class AllocationStartupLifecycle {
         setPhase: (phase) => { operation.phase = phase; },
       });
       if (!activeAllocation(allocation.status)) return;
-      if (result === "ready") {
+      if (result === "ready" && !abort.signal.aborted && d.now() < deadline()) {
         commitAllocationStartupReady({ allocation, operation, completedAt: d.isoNow() });
         const labels = d.allocationLabels(allocation);
         d.emit("allocation_ready", labels);
@@ -93,7 +122,7 @@ export class AllocationStartupLifecycle {
         d.providerInstances.releaseAllocation(allocation.id);
         return;
       }
-      const failure = deadlineExceeded
+      const failure = deadlineExceeded || d.now() >= deadline()
         ? {
             terminal: "timed_out" as const,
             error: {
@@ -110,6 +139,7 @@ export class AllocationStartupLifecycle {
       this.fail(allocation, operation, failure.terminal, failure.error);
     } finally {
       clearTimeout(deadlineTimer);
+      this.updateTimers.delete(allocation);
       if (d.allocationAborts.get(allocation.id) === abort) {
         d.allocationAborts.delete(allocation.id);
       }

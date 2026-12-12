@@ -28,8 +28,7 @@ function allocation(input: {
 
 test("preemption selects only admitted lower-priority allocations with exclusive resource overlap", () => {
   const preemption = new AllocationPreemption(registry);
-  const calls: string[] = [];
-  preemption.preemptLowerPriorityConflicts({
+  const victims = preemption.lowerPriorityConflicts({
     priority: 3_000,
     runtimeIds: ["worker-b"],
     allocations: [
@@ -38,10 +37,9 @@ test("preemption selects only admitted lower-priority allocations with exclusive
       allocation({ id: "equal", runtime: "resident-a", priority: 3_000 }),
       allocation({ id: "waiting", runtime: "resident-a", priority: 1_000, status: "waiting" }),
     ],
-    preempt: (id, priority) => calls.push(`${id}:${priority}`),
   });
 
-  expect(calls).toEqual(["victim:3000"]);
+  expect(victims.map(victim => victim.id)).toEqual(["victim"]);
 });
 
 test("foreground provider holds delay lower-priority swap-group switches and expire", () => {
@@ -65,14 +63,12 @@ test("foreground provider holds delay lower-priority swap-group switches and exp
 test("foreground acquisition preserves lower-priority leases on the same shared runtime", () => {
   const sharedRegistry = structuredClone(registry);
   sharedRegistry.runtimes[0]!.resources.maxConcurrentAllocations = 4;
-  const calls: string[] = [];
-  new AllocationPreemption(sharedRegistry).preemptLowerPriorityConflicts({
+  const victims = new AllocationPreemption(sharedRegistry).lowerPriorityConflicts({
     priority: 4_000,
     runtimeIds: ["resident-a"],
     allocations: [allocation({ id: "background", runtime: "resident-a", priority: 1_000 })],
-    preempt: (id) => calls.push(id),
   });
-  expect(calls).toEqual([]);
+  expect(victims).toEqual([]);
 });
 
 test("foreground provider holds extend monotonically and can be disabled", () => {

@@ -77,15 +77,11 @@ function plan(overrides: Partial<Parameters<typeof planAllocationRequestAdmissio
     getAllocations: () => [],
     isLifecycleReserved: () => false,
     isRuntimeMutating: () => false,
-    hasResourceConflict: () => {
-      calls.push("conflict");
-      return false;
-    },
     providerSwitchHoldUntil: () => {
       calls.push("switch-hold");
       return undefined;
     },
-    preemptLowerPriorityConflicts: () => calls.push("preempt"),
+    lowerPriorityConflicts: () => { calls.push("plan-preemption"); return []; },
     requireFreshTelemetry: false,
     telemetryMaxAgeMs: 10_000,
     now: () => 0,
@@ -95,7 +91,7 @@ function plan(overrides: Partial<Parameters<typeof planAllocationRequestAdmissio
   return { result: planAllocationRequestAdmission(input), calls };
 }
 
-test("allocation admission preserves binding, conflict, preemption, and capacity-plan order", () => {
+test("allocation admission admits an available request without selecting preemption candidates", () => {
   const { result, calls } = plan();
   expect(result).toMatchObject({
     ok: true,
@@ -103,7 +99,7 @@ test("allocation admission preserves binding, conflict, preemption, and capacity
     capabilities: ["llm"],
     waiting: false,
   });
-  expect(calls).toEqual(["state", "switch-hold", "conflict", "preempt", "state"]);
+  expect(calls).toEqual(["state", "switch-hold", "state"]);
 });
 
 test("lifecycle and deployment conflicts reject before priority preemption", () => {
@@ -113,7 +109,7 @@ test("lifecycle and deployment conflicts reject before priority preemption", () 
     result: { status: 409, body: { error: { code: "runtime_transition_in_progress" } } },
   });
   expect(transitioning.calls).toEqual([
-    "state", "switch-hold", "conflict", "reject:runtime_transition_in_progress",
+    "state", "switch-hold", "reject:runtime_transition_in_progress",
   ]);
 
   const mutating = plan({ isRuntimeMutating: () => true });
@@ -122,7 +118,7 @@ test("lifecycle and deployment conflicts reject before priority preemption", () 
     result: { status: 409, body: { error: { code: "deployment_in_progress" } } },
   });
   expect(mutating.calls).toEqual([
-    "state", "switch-hold", "conflict", "reject:deployment_in_progress",
+    "state", "switch-hold", "reject:deployment_in_progress",
   ]);
 });
 
@@ -138,8 +134,7 @@ test("wait policy can retain a lifecycle-conflicting request for admission plann
     request: { ...request, capacityPolicy: "wait" },
     getAllocations: () => [admitted],
     isLifecycleReserved: () => true,
-    hasResourceConflict: () => true,
   });
   expect(waiting.result).toMatchObject({ ok: true, waiting: true });
-  expect(waiting.calls).toEqual(["state", "switch-hold", "preempt", "state"]);
+  expect(waiting.calls).toEqual(["state", "switch-hold", "state"]);
 });
