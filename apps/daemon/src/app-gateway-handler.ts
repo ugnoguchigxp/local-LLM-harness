@@ -194,7 +194,7 @@ export function createGatewayHandler(input: {
       allocationId,
       capability: selected.binding.capability,
       protocol: options.protocol,
-      bodyMode: options.bodyMode,
+      bodyMode: options.speechSocket ? "stream" : options.bodyMode,
       scoped,
       connections: agentConnections,
       control: deps.control,
@@ -250,6 +250,7 @@ export function createGatewayHandler(input: {
         bootEpoch: identity.bootEpoch,
         executionGate,
         fetchImpl: deps.gatewayFetch,
+        speechSocket: options.speechSocket,
         ...(runtime.promptRetention && input.promptRetention && !options.countChatInputOnly ? {
           prepareUpstreamHeaders: (binding, requestId, signal, metadata) => input.promptRetention!.headers({
             cacheKey: metadata.promptCacheKey, contextTokens: metadata.contextTokens,

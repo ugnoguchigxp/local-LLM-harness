@@ -59,7 +59,7 @@ done
 jq -e '
   ([.bindings[] | select(.capability == "llm.general" and .runtime == "ornith-general")] | length) == 1
   and ([.bindings[] | select(.capability == "speech.stt" and .runtime == "whisper-asr")] | length) == 1
-  and ([.bindings[] | select(.capability == "speech.tts" and .runtime == "voicevox-tts")] | length) == 1
+  and ([.bindings[] | select(.capability == "speech.tts" and .runtime == "miyabi-tts")] | length) == 1
 ' <<<"${allocation}" >/dev/null
 
 curl -fsS --max-time 300 "${headers[@]}" \
@@ -74,7 +74,7 @@ curl -fsS --max-time 300 "${headers[@]}" \
   -H "x-larm-allocation-id: ${allocation_id}" \
   -D "${response_headers}" \
   -o "${response_audio}" \
-  -d "$(jq -cn --arg input "${LARM_CANARY_TTS_TEXT:-疎通確認です。}" '{model:"voicevox-core",input:$input,voice:"Kasukabe_Tsumugi",response_format:"wav"}')"
+  -d "$(jq -cn --arg input "${LARM_CANARY_TTS_TEXT:-疎通確認です。}" '{model:"miyabi-tts",input:$input,voice:"lady",response_format:"wav"}')"
 
 grep -Eiq '^content-type: audio/' "${response_headers}"
 grep -Eiq '^x-voicevox-credit:' "${response_headers}"

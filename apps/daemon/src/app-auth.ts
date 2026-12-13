@@ -34,6 +34,7 @@ export function acceptsProviderBearer(method: string, path: string): boolean {
       "/v1/vision/perceive", "/v1/images/vectorize", "/v2/images/vectorize", "/v1/systemone",
     ]).has(path)
   ) return true;
+  if (method === "GET" && ["/v1/audio/voices", "/v1/audio/speech/stream"].includes(path)) return true;
   if (isPersonalStateApiPath(path)) {
     return method === "GET" || method === "POST";
   }

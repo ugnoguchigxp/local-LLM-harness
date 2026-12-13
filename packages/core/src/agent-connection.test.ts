@@ -119,6 +119,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
     "tts-default",
     "tts-english",
     "tts-expressive",
+    "tts-miyabi",
     "tts-voicevox",
     "visual-perception",
   ]);
@@ -181,7 +182,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
         readiness: "system-one",
       }, {
         name: "tts",
-        route: "tts-voicevox",
+        route: "tts-miyabi",
         protocol: "openai.audio-speech.v1",
         readiness: "tts-speech",
       }, {
@@ -290,8 +291,8 @@ test("production agent profiles compile to strict protocol-aware provider contra
         {
           name: "tts",
           capability: "speech.tts",
-          route: "tts-voicevox",
-          publicModel: "voicevox-core",
+          route: "tts-miyabi",
+          publicModel: "miyabi-tts",
         },
         {
           name: "tts-english",
@@ -328,7 +329,12 @@ test("production agent profiles compile to strict protocol-aware provider contra
     capability: "speech.tts",
     route: "tts-voicevox",
     schedulingPriority: 0,
-    profileIds: ["tts-default", "tts-voicevox"],
+    profileIds: ["tts-voicevox"],
+  });
+  expect(getOpenAiModel(createOpenAiModelCatalog(catalog), "miyabi-tts", "openai.audio-speech.v1")).toMatchObject({
+    capability: "speech.tts",
+    route: "tts-miyabi",
+    profileIds: ["tts-default", "tts-miyabi"],
   });
   expect(catalog.profiles.find((profile) => profile.id === "contextstill-embedding"))
     .toMatchObject({
@@ -372,9 +378,9 @@ test("production agent profiles compile to strict protocol-aware provider contra
       selectionPolicy: "explicit-only",
       providers: [{
         capability: "speech.tts",
-        route: "tts-voicevox",
+        route: "tts-miyabi",
         protocol: "openai.audio-speech.v1",
-        publicModel: "voicevox-core",
+        publicModel: "miyabi-tts",
         readiness: "tts-speech",
       }],
     });

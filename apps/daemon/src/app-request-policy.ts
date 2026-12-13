@@ -69,7 +69,7 @@ export function createAppRequestPolicy(
           "/v1/chat/completions",
       "/v1/chat/completions/input-tokens",
           "/v1/audio/transcriptions",
-          "/v1/audio/speech",
+          "/v1/audio/speech", "/v1/audio/speech/stream",
           "/v1/embed",
           "/v1/vision/perceive", "/v1/images/vectorize", "/v2/images/vectorize", "/v1/systemone",
         ]).has(c.req.path)

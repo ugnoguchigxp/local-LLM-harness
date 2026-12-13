@@ -223,9 +223,9 @@ async function runSample(id: SeriesId, iteration: number): Promise<RawSample> {
       response = await larm.transcribe(allocation.id, form);
     } else {
       response = await larm.speech(allocation.id, {
-        model: "voicevox-core",
+        model: "miyabi-tts",
         input: "疎通確認です。",
-        voice: "Kasukabe_Tsumugi",
+        voice: "lady",
         response_format: "wav",
       });
     }

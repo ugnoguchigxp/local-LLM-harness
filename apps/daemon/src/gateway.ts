@@ -92,6 +92,7 @@ export type GatewayProxyOptions = {
   executionGate: ExecutionGate;
   revalidate: () => Revalidation;
   fetchImpl?: FetchLike;
+  speechSocket?: import("./speech-socket").SpeechChannel;
   metrics?: MetricsRegistry;
   requestTracker?: RequestTracker;
   lifecycleSignal?: AbortSignal;
@@ -242,7 +243,7 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
   let upstreamStarted: number | undefined;
   let usagePerformed = false;
   const startedAt = options.now?.() ?? performance.now();
-  const clientSignal = options.request.signal;
+  const clientSignal = options.speechSocket?.signal ?? options.request.signal;
   const abort = new AbortController();
   let outcome = "pending";
   let timedOut = false;
@@ -814,6 +815,22 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
     }
     await options.onForwarded?.();
     forwardPreparationEnd?.();
+    if (options.speechSocket) {
+      if (options.protocol !== "openai.audio-speech.v1" || !options.runtime.speech?.duplex) {
+        return failure("unsupported_parameter", "this provider does not accept speech sockets", 400, "invalid_request");
+      }
+      // Each turn owns its lease and execution slot until the provider's
+      // terminal event. Neither the bearer nor the client URL goes upstream.
+      await withAbort(options.speechSocket.run(endpoint, abort.signal, () => {
+        const live = options.revalidate();
+        return live.ok && live.binding.runtime === current.binding.runtime
+          && live.binding.endpoint === current.binding.endpoint;
+      }), abort.signal);
+      usagePerformed = true;
+      outcome = "speech_socket_complete";
+      finish();
+      return new Response(null, { status: 204 });
+    }
     const init: GatewayFetchRequestInit & { duplex?: "half" } = {
       method: options.request.method,
       headers,

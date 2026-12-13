@@ -1,0 +1,96 @@
+<article lang="ja">
+  <h1>みやびの音声合成API</h1>
+  <p>
+    2026年12月13日の一時切り替えでは、日本語の
+    <code>tts-default</code> と会話Profileの
+    <code>tts</code> は
+    <code>tts-miyabi</code> route から
+    <code>miyabi-tts</code> に解決する。 みやびを明示するときは
+    <code>tts-miyabi</code> Profile、従来のVOICEVOXを使うときは
+    <code>tts-voicevox</code> Profile とモデル
+    <code>voicevox-core</code> を使う。 Allocationで汎用route
+    <code>tts-default</code>
+    を直接要求した場合は、みやびが優先候補、VOICEVOXが代替候補になる。
+    明示したモデルの生成途中で別の声には切り替えない。
+  </p>
+  <section id="contract">
+    <h2>共通の設定</h2>
+    <p>
+      LARM Gateway の同一ホスト・ポートを使用する。HTTP要求またはWebSocketの接続時に
+      <code>Authorization: Bearer …</code> でAPIまたは割り当てられたTTSの認証情報を送る。
+      モデル名は <code>miyabi-tts</code>、声は
+      <code>lady</code>（既定）と
+      <code>dandy</code>。 どちらも1.4倍速、24
+      kHz、モノラル、符号付き16ビット、リトルエンディアン。
+      合成時に話速を適用するのでクライアントは等速で再生する。
+      <code>speed</code> は省略または1.4、<code
+        >pitch_scale</code
+      >
+      は省略または0、 <code>intonation_scale</code> は省略または1、<code
+        >style</code
+      >
+      は省略または <code>normal</code> に限る。
+      旧来の数値話者IDや声ごとの調整値を引き継がない。
+    </p>
+    <p>
+      1発話は累計4,096文字以内。RESTとWebSocketで1つの合成枠を共有し、処理中の別要求はHTTP 429または
+      <code>busy</code>
+      となる。音声受信後の失敗では冒頭からの自動再送を避ける。
+    </p>
+  </section>
+  <section id="rest">
+    <h2>RESTで全文を渡す</h2>
+    <p>
+      <code>GET /v1/audio/voices?model=miyabi-tts</code> で声と対応設定を取得する。
+      <code>POST /v1/audio/speech</code> にJSONを送ると完成したWAVを受け取れる。
+    </p>
+    <pre><code>{"model":"miyabi-tts","voice":"dandy","input":"実際に飛ぶ前に様々な計算が必要で..."}</code></pre>
+    <p>
+      <code>response_format</code> を
+      <code>pcm</code> にするとヘッダーなしのPCMになる。
+      <code>stream</code>
+      を真にするとPCMを合成しながら返す。HTTPの受信境界に余りがあれば1バイトを次に持ち越す。
+    </p>
+    <pre><code>{"model":"miyabi-tts","voice":"lady","input":"こんにちは。今日はいい天気ですね。","response_format":"pcm","stream":true}</code></pre>
+  </section>
+  <section id="websocket">
+    <h2>WebSocketで文字を追記する</h2>
+    <p>
+      <code>GET /v1/audio/speech/stream</code> をWebSocketにアップグレードする。
+      同時に1発話を扱い、制御は1フレームに1つのJSON、音声はバイナリPCMで受け取る。
+      <code>start</code> への
+      <code>ready</code>
+      で実際の声と音声形式を確認し、同じIDで確定した文字を追記する。
+    </p>
+    <pre><code>{"type":"start","id":"u1","model":"miyabi-tts","voice":"lady","sample_rate":24000}
+{"type":"text","id":"u1","text":"お前の前にいるのは、"}
+{"type":"text","id":"u1","text":"千年以上生きた魔法使いだ"}
+{"type":"finish","id":"u1"}</code></pre>
+    <p>
+      句読点で区切った部分から合成する。句の途中でも
+      <code>flush</code> で明示的に読みを確定できる。
+      <code>finish</code> で残りを読み切ると
+      <code>done</code> と総サンプル数
+      <code>samples</code> が届く。 割り込み時は再生キューを消去し、<code
+        >{"type":"cancel","id":"u1"}</code
+      >
+      を送る。
+      <code>cancelled</code>
+      まで届く旧音声を破棄する。終了後は同じ接続で新しい発話を開始できる。
+      次の句を30秒間待つと発話を解放する。待ち受けだけでは合成枠を予約しない。
+    </p>
+  </section>
+  <section id="service">
+    <h2>常駐ワーカーの運用</h2>
+    <p>
+      外部資産は
+      <code>/srv/ai/experiments/miyabi</code> のVulkanワーカー、2ステップのQ8_0モデル、
+      2声の参照音声。起動時にファイルのハッシュとロード結果を確認する。
+      <code>deploy/local-node/scripts/prepare-miyabi-provider.sh</code> でユーザー用の
+      <code>miyabi-tts.service</code> とPython環境を準備する。起動管理はLARMが担当する。
+      内部の
+      <code>127.0.0.1:8107/health</code>
+      は合成を行わない。VOICEVOXのユニットと資産は維持する。
+    </p>
+  </section>
+</article>

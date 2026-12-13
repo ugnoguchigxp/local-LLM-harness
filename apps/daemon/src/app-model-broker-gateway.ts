@@ -5,7 +5,6 @@ import {
   inspectSpeechControls,
   type Registry,
   type AgentProviderContextWindow,
-  type RuntimeProtocol,
 } from "@larm/core";
 import { requestObservation } from "./observability";
 import type { Context } from "hono";
@@ -19,13 +18,7 @@ import type { ControlPlane } from "./controller";
 import type { MetricsRegistry, RequestTracker } from "./metrics";
 import type { LlamaPromptRetention } from "@larm/backends";
 
-export type ModelBrokerGatewayRoute = {
-  protocol: RuntimeProtocol;
-  upstreamPath: string;
-  bodyMode: "buffered" | "stream" | "none";
-  maxBodyBytes: number;
-  capability?: string;
-};
+export type ModelBrokerGatewayRoute = import("./app-gateway-ingress").GatewayRouteOptions;
 
 export async function handleModelBrokerGateway(input: {
   context: Context;
@@ -84,7 +77,7 @@ export async function handleModelBrokerGateway(input: {
   const brokerEnd = requestObservation(c.req.raw)?.stage("broker_acquire");
   let lease;
   try {
-    lease = await broker.acquire(directModel, options.protocol, c.req.raw.signal);
+    lease = await broker.acquire(directModel, options.protocol, options.speechSocket?.signal ?? c.req.raw.signal);
   } catch (error) {
     if (error instanceof ModelBrokerError) {
       if (error.retryAfterSeconds) c.header("retry-after", String(error.retryAfterSeconds));
@@ -130,6 +123,7 @@ export async function handleModelBrokerGateway(input: {
       bootEpoch: input.identity.bootEpoch,
       executionGate: input.executionGate,
       fetchImpl: input.gatewayFetch,
+      speechSocket: options.speechSocket,
       ...(runtime.promptRetention && input.promptRetention && input.retentionPrincipal ? {
         prepareUpstreamHeaders: (binding, requestId, signal, metadata) => input.promptRetention!.headers({
           cacheKey: metadata.promptCacheKey, contextTokens: metadata.contextTokens,

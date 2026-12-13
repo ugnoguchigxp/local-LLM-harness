@@ -731,7 +731,7 @@ test("Gemma adds an English CPU speech provider while Japanese TTS and auxiliary
   const catalog = loadAgentConnectionCatalogForRegistry(repoConfig, registry);
   const gemma = catalog.profiles.find((profile) => profile.id === "saaa-conversation-gemma4-26b-voice")!;
   expect(gemma.providers.find((provider) => provider.name === "tts")).toMatchObject({
-    capability: "speech.tts", route: "tts-voicevox", publicModel: "voicevox-core",
+    capability: "speech.tts", route: "tts-miyabi", publicModel: "miyabi-tts",
   });
   expect(gemma.providers.find((provider) => provider.name === "tts-english")).toMatchObject({
     capability: "speech.tts.english", route: "tts-kittentts-nano",
@@ -841,7 +841,7 @@ test("Qwen FAST remains prepared with 200k four-slot MTP and branch cache but is
 });
 
 
-test("Japanese TTS selects resident VOICEVOX while Audio8 remains an explicit on-demand option", () => {
+test("Japanese TTS selects Miyabi and keeps VOICEVOX and Audio8 available", () => {
   const registry = loadRegistry(repoConfig);
   const audio8 = registry.runtimes.find(r => r.id === "audio8-tts-realistic")!;
   expect(audio8.policy.warm).toEqual({ minInstances: 0, idleTtlSeconds: 0 });
@@ -850,15 +850,21 @@ test("Japanese TTS selects resident VOICEVOX while Audio8 remains an explicit on
     .toEqual({ minInstances: 1, idleTtlSeconds: 0 });
   expect(audio8.speech?.pitch_scale).toEqual({ minimum: 0, maximum: 0, default: 0 });
   expect(registry.routes.find(r => r.id === "tts-audio8")).toMatchObject({ explicitOnly: true });
-  expect(registry.routes.find(r => r.id === "tts-default")?.candidates).toEqual([{ runtime: "voicevox-tts", purpose: "primary" }]);
+  expect(registry.routes.find(r => r.id === "tts-default")?.candidates).toEqual([
+    { runtime: "miyabi-tts", purpose: "primary" }, { runtime: "voicevox-tts", purpose: "fallback" },
+  ]);
+  expect(registry.runtimes.find(r => r.id === "miyabi-tts")).toMatchObject({
+    speech: { stream: true, duplex: true, speed: { default: 1.4, minimum: 1.4, maximum: 1.4 } },
+    policy: { warm: { minInstances: 1 } }, deployment: { scope: "user", service: "miyabi-tts.service", healthPort: 8107 },
+  });
   expect(registry.routes.find(r => r.id === "tts-voicevox")?.candidates[0]?.runtime).toBe("voicevox-tts");
   const catalog = loadAgentConnectionCatalogForRegistry(repoConfig, registry);
   expect(catalog.profiles.find(p => p.id === "tts-audio8")?.providers).toMatchObject([{ name: "tts", publicModel: "audio8-tts-realistic-0.6b" }]);
   expect(catalog.profiles.find(p => p.id === "tts-voicevox")?.providers)
     .toMatchObject([{ name: "tts", route: "tts-voicevox", publicModel: "voicevox-core" }]);
-  for (const profile of catalog.profiles.filter(p => p.id !== "tts-audio8")) {
+  for (const profile of catalog.profiles.filter(p => !["tts-audio8", "tts-voicevox"].includes(p.id))) {
     for (const provider of profile.providers.filter(p => p.name === "tts" && p.capability === "speech.tts")) {
-      expect(provider).toMatchObject({ route: "tts-voicevox", publicModel: "voicevox-core" });
+      expect(provider).toMatchObject({ route: "tts-miyabi", publicModel: "miyabi-tts" });
     }
   }
   for (const runtime of registry.runtimes.filter(r => r.id !== audio8.id && r.backend === "systemd")) {

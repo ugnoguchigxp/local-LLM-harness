@@ -15,7 +15,7 @@ if (!health.ready || health.configRevision !== prepared.trialRevision
   || profile.providers.find(provider => provider.name === "asr")?.model !== "granite-speech-4.1-2b"
   || profile.providers.find(provider => provider.name === "llm")?.model !== "gemma4-26b-a4b"
   || profile.providers.find(provider => provider.name === "llm")?.contextWindow?.maxTokens !== 262144
-  || profile.providers.find(provider => provider.name === "tts")?.model !== "voicevox-core") {
+  || profile.providers.find(provider => provider.name === "tts")?.model !== "miyabi-tts") {
   throw new Error("Live Gemma/Granite profile does not match the prepared contract");
 }
 const unaffected = await client.listAgentProfilesV3();

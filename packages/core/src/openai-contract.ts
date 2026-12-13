@@ -38,6 +38,7 @@ export const audioSpeechRequestSchema = z.object({
   voice: z.string().min(1).optional(),
   style: z.union([z.string().min(1), z.number().int().nonnegative()]).optional(),
   response_format: z.string().min(1).optional(),
+  stream: z.boolean().optional(),
   speed: z.number().finite().positive().optional(),
   pitch_scale: z.number().finite().min(-0.15).max(0.15).optional(),
   intonation_scale: z.number().finite().min(0).max(2).optional(),
