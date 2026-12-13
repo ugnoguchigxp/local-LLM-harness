@@ -299,7 +299,7 @@ export async function runHttpProviderLiveSmoke(
   const catalog = await client.listOpenAiModels();
   const requiredModels = [
     options.model,
-    ...((options.includeAudio ?? true) ? [options.asrModel ?? "qwen3-asr-1.7b", options.ttsModel ?? "voicevox-core"] : []),
+    ...((options.includeAudio ?? true) ? [options.asrModel ?? "qwen3-asr-1.7b", options.ttsModel ?? "miyabi-tts"] : []),
   ];
   for (const model of requiredModels) {
     if (!catalog.data.some((candidate) => candidate.id === model)) {
@@ -467,8 +467,8 @@ export async function runHttpProviderLiveSmoke(
   let audio: HttpProviderLiveSmokeResult["audio"] = null;
   if (options.includeAudio ?? true) {
     const asrModel = options.asrModel ?? "qwen3-asr-1.7b";
-    const ttsModel = options.ttsModel ?? "voicevox-core";
-    const ttsVoice = options.ttsVoice ?? "Kasukabe_Tsumugi";
+    const ttsModel = options.ttsModel ?? "miyabi-tts";
+    const ttsVoice = options.ttsVoice ?? (ttsModel === "miyabi-tts" ? "lady" : "Kasukabe_Tsumugi");
     const form = new FormData();
     form.append("model", asrModel);
     form.append("response_format", "json");

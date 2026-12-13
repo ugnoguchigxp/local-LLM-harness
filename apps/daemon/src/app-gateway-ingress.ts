@@ -16,6 +16,7 @@ export type GatewayRouteOptions = {
   maxBodyBytes: number;
   capability?: string;
   countChatInputOnly?: boolean;
+  speechSocket?: import("./speech-socket").SpeechChannel;
 };
 
 export type GatewayIngress = {
@@ -179,7 +180,9 @@ export async function prepareGatewayIngress(input: {
   let directSpeechFormat: string | undefined;
   const prepared = preparedRequest.body;
   if (!scoped && declaredAllocationId === undefined && input.modelBrokerConfigured) {
-    if (options.protocol === "openai.audio-speech.v1" && options.bodyMode === "none") {
+    if (options.speechSocket) {
+      directModel = options.speechSocket.model;
+    } else if (options.protocol === "openai.audio-speech.v1" && options.bodyMode === "none") {
       const searchParams = new URL(c.req.url).searchParams;
       const models = searchParams.getAll("model");
       if (models.length !== 1 || models[0]!.length === 0 || [...searchParams].length !== 1) {
@@ -239,6 +242,7 @@ export async function prepareGatewayIngress(input: {
       protocol: options.protocol,
       maxBodyBytes: options.maxBodyBytes,
       publicModel: scoped.provider.publicModel,
+      speechSocketModel: options.speechSocket?.model,
       prepared,
     });
     if (!modelValidation.ok) {

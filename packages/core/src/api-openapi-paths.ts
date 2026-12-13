@@ -74,7 +74,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
     const providerBearerOperation = operationId === "getAgentProviderHealth"
       || operationId === "createChatCompletion"
       || operationId === "createTranscription"
-      || operationId === "createSpeech"
+      || operationId === "createSpeech" || operationId === "streamSpeech" || operationId === "listVoices"
       || operationId === "createContext";
     const providerOnlyOperation = operationId === "countChatInputTokens" || operationId === "createEmbedding" || operationId === "createSystemOneDecision" || operationId === "createVisualPerception" || (operationId === "createImageVectorization" || operationId === "createImageVectorizationV2")
       || operationId === "getPersonalStateCapability"
@@ -100,9 +100,11 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
           "text/event-stream": { schema: { $ref: "#/components/schemas/ServerSentEvents" } },
         };
       }
+      if (operationId === "streamSpeech") return undefined;
       if (operationId === "createSpeech") {
         return {
           "audio/wav": { schema: { $ref: "#/components/schemas/Binary" } },
+          "audio/pcm": { schema: { $ref: "#/components/schemas/Binary" } },
           "audio/mpeg": { schema: { $ref: "#/components/schemas/Binary" } },
           "application/octet-stream": { schema: { $ref: "#/components/schemas/Binary" } },
         };
@@ -154,7 +156,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       }
       : undefined;
     const success = {
-      description: "Success",
+      description: operationId === "streamSpeech" ? "Switching Protocols" : "Success",
       ...(path.startsWith("/v1/docling/") && !["deleteDoclingDocument", "deleteDoclingFolder", "listDoclingDocuments", "getDoclingFileCapabilities"].includes(operationId) ? { headers: {
         ETag: { description: "Strong validator of this article, folder subtree or namespace library snapshot; send unchanged as If-Match to the corresponding operation",
           schema: { type: "string", pattern: '^"[a-f0-9]{64}"$' } },
@@ -166,6 +168,11 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
     paths[path] ??= {};
     paths[path]![method] = {
       operationId,
+      ...(operationId === "streamSpeech" ? {
+        description: "Upgrade to WebSocket using the speech Bearer. Send JSON start with id, model and voice. After ready, send text with the same id, then flush, finish or cancel. Receive mono 24 kHz signed 16-bit little-endian PCM binary frames. Wait for done, cancelled or error before a new start.",
+      } : operationId === "createSpeech" ? {
+        description: "Submit complete text. For a streaming provider set stream to true and response_format to pcm for incremental 24 kHz mono s16le audio.",
+      } : {}),
       ...(path.startsWith("/v1/compute/") ? {
         description: "CPU-only Python calculation. Control Bearer required, no Provider claim. One job, 1 CPU, 60s maximum, 2GiB address space; no network, GPU, child processes or user-created threads. Idempotency is scoped to the Control token. Results expire 24h after terminal state; deleted receipts remain until 7 days after admission. No automatic POST retries. DELETE cancels active work or deletes terminal results; POST cancel preserves completed results.",
         parameters: [

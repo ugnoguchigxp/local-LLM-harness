@@ -1,0 +1,428 @@
+<article lang="ja">
+  <h1>みやびの文字・音声ストリーミングと25 Hzコーデック</h1>
+  <p>
+    2026-12-13 JST。音質の維持を優先し、Irodori v4.1 SmallのSemantic-DACVAEを引き続き使う。
+    音声特徴は25 Hz（40ミリ秒ごとに32次元）、出力波形は48 kHzのままとする。 12.5
+    Hzへの変更は今回の開発対象から外す。低レート化による音質の変化はこの試行では測っていない。
+  </p>
+  <p>
+    Small-MFのMeanFlowとCFG蒸留を活かし、推論は4ステップを基準にする。
+    読みが決まった範囲から短い音声区間を順に生成し、後続の文字を受け取りながら再生する。
+    初句が確定するまでの待ち時間と、最初の音声を送れるまでの時間を短縮する。
+  </p>
+  <p>
+    <a href="./miyabi-streaming-tts-training-research-2026-12-12.html">追加学習の調査</a>と
+    <a href="./miyabi-daytrial-2026-12-12.html">1日試行</a
+    >の続き。保存済みの重みと教材でCPU上の依存関係を検査し、別途VulkanでF16とQ8_0の推論を比較した。
+    続いて<a href="./miyabi-chunkwise-trial-2026-12-13.html">追加学習と区間生成の比較試験</a
+    >を実施した。
+    このページは学習前の判断と数値を記録する。試聴と実機の再生測定は未実施。公開API、Profile、サービスと配備に変更はない。
+  </p>
+
+  <section id="baseline">
+    <h2>先に減らす待ち時間</h2>
+    <p>
+      以前のMF
+      1000更新版をVulkanでウォームアップした後、毎秒30文字で2文を男女各1声に読ませた計4件の記録を再集計した。
+      最初の文字から音量が立ち上がるまでの推定中央値は598ミリ秒。初句の確定からは267ミリ秒だった。
+      下表はこの旧版の記録であり、スピーカーから音が出るまでの時間は含まない。
+    </p>
+    <table>
+      <caption>
+        同じ4件から各区間の中央値を別々に算出。中央値の合計は全体の中央値と一致しない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">区間</th>
+          <th scope="col">中央値</th>
+          <th scope="col">改善の候補</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">最初の文字から初句確定まで</th>
+          <td>333ミリ秒</td>
+          <td>読みが安定した語や文節を早めに確定する。</td>
+        </tr>
+        <tr>
+          <th scope="row">初句確定から最初のPCM受信まで</th>
+          <td>107ミリ秒</td>
+          <td>必要な先頭区間を先に生成・復号する。</td>
+        </tr>
+        <tr>
+          <th scope="row">最初のPCMから音量の立ち上がりまで</th>
+          <td>160ミリ秒</td>
+          <td>小さい子音を残しながら、冒頭の静音と再生待ちを調べる。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      音量の目安は10ミリ秒ごとのRMSが−50 dBFSに達する位置で、即時再生を仮定した。
+      別の開発試験では、同じ1000更新版の8文×2声の自動採点で平均音素誤り率が4ステップで0.18%、2ステップで4.68%、1ステップで15.14%だった。
+      旧採点規則での比較であり、まず4ステップを維持して入力待ちと音声の開始位置を改善する。
+    </p>
+    <h3>今回の学習で自動選抜された500更新版</h3>
+    <p>
+      12月13日のMeanFlow学習は完了し、500更新版が試聴待ち。F16で毎秒30文字、初句の早期確定と間の調整を有効にした2文×2声では、
+      最初の文字から初句確定まで333ミリ秒、確定から初回PCMまで109ミリ秒、そこから音量の立ち上がりまで160ミリ秒だった。
+      音量が立ち上がる推定時刻の中央値は、最初の文字から603ミリ秒、初句確定から269ミリ秒。
+      合成処理を半分にできても短縮幅の目安は約55ミリ秒で、早めに読みを確定する効果が大きい。
+      冒頭の低音量区間には子音が含まれうるため、一律には切り落とさない。
+    </p>
+  </section>
+
+  <section id="architecture">
+    <h2>4つの技術の役割と変更箇所</h2>
+    <table>
+      <caption>
+        現行の試行と、モデル内部で逐次処理するための設計案
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">技術</th>
+          <th scope="col">試行で確認したこと</th>
+          <th scope="col">統合案</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Dual Streaming</th>
+          <td>
+            <code>stream_demo.py</code
+            >が文字を受信し、句ごとに推論を依頼する。speech.cppは依頼区間の音声特徴を生成してから分割復号する。
+          </td>
+          <td>
+            読みを確定した文字位置、発話済みの位置、未確定末尾を別々に保持する。次の文字の受信と、同じ発話の音声出力を並行する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Causal / Chunkwise Attention</th>
+          <td>
+            現行のDiTは音声と文字、参照声、指示をまとめて参照する。通常のマスクは主に余白を除く。
+          </td>
+          <td>
+            同じ音声区間の内部は双方向にし、後続区間と未確定の文字を隠す。確定時点の文字特徴を固定し、過去の音声状態を渡す。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">MeanFlow</th>
+          <td>
+            保存済みのSmall-MFを4ステップで評価済み。別実験でもRF 600更新版を教師に使っている。
+          </td>
+          <td>
+            逐次生成に適応したRF教師を用意し、同じ文字範囲と音声履歴で区間ごとの平均速度を蒸留する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">CFG Distillation</th>
+          <td>
+            教師の軌道に文字・話者・指示の誘導を含める。生徒の推論は1ステップにつき条件付きDiT評価1回。
+          </td>
+          <td>区間ごとの蒸留でも同じ方式を使う。推論時にCFGの追加計算を再導入しない。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      <code>miyabi-meanflow-20261213</code
+      >の設定では教師の積分は40ステップ、CFGの強さは文字3、話者5、指示4。
+      <code>meanflow_teacher_chunk_size=2</code
+      >は一度に処理する教師用サンプル数で、音声の区間長を設定する項目ではない。
+      通常のMF蒸留では条件エンコーダーと発話長予測器を固定するので、学習の継続だけで逐次入力対応にはならない。
+    </p>
+  </section>
+
+  <section id="optimizations">
+    <h2>追加候補8件の適用範囲</h2>
+    <table>
+      <caption>
+        25 Hz、MeanFlow 4ステップを基準にした判断
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">技術</th>
+          <th scope="col">優先度</th>
+          <th scope="col">適用箇所と制約</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">KV Cache / Prefix Cache</th>
+          <td>固定条件を優先</td>
+          <td>
+            PyTorch版は文字・話者・指示のKeyとValueを4ステップで共有する。speech.cppにも同じ処理を入れる。
+            時刻とともに変わる音声側の値は毎回更新する。後続入力で変化する文字列の先頭部分は、特徴を固定できるまで再利用しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Streaming Vocoder</th>
+          <td>分割復号を拡張</td>
+          <td>
+            speech.cppは句全体の特徴を生成後、現行DACVAEで初回12枚、その後24〜48枚ずつ復号する。
+            区間生成版では、必要な後続分が届いた時点で復号を始める。初回4・8・12枚で発声時刻と継ぎ目を比較する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">FP16 / INT8量子化</th>
+          <td>Q8_0を試聴比較</td>
+          <td>
+            F16は使用中。Q8_0は一部の重みを8ビット化する。コーデックを維持したまま実機で短縮を確認した。
+            長文、別話者、複数の乱数seedで読みと声質を確認するまでF16を基準とする。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Kernel Fusion / Graph Replay</th>
+          <td>Vulkanで計測</td>
+          <td>
+            各ステップでグラフを構築し、速度をCPUに読み戻して特徴を更新している。GPU上での更新と同じ形状のグラフの再利用を試し、
+            CPUの処理時間と同期の待ち時間を測る。演算の融合は測定で効果が見込める箇所に限る。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Continuous Latent Patching</th>
+          <td>別の学習実験</td>
+          <td>
+            25 Hzのまま2枚ずつ束ねることは可能。下記の復元試験では情報を保持できた。
+            モデルの再学習とGGUF変換・推論の対応が必要で、合成音質の維持は未検証。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Consistency Distillation</th>
+          <td>MeanFlowと比較</td>
+          <td>
+            反復を減らす目的が重なる。区間生成に適応した同じ教師から別の生徒を作り、同じ推論回数で比較する。
+            既存の4ステップをさらに半減できる保証はない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Multi-Token Prediction</th>
+          <td>現行DiTでは見送り</td>
+          <td>
+            1トークンずつ予測するループがない。各ステップで区間全体の連続特徴を並列に更新する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Speculative Decoding</th>
+          <td>現行DiTでは見送り</td>
+          <td>
+            通常の方式で候補トークンを照合する自己回帰モデルがない。上流のLLMで使う場合も読み上げには確定した文字だけを渡す。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      speech.cpp
+      v0.12.0では、文字・話者・指示を符号化した後も、各層で条件ごとのKeyとValueへの射影を繰り返す。
+      3条件が揃う今回の構成では、12層×3条件×2射影×4ステップで288回。1句につき一度計算すれば72回になる。
+      75%削減できるのはこの射影の回数に限る。実際の短縮幅と追加メモリは未測定。
+      同じ話者と指示を句を越えて再利用する場合は、モデル、参照音声、指示、マスク、精度、実行デバイスの一致を確認する。
+    </p>
+  </section>
+
+  <section id="quantization">
+    <h2>500更新版のF16とQ8_0をVulkanで比較</h2>
+    <p>
+      Radeon 8060S、Vulkan0、8スレッド、seed 42、4ステップ。
+      「お待たせしました。」「もし週末に時間があったら」の2句を男女各1声で合成した。
+      モデル読込と参照声登録後に各条件を1回ずつ予熱し、4条件を各12回、形式ごとに計48回測った。
+      入力待ち、workerの通信、間の調整、再生機器は含まない。
+    </p>
+    <table>
+      <caption>
+        speech_synthesizeの開始から測定。時間とRTFは各指標の中央値
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">指標</th>
+          <th scope="col">F16</th>
+          <th scope="col">Q8_0</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">最初の進捗通知まで</th>
+          <td>16.2ミリ秒</td>
+          <td>12.7ミリ秒</td>
+        </tr>
+        <tr>
+          <th scope="row">MeanFlow 4ステップ</th>
+          <td>67.0ミリ秒</td>
+          <td>42.6ミリ秒</td>
+        </tr>
+        <tr>
+          <th scope="row">最終進捗通知から初回PCMまで</th>
+          <td>27.8ミリ秒</td>
+          <td>28.3ミリ秒</td>
+        </tr>
+        <tr>
+          <th scope="row">合成開始から初回PCMまで</th>
+          <td>111.4ミリ秒</td>
+          <td>83.8ミリ秒</td>
+        </tr>
+        <tr>
+          <th scope="row">句全体の合成時間 ÷ 音声の長さ（RTF）</th>
+          <td>0.099</td>
+          <td>0.084</td>
+        </tr>
+        <tr>
+          <th scope="row">GGUFのファイル容量</th>
+          <td>1.920 GB</td>
+          <td>1.207 GB</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      初回PCMまでの差は27.6ミリ秒（約25%短縮）。初回はどちらも23,040サンプルで、再生すると480ミリ秒分に相当する。
+      コーデックの全244テンソルは両形式ともF32で値も一致。Q8_0版の残りは574テンソルがQ8_0、210がF32、8がF16だった。
+      この試験から他のデバイスや長文での効果、文字到着から発声までの短縮率は決まらない。
+    </p>
+    <p>
+      別途workerで生成した各形式4件の波形は同じ条件で長さが一致し、かな認識による音素列の自動判定はそれぞれ4件すべて正解。
+      波形自体は4組とも異なる。声質、抑揚、語頭の子音、息遣いの違いは試聴で判断する。
+    </p>
+  </section>
+
+  <section id="probe">
+    <h2>保存済みの重みと教材による数値検証</h2>
+    <h3>後続の文字が先頭の音声特徴を変える経路</h3>
+    <p>
+      共通の「お待たせしました。」に「明日は晴れです。」と「今日は雨です。」を続けた。 MF
+      1000更新版の12層をCPU・FP32・4ステップで実行し、全16フレームを4枚ずつ区切った。
+      後続の文字だけを変える試験と、5枚目以降の初期ノイズだけを変える試験を分けた。参照と指示は学習用の先頭行、乱数seedは42。
+    </p>
+    <table>
+      <caption>
+        先頭4フレームの生成特徴の最大絶対差。固定長での依存関係を測る値
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">計算条件</th>
+          <th scope="col">後続の文字を変更</th>
+          <th scope="col">後続のノイズを変更</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">元の計算</th>
+          <td>1.47287</td>
+          <td>2.06552</td>
+        </tr>
+        <tr>
+          <th scope="row">DiTで後続の音声・文字を隠し、文字は全文で符号化</th>
+          <td>0.11045</td>
+          <td>0</td>
+        </tr>
+        <tr>
+          <th scope="row">さらに共通部分だけで符号化した文字特徴を固定</th>
+          <td>0</td>
+          <td>0</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      全文で計算したModernBERTの先頭側の特徴には後続の情報が含まれる。共通部分を別に符号化すると、この例では先頭が一致し、後続部分は変化した。
+      共通部分と先頭4枚だけの単独計算との差も最大約2.15×10<sup>−6</sup>だった。
+      これは確定範囲を手で与えた検査であり、動的な長さ予測、語の対応、発音、連続再生の成否は未検証。
+    </p>
+    <h3>波形を確定できる範囲</h3>
+    <p>
+      学習用の先頭4件について、保存済みの正解特徴20枚を復号した波形を基準に、先頭4枚分の7,680サンプルを比較した。
+      後続を付けずに復号すると4件中の最大絶対差は0.116、後ろに4枚を加えると0.00297、8枚を加えると1.93×10<sup>−7</sup>だった。
+      8枚は音声320ミリ秒分に相当する。生成に要する実時間や、すべての区間で必要な最小枚数はこの値から決まらない。
+      現行復号器のまま隣り合う区間を重ねて復号し、波形が安定した部分だけを一度ずつ送る方法を試す。
+    </p>
+    <h3>参考記録として残す2フレームの結合試験</h3>
+    <p>
+      32次元の2枚を64次元の1組にすると、学習524件は40,570枚から20,358組、検証90件は8,056枚から4,046組になる。
+      奇数長の学習146件と検証36件は末尾をゼロで補い、復元時に元の長さで切ると全614件で元の値と完全一致した。
+      この操作ではコーデックは25
+      Hzのまま。DiTが扱う位置数はほぼ半分になるが、実行速度や合成品質の改善は未検証。
+    </p>
+    <p>
+      <code>latent_patch_size</code
+      >を2にするとDiTの入出力層と話者参照経路の寸法が変わる。
+      今回は既存の重みとGGUF変換器に合わせて1を維持する。
+    </p>
+  </section>
+
+  <section id="plan">
+    <h2>比較実験の順序</h2>
+    <ol>
+      <li>
+        句単位の4ステップ版を対照にする。「一日」「人気」、数字と助数詞のように後続で読みが変わる箇所は保留し、
+        確定した語と音声の時刻を対応付ける。現在の教材524件、約27分には語ごとの境界がなく、長文も限られる。
+        発話の途中や言い直しを含む会話を増やし、同じ文頭で異なる続きを持つ文も用意する。
+      </li>
+      <li>
+        25
+        Hzで区間ごとに発話長と終端を予測するRFを試す。4枚と8枚の区間を比較し、入力待ちと発話終了を区別する。
+        学習時も到着済みの文字と過去の音声だけを与え、生成した履歴を使う長文でも脱落と反復を調べる。
+        合格した教師からCFG込みのMFへ蒸留し、4ステップで検証する。
+      </li>
+      <li>
+        同じ25
+        Hzの音声特徴を一括で復号した波形を基準に、区間を重ねる幅を変えて、初回PCMの待ち時間と継ぎ目の波形差を測る。
+        語頭の小さな子音、長音、促音、声質を聴き比べ、終端でも音の欠けや重複がないか確認する。
+        PyTorchでの成立とspeech.cppの変換・Vulkanでの実行を別々に判定する。
+      </li>
+      <li>
+        未見文・別話者・複数seedで、最初の文字、読み確定、初回PCM、音量立ち上がり、実再生開始を別々に測る。
+        最初の文字からの待ちを対照と比較し、既存の暫定目標である確定後の実再生開始p95
+        500ミリ秒以内とRTF p95 0.3以下も確認する。
+        入力の中断、終端、取り消し、再生バッファ不足、読み飛ばしと重複を点検し、読み・間・声の安定性は条件名を隠して聴き比べる。
+      </li>
+    </ol>
+  </section>
+
+  <section id="reproduce">
+    <h2>再現条件と参照資料</h2>
+    <p>
+      LARMの基点は<code>82185386740a04cf3d045e7ad06b564e01f13005</code>で、試行には作業中の変更を含む。
+      Irodori v4は<code>f01c08cd40c0afa62a862439a5de12f6dcf62054</code>、speech.cppの変換器は
+      <code>a2f6aaa095597b612d680deaf725bce0eb203bb0</code>。CPU検証は外部の実験環境で次のように実行する。
+    </p>
+    <pre><code>D=/srv/ai/experiments/miyabi-meanflow-20261213
+PYTHONPATH="$D/source-v4" TOKENIZERS_PARALLELISM=false OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 nice -n 17 "$D/venv/bin/python" -B benchmarks/tts/miyabi/probe_streaming.py --root "$D" --codec /srv/ai/models/Aratako/Semantic-DACVAE-Japanese-32dim/weights.pth</code></pre>
+    <p>
+      計算には<code>reference-mf-1000/model.safetensors</code>と同梱のトークナイザーを使った。
+      既存の時間記録は<code>miyabi-revised-20261213/review/comparison-1228/streams/rows.json</code>の
+      <code>mf1000</code
+      >、音素誤り率は<code>miyabi-daytrial-20261212/panel-round2-v1/summary.json</code>を参照した。
+    </p>
+    <p>
+      500更新版は<code>miyabi-meanflow-20261213/comparison/conditions.json</code>で選抜結果を確認し、
+      <code>stream-review/summary.json</code>の毎秒30文字で間を調整した4件を集計した。
+      量子化試験は同じ<code>best-mf/model.safetensors</code>からF32のGGUFを作り、
+      <code>speech quantize</code
+      >でQ8_0を生成した。同じF32から再変換したF16は、選抜版と全1,036テンソルの値が一致した。
+    </p>
+    <p>
+      F16をA、Q8_0をBとしてABBA、BAABの順で計8回モデルを読み込んだ。
+      読込ごとに4条件を1巡予熱し、順序を反転しながら3巡計測した。
+      進捗通知0と1でステップの前後を区切り、音声コールバックの初回到着を記録した。
+      ローカルの実験記録は<code>/srv/ai/experiments/miyabi-f16-q8-20261213</code>に保存した。
+      <code>summary.json</code
+      >に条件と集計、<code>result.json</code>と<code>reverse.json</code>に各計測、
+      <code>F16-then-Q8.wav</code>に各句をA、Bの順で収録した。
+    </p>
+    <p>
+      条件の再利用はIrodori v4の<code>meanflow.py</code>、speech.cpp v0.12.0の
+      <code>dit.cpp</code
+      >、<code>sampler.cpp</code>、分割復号は<code>synthesizer.cpp</code>で確認した。
+      <cite>CaDiS</cite>（arXiv 2611.38447）は区間単位の因果制約を導入した後でConsistency
+      Distillationを使う。
+      <cite>Better &amp; Faster Large Language Models via Multi-token Prediction</cite>（arXiv
+      2404.19737）と <cite>Fast Inference from Transformers via Speculative Decoding</cite>（arXiv
+      2211.17192）を通常の自己回帰生成への適用例とした。
+    </p>
+    <p>
+      Irodori v4の<cite>MeanFlow Distillation</cite
+      >とv4.1-Small-MFのモデルカードで教師と生徒の計算を確認した。
+      <cite>dots.tts Technical Report</cite>（arXiv
+      2606.07080）は双方向ストリーミング、区間間の因果制約、CFGを含むMeanFlowを併用する。
+      同報告の音声VAEは25 Hzで、6.25 Hzは言語モデル側の処理頻度である。
+      <cite>Qwen3-TTS Technical Report</cite>（arXiv 2601.15621）第2.2節は12.5
+      Hzの因果的な離散コーデックの例。
+      みやびの連続特徴とは表現が異なるため、直接の置換や公表レイテンシの再現は前提にしない。
+    </p>
+  </section>
+</article>

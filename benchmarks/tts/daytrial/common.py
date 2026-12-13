@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import signal
@@ -9,6 +10,13 @@ import subprocess
 import time
 from collections.abc import Sequence
 from pathlib import Path
+
+PROTOCOL = "voice-matched-all-dev-v3"
+
+
+def sha(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def atomic_json(path: Path, value: object) -> None:

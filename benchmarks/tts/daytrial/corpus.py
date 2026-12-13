@@ -1,85 +1,52 @@
-"""Original, paired Japanese prompts for a bounded TTS adaptation experiment."""
+"""Build Miyabi adaptation rows from the external, ordered script sets."""
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+from functools import cache
 from pathlib import Path
 
-# These are original test sentences, not extracts from a speech corpus.
-PHRASES = [
-    ("代替案を検討します", "ダイタイアンヲケントウシマス"),
-    ("相殺する金額を確認します", "ソウサイスルキンガクヲカクニンシマス"),
-    ("重複した項目を整理します", "チョウフクシタコウモクヲセイリシマス"),
-    ("一段落したら休みましょう", "イチダンラクシタラヤスミマショウ"),
-    ("進捗状況を共有します", "シンチョクジョウキョウヲキョウユウシマス"),
-    ("脆弱な部分を補強します", "ゼイジャクナブブンヲホキョウシマス"),
-    ("汎用的な方法を選びます", "ハンヨウテキナホウホウヲエラビマス"),
-    ("凡例を先に説明します", "ハンレイヲサキニセツメイシマス"),
-    ("添付した資料をご覧ください", "テンプシタシリョウヲゴランクダサイ"),
-    ("出納の記録を確認します", "スイトウノキロクヲカクニンシマス"),
-    ("遵守すべき規則を確認します", "ジュンシュスベキキソクヲカクニンシマス"),
-    ("漸進的に改善します", "ゼンシンテキニカイゼンシマス"),
-    ("十分に吟味して決めます", "ジュウブンニギンミシテキメマス"),
-    ("経緯を順番に説明します", "ケイイヲジュンバンニセツメイシマス"),
-    ("概要を簡潔に説明します", "ガイヨウヲカンケツニセツメイシマス"),
-    ("詳細を別途お知らせします", "ショウサイヲベットオシラセシマス"),
-    ("境内を静かに歩きます", "ケイダイヲシズカニアルキマス"),
-    ("最寄りの駅で待ち合わせます", "モヨリノエキデマチアワセマス"),
-    ("河川敷で写真を撮ります", "カセンジキデシャシンヲトリマス"),
-    ("木漏れ日が見える場所を選びます", "コモレビガミエルバショヲエラビマス"),
-    ("一昨日の記録を調べます", "オトトイノキロクヲシラベマス"),
-    ("明後日の予定を確認します", "アサッテノヨテイヲカクニンシマス"),
-    ("四月一日にお会いしましょう", "シガツツイタチニオアイシマショウ"),
-    ("七月七日の予約を確認します", "シチガツナノカノヨヤクヲカクニンシマス"),
-    ("九月二十日に出発します", "クガツハツカニシュッパツシマス"),
-    ("一人ずつ順番にご案内します", "ヒトリズツジュンバンニゴアンナイシマス"),
-    ("二人分の席を用意します", "フタリブンノセキヲヨウイシマス"),
-    ("六本の鉛筆を並べます", "ロッポンノエンピツヲナラベマス"),
-    ("八匹の猫の写真を見ます", "ハッピキノネコノシャシンヲミマス"),
-    ("十個の部品を確認します", "ジュッコノブヒンヲカクニンシマス"),
-    ("三分ほどお待ちください", "サンプンホドオマチクダサイ"),
-    ("四時半に出発します", "ヨジハンニシュッパツシマス"),
-    ("百円玉を三枚使います", "ヒャクエンダマヲサンマイツカイマス"),
-    ("三百六十度回転させます", "サンビャクロクジュウドカイテンサセマス"),
-    ("五百ミリリットルの水を使います", "ゴヒャクミリリットルノミズヲツカイマス"),
-    ("きっと間に合うと思います", "キットマニアウトオモイマス"),
-    ("ゆっくり深呼吸してください", "ユックリシンコキュウシテクダサイ"),
-    ("切符を忘れずにお持ちください", "キップヲワスレズニオモチクダサイ"),
-    ("旅行の準備を始めます", "リョコウノジュンビヲハジメマス"),
-    ("注文した商品を受け取ります", "チュウモンシタショウヒンヲウケトリマス"),
-    ("牛乳を冷蔵庫に戻します", "ギュウニュウヲレイゾウコニモドシマス"),
-    ("音声認識の結果を確認します", "オンセイニンシキノケッカヲカクニンシマス"),
-    ("音声合成の速度を測ります", "オンセイゴウセイノソクドヲハカリマス"),
-    ("推論の処理時間を測ります", "スイロンノショリジカンヲハカリマス"),
-    ("学習した重みを保存します", "ガクシュウシタオモミヲホゾンシマス"),
-    ("並列処理の結果を比べます", "ヘイレツショリノケッカヲクラベマス"),
-    ("接続先の設定を確認します", "セツゾクサキノセッテイヲカクニンシマス"),
-    ("通信の遅延を調べます", "ツウシンノチエンヲシラベマス"),
-    ("句読点の位置を調整します", "クトウテンノイチヲチョウセイシマス"),
-    ("再生中の音声を停止します", "サイセイチュウノオンセイヲテイシシマス"),
-    ("利用できるメモリを確認します", "リヨウデキルメモリヲカクニンシマス"),
-    ("新しい設定で試してみます", "アタラシイセッテイデタメシテミマス"),
-    ("温かいお茶を用意します", "アタタカイオチャヲヨウイシマス"),
-    ("窓を開けて空気を入れ替えます", "マドヲアケテクウキヲイレカエマス"),
-    ("本棚の本を整理します", "ホンダナノホンヲセイリシマス"),
-    ("少し休んでから続けましょう", "スコシヤスンデカラツヅケマショウ"),
-    ("必要なものを一緒に探しましょう", "ヒツヨウナモノヲイッショニサガシマショウ"),
-    ("分からないところを教えてください", "ワカラナイトコロヲオシエテクダサイ"),
-    ("もう一度ゆっくり説明します", "モウイチドユックリセツメイシマス"),
-    ("予定が決まったら教えてください", "ヨテイガキマッタラオシエテクダサイ"),
-]
-PREFIXES = [
-    ("それでは、", "ソレデワ、"), ("次に、", "ツギニ、"),
-    ("今日は、", "キョウワ、"), ("これから、", "コレカラ、"),
-    ("まずは、", "マズワ、"), ("準備ができたので、", "ジュンビガデキタノデ、"),
-    ("確認のため、", "カクニンノタメ、"), ("時間があるので、", "ジカンガアルノデ、"),
-]
+
+def training_file() -> Path:
+    location = os.environ.get("MIYABI_TRAINING_DATA", "/srv/ai/experiments/miyabi-data/miyabi-training.json")
+    return Path(location).expanduser().resolve()
+
+
+@cache
+def _read_scripts(path: Path) -> dict[str, list[tuple[str, ...]]]:
+    if not path.is_file():
+        raise FileNotFoundError(f"Set MIYABI_TRAINING_DATA to the external Miyabi script file. Missing {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    scripts = {}
+    for name, width in (("phrases", 2), ("prefixes", 2), ("adapt", 3), ("retain", 2)):
+        rows = data.get(name)
+        if not isinstance(rows, list) or not rows or any(
+            not isinstance(row, list) or len(row) != width
+            or not all(isinstance(value, str) and value.strip() for value in row)
+            for row in rows
+        ):
+            raise ValueError(f"Invalid Miyabi script set: {name}")
+        scripts[name] = [tuple(row) for row in rows]
+    # The frozen split uses context indices 0–4, 5, 6 and 7.
+    if len(scripts["prefixes"]) != 8:
+        raise ValueError("The evaluation protocol requires eight ordered prefixes")
+    return scripts
+
+
+def training_scripts() -> dict[str, list[tuple[str, ...]]]:
+    return _read_scripts(training_file())
+
+
+def phrase_reading(index: int) -> str:
+    return training_scripts()["phrases"][index][1]
 
 
 def build_corpus() -> list[dict]:
+    scripts = training_scripts()
     rows = []
-    for phrase_index, (phrase, reading) in enumerate(PHRASES):
-        for context_index, (prefix, prefix_reading) in enumerate(PREFIXES):
+    for phrase_index, (phrase, reading) in enumerate(scripts["phrases"]):
+        for context_index, (prefix, prefix_reading) in enumerate(scripts["prefixes"]):
             split = ("unseen_phrase" if phrase_index % 7 == 0 else
                      "unseen_context" if context_index >= 6 else "train")
             text = prefix + phrase + "。"

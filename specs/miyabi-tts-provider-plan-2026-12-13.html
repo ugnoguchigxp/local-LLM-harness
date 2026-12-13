@@ -1,0 +1,344 @@
+<article lang="ja">
+  <h1>みやび（Miyabi）を常駐TTS Providerとして提供する設計案</h1>
+  <p>
+    2026年12月13日。LARMのソース <code>82185386740a04cf3d045e7ad06b564e01f13005</code> と
+    <a href="./miyabi-chunkwise-trial-2026-12-13.html#avatars">開発用の2声</a>を確認した。
+    みやびのプロジェクト識別子は <code>miyabi</code>。
+    この文書は設計時の比較と試験を記録する。現行の呼び出し方法は<a href="./miyabi-tts-api.html"
+      >みやびの音声合成API</a
+    >を参照。
+  </p>
+  <section id="decision">
+    <h2>1つの常駐ワーカーを3通りの使い方で共有する</h2>
+    <p>
+      既存のLARM版VOICEVOXと同じ音声一覧・合成APIから始める。
+      入力が確定したアプリはこれまでの呼び出し方を維持できる。
+      LLMの応答途中から読み始めたいアプリには、文字と音声を双方向に送れる接続を追加する。
+      どの接続でも同じモデル、アバター設定、合成枠を使う。
+    </p>
+    <table>
+      <caption>
+        入力が確定する時点と、音声を受け取る時点で選ぶAPI
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">用途</th>
+          <th scope="col">提案する呼び出し</th>
+          <th scope="col">受け取り方</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">既存の読み上げ・録音</th>
+          <td>
+            全文を <code>POST /v1/audio/speech</code> に送る。<code
+              >stream</code
+            >
+            を省略または false にする
+          </td>
+          <td>完成したWAV（既定）またはPCMを1回受け取る</td>
+        </tr>
+        <tr>
+          <th scope="row">全文がある長文を早く再生</th>
+          <td>
+            同じPOSTに <code>stream=true</code> と
+            <code>response_format=pcm</code> を指定する
+          </td>
+          <td>HTTP応答の先頭からPCMを順に再生する。テキストの追記はできない</td>
+        </tr>
+        <tr>
+          <th scope="row">LLMとの対話・割り込み</th>
+          <td>新設の <code>WebSocket /v1/audio/speech/stream</code> へ確定文字を追記する</td>
+          <td>後続の文字を送りながら、確定した句のPCMを受け取る。発話を途中で取り消せる</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      切り替え前のLARMでは <code>tts-default</code> Profileの
+      <code>tts</code> は
+      <code>tts-voicevox</code> route から
+      <code>voicevox-tts</code> runtime と
+      <code>voicevox-tts.service</code> に解決し、公開モデルは
+      <code>voicevox-core</code>。
+      ソース上のVOICEVOXアダプターは全文を受け取り、<code>stream=true</code>
+      を400で拒否する。
+      Gatewayも音声合成の入力JSONを全件読み込んでから処理するが、応答の音声は順次中継できる。 旧版の
+      <code>miyabi_api.py</code>
+      は旧モデルの単一話者を使う一時切替用で、ワーカーの全PCMを結合してから返す。
+      そのまま常駐させても、選定した2声や逐次出力にはならない。
+    </p>
+  </section>
+  <section id="selection">
+    <h2>既存のVOICEVOXと並行して運用する</h2>
+    <p>
+      追加したAgent Profileとrouteは <code>tts-miyabi</code>。Provider名は
+      <code>tts</code>、 capability は
+      <code>speech.tts</code>、公開モデルとruntimeは
+      <code>miyabi-tts</code>、 backendは独立した
+      <code>miyabi-tts.service</code> を使う。
+      <code>tts-default</code>
+      と日本語の会話Profileでは一時的にみやびを優先する。VOICEVOXは
+      <code>tts-voicevox</code> で選択できる。
+      クライアントは接続から取得したTTS用のURL・モデル・認証情報を使う。
+      モデル名だけで別の割当先に切り替えず、障害時にも別の声を自動再生しない。
+    </p>
+    <p>
+      常駐設定は
+      <code>lifecycle=managed</code>、<code>class=preferred</code>、
+      <code>minInstances=1</code>、<code>idleTtlSeconds=0</code>。
+      VOICEVOXと同じ常時ウォームの方針を採用する。厳密な退避禁止が必要な場合は、
+      GPUと共有メモリーの実測、他の常駐分との合計、swap groupの制約を確認してから
+      <code>resident</code> を検討する。
+      full-q8、2ステップ、Vulkanを使い、ワーカー起動時にモデルと2つの参照音声を読み込む。
+      参照音声・モデルと実行ファイルはリポジトリ外に置き、検証済みの版を固定する。 開発用の
+      <code>speak</code> をリクエストごとに起動する構成は避ける。
+    </p>
+    <p>
+      合成は全方式を合わせて初期1枠、待ち行列は0件。空きがなければHTTPは429、双方向接続は発話開始時にbusyを返す。
+      接続だけで枠を占有せず、切断・キャンセル・無入力タイムアウト時には処理を終了して解放する。
+      <a href="./tts-readiness-without-synthesis-2026-10-25.html">準備確認の既存方針</a>に従い、
+      claimやhealth確認は合成を伴わない
+      <code>GET /health</code>
+      を使う。ワーカーの応答、モデル識別子、2声のロードを確認する。
+    </p>
+  </section>
+  <section id="http">
+    <h2>既存のHTTPクライアントが使う契約</h2>
+    <p>
+      <code>GET /v1/audio/voices?model=miyabi-tts</code> は共通の話者一覧形式を使い、
+      <code>default_voice</code> は
+      <code>lady</code>、選択肢は
+      <code>lady</code> と
+      <code>dandy</code> のみとする。
+      1.4倍速はサーバーで一度だけ適用し、速度の最小・最大・既定をすべて1.4で公開する。
+      <code>speed</code>
+      は省略または1.4を許可する。<code>pitch_scale</code>は省略または0、
+      <code>intonation_scale</code>は省略または1を受け付ける。
+      VOICEVOX固有の話者・スタイルや範囲外の値には400を返す。
+      既存クライアントが常に1.0や従来の話者IDを送信する場合は、モデルごとに保存設定を分け、未指定項目の送信を省く。
+      共通の
+      <code>listVoices(model)</code>
+      を使い、VOICEVOX専用の数値IDやクレジットを流用しない。
+    </p>
+    <pre><code>POST /v1/audio/speech
+Content-Type: application/json
+
+{"model":"miyabi-tts","voice":"dandy","input":"実際に飛ぶ前に様々な計算が必要で...","response_format":"pcm","stream":true}</code></pre>
+    <p>
+      この例ではPCMを順に受け取る。<code>stream</code> と
+      <code>response_format</code> を省くと完成したWAVに戻る。
+      <code>stream=true</code>
+      ではPCMを必須とし、未対応の組み合わせを送信前に検査する。 現行Gatewayは公開PCMのヘッダーを24
+      kHz・モノラル・符号付き16ビットのリトルエンディアンにそろえるので、 Providerで48
+      kHzの実データを24 kHzへ変換する。変換器の状態は音声ブロックをまたいで維持する。
+      完成WAVと双方向接続のPCMも、両声とも24 kHzに固定する。モデルの内部音源は48 kHzのまま保持する。
+    </p>
+    <p>
+      逐次応答では全長の算出を待たず、最初の有効なPCMを確認してから応答を開始する。
+      ネットワークの区切りがサンプルの途中に来た場合、受信側は余りの1バイトを次へ持ち越す。
+      最初の音声を送信した後の障害では、音声の末尾にJSONを混ぜず異常終了とする。自動再送による冒頭の二重再生を避ける。
+    </p>
+  </section>
+  <section id="prosody">
+    <h2>声の種類を増やさず話し方を選ぶ</h2>
+    <p>
+      2026年12月13日、LARMの音声合成リクエストにある<code>style</code>で
+      みやびの話し方を選ぶ案を試した。省略時と<code>normal</code>は採用済みの指示を維持し、
+      <code>expressive</code
+      >は声ごとに抑揚を促す指示を使う。いずれも参照音声、シード、1.4倍速を固定する。
+      話者一覧の<code>styles</code>で利用できる値を通知し、指示は発話の途中で変更しない。
+      この設定は試聴候補であり、既定の声と公開APIには反映していない。
+    </p>
+    <p>
+      両声で各3文、既定を含め各8通りの指示を比較した。下表は以前の試聴台詞で読みを確認して選んだ候補。
+      有声音の基本周波数の10パーセンタイルから90パーセンタイルまでの幅を半音で表した。
+    </p>
+    <table>
+      <caption>
+        1.4倍速で合成した試聴台詞の声の高低差
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">声</th>
+          <th scope="col">台詞</th>
+          <th scope="col">既定</th>
+          <th scope="col">抑揚あり</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">lady</th>
+          <td>お前の前にいるのは、千年以上生きた魔法使いだ</td>
+          <td>6.45半音</td>
+          <td>8.09半音</td>
+        </tr>
+        <tr>
+          <th scope="row">dandy</th>
+          <td>実際に飛ぶ前に様々な計算が必要で...</td>
+          <td>4.45半音</td>
+          <td>4.84半音</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      別の文では同じ指示で幅が縮む例もあり、抑揚を一定の倍率で増やせるとはいえない。
+      試聴では変化がほとんど聞き取れなかった。下記の再評価を踏まえ、この指示を採用する判断は保留する。
+      比較音声と測定結果は実験先の<code>avatars/prosody-bpLp1CXd</code>に保存した。
+    </p>
+    <h3 id="prosody-diagnosis">学習データと合成段階ごとの抑揚の検証</h3>
+    <p>
+      2026年12月13日、<a href="./miyabi-chunkwise-trial-2026-12-13.html#training">追加学習と蒸留</a
+      >に使った 524件（281文、約27分）の一覧と音声のSHA-256を照合した。
+      464件（約89%）の生成指示に「感情表現は控えめ」とあり、513件が句点、11件が疑問符で終わる。
+      同じ話者が同じ文を異なる調子で読む組はなかった。
+      主な2声の教材自体には高低差があり、中央値は女性7.15半音、男性6.52半音だった。
+      話し方の指示に応じて同じ話者がどう読み分けるかを示す例が不足している。
+    </p>
+    <p>
+      試聴した2文、疑問文、喜びや訂正を含む計8文は学習用と検証用のどちらにも含まれない。
+      各声の参照音声を固定し、各文を既定のシード（ladyは73、dandyは42）と1337、2026で合成した。
+      基本周波数を10ミリ秒ごとに推定し、上表と同様に有声音の高低差を求めた。
+      下表は文とシードが同じ24組で変化量を求めた後の中央値。各行で中央値を取るため、足し合わせても全体の変化量にはならない。
+    </p>
+    <table>
+      <caption>
+        同じ文で声の高低差がどれだけ変わったか（半音、正の値は拡大）
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">比較した条件</th>
+          <th scope="col">lady</th>
+          <th scope="col">dandy</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">配布版から追加学習後の1,000更新版へ（ともにF16、4ステップ）</th>
+          <td>+0.11</td>
+          <td>−1.05</td>
+        </tr>
+        <tr>
+          <th scope="row">1,000更新版の推論を4ステップから2ステップへ</th>
+          <td>+0.08</td>
+          <td>−0.20</td>
+        </tr>
+        <tr>
+          <th scope="row">1,000更新版から句全体を蒸留した198更新版へ（ともにF16、2ステップ）</th>
+          <td>−0.06</td>
+          <td>−0.17</td>
+        </tr>
+        <tr>
+          <th scope="row">蒸留後のF16から現行のQ8_0へ</th>
+          <td>+0.01</td>
+          <td>−0.01</td>
+        </tr>
+        <tr>
+          <th scope="row">配布版から現行版までの全体（速度変換前）</th>
+          <td>+0.32</td>
+          <td>−1.68</td>
+        </tr>
+        <tr>
+          <th scope="row">現行版の既定音声を1.4倍速に変換</th>
+          <td>+0.01</td>
+          <td>+0.01</td>
+        </tr>
+        <tr>
+          <th scope="row">現行版の既定指示から試聴用のexpressiveへ（ともに1.4倍速）</th>
+          <td>+0.33</td>
+          <td>−0.26</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      dandyは配布版から現行版で24組中22組の幅が縮んだ。低い声では一部の区間で推定値が跳ねるため、
+      推定周波数の上限を265 Hzから195 Hzに下げた場合と、相互相関法で再計算した場合も確認した。
+      いずれも22組で縮み、変化量の中央値はそれぞれ−1.58半音、−1.51半音だった。
+      ladyでは同じ傾向が見られない。学習データだけを入れ替えた比較は行っておらず、原因の特定には至っていない。
+    </p>
+    <p>
+      既定指示は両声とも落ち着いた話し方を求め、ladyの参照音声には作成時にも「抑揚は小さい」と指定していた。
+      参照音声の高低差を1.6倍に加工する試験では、倍率1.0の同じ再合成処理と比べて
+      出力の幅はladyで+0.23半音、dandyで+0.11半音だった（各声の既定シード、8文、1.4倍速、差の中央値）。
+      速度変換で間は短くなる。高低差だけでは、強調する語の位置、間や語尾の自然さを評価できない。
+    </p>
+    <p>
+      次の比較では、同じ話者・同じ文で平叙、問いかけ、特定の語を強調した読みをそろえる。
+      総発話時間と学習条件をそろえた対照群を設け、未学習の文で聞き手が強調箇所を判別できるかを確認する。
+      声質、かすれ、読み間違いも1.4倍速で評価する。今回の測定結果と音声は実験先の
+      <code>avatars/diagnosis-yvaF6Es8</code>に保存した。既定の音声とモデルは変更していない。
+    </p>
+  </section>
+  <section id="duplex">
+    <h2>対話では文字の確定と音声の再生を並行する</h2>
+    <p>
+      LLMが生成した確定文字を同じ発話に追記する。Gatewayは接続開始時にTTSの認証と割当を確認し、
+      選択したProviderでのみ双方向接続を許可する。制御はJSON、音声はバイナリPCMを使う。
+      最初は1接続につき同時に1発話とし、無音の待機中に合成枠を予約しない。
+      接続を再利用するときは前の発話の終了通知を待ち、発話IDで状態を管理する。
+    </p>
+    <pre><code>{"type":"start","id":"u1","model":"miyabi-tts","voice":"lady","sample_rate":24000}
+{"type":"text","id":"u1","text":"お前の前にいるのは、"}
+{"type":"text","id":"u1","text":"千年以上生きた魔法使いだ"}
+{"type":"finish","id":"u1"}</code></pre>
+    <ol>
+      <li>
+        <code>start</code> に対して
+        <code>ready</code> で実際のアバター、速度、PCM形式を返す。
+      </li>
+      <li>
+        最初の
+        <code>text</code>
+        の読点で読みが確定すれば、次の文字の到着前から音声を送る。
+        括弧内の句読点は保留する。96文字に達した場合はそこで区切る。数字と単位、固有名詞の境界判定は今後の課題。短い断片ごとに独立した合成要求を発行すると誤読や不自然な間が増えるため、分割はProviderが担当する。
+        <code>flush</code> で現在の文を確定し、<code
+          >finish</code
+        >
+        で残りを読み切って <code>done</code> と総サンプル数を返す。
+      </li>
+      <li>
+        利用者が割り込んだら、クライアントは即座に再生キューを消去し
+        <code>cancel</code> を送る。
+        サーバーは未処理文字を破棄し、ワーカーを中断して残りのPCMを隔離する。
+        <code>cancelled</code>
+        まで受信した旧音声は再生しない。接続断・割当失効も同じ扱いにする。
+        常駐ワーカーでは終了通知まで読み捨て、正常な中断を確認した後で次の発話に再利用する。
+      </li>
+    </ol>
+    <p>
+      課題は未確定の読み、遅い受信者、接続の管理である。未処理文字数と未送信の音声秒数に上限を設け、
+      入力を一時停止しても回復しないときは
+      <code>error</code> で発話を止める。
+      文字列全体の入力は累計4,096文字までを初期案とし、上限内でもモデルの合成可能長を越える文は読みの切れ目で分割する。
+      声質・話速・アバターは発話の途中で変更しない。
+    </p>
+  </section>
+  <section id="verification">
+    <h2>確認済みの範囲と実装順</h2>
+    <ul>
+      <li>
+        実験用ワーカーで両声とも、後半の文字を送る前にPCMを受信できた。動作確認の2回で、
+        先頭の句の確定から最初のPCMまでladyは47.9〜52.6ミリ秒、dandyは54.1〜56.0ミリ秒。
+        いずれもウォームアップ後のローカル測定で、文字待ち、通信、スピーカー再生は含まない。
+      </li>
+      <li>
+        現行Gatewayにメモリー上の模擬Providerを接続し、直接要求とAllocation指定の両方で
+        <code>stream=true</code>
+        の転送、応答完了前の最初のPCM受信、2声の一覧、速度1.0の拒否を確認した。
+        既存のGateway・韻律制御テスト25件も通過した。
+      </li>
+      <li>
+        追加試験ではテスト用のGatewayの転送先をローカルの実モデルに接続した。
+        ladyは直接要求、dandyはAllocationを指定し、2声の一覧、標準と抑揚ありの24 kHz WAV、
+        抑揚ありの逐次PCMを確認した。先頭のPCM送信後に後続を待たせ、両声とも再開前に698バイトを受信した。
+        連結したPCMの読みは両台詞とも音声認識で期待した音素列と一致した。
+        試験用の接続は要求ごとにワーカーを起動する。この時点では常駐時の性能、実ネットワーク、WebSocketは未検証だった。
+      </li>
+    </ul>
+    <p>
+      その後、常駐アダプターとGatewayのWebSocket対応を実装した。ローカルの実モデルを使い、 2声とも24
+      kHzのWAVの音声部分、一括PCM、逐次PCMの一致を確認した。接続を維持して発話を途中で取り消し、
+      後続の発話に古い音声が入らないこと、合成中のREST要求が429になることも確認した。
+      パソコンのスピーカーで聞こえるまでの遅延や長時間の同時利用は別途検証する。
+    </p>
+  </section>
+</article>

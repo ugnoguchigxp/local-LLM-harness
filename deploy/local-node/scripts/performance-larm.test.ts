@@ -291,7 +291,7 @@ function allocation(
       route: requirement.route,
       runtime: requirement.capability.startsWith("llm.") ? "qwen-general"
         : requirement.capability === "speech.stt" ? "qwen-asr"
-        : "voicevox-tts",
+        : "miyabi-tts",
       node: "local-node",
       status: "HOT",
       candidateRank: 1,

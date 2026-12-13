@@ -35,7 +35,7 @@ def main() -> None:
                     handle.writeframes(pcm)
                 metrics = screen(path, row["reading"])
                 atomic_json(stem.with_suffix(".json"), {
-                    **row, "source_kind": "irodori-replay", "speaker_id": voice,
+                    **row, "source_kind": "miyabi-replay", "speaker_id": voice,
                     "voice_caption": "自然な日本語の" + ("女性" if voice == "female" else "男性") + "の声。",
                     "style_caption": "落ち着いた自然な会話。", "accepted": metrics["accepted"],
                     "attempts": [{"audio": str(path), "mode": "original-mf", **metrics}],

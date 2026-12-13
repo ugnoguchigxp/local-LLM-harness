@@ -22,6 +22,33 @@
         </tr>
       </thead>
       <tbody>
+        <tr data-kind="plan" data-state="proposed" data-domain="eumenes-streaming-speech-handoff">
+          <th scope="row">
+            <a href="./eumenes-streaming-speech-handoff.html"
+              >Eumenesでみやびの音声を逐次再生するための実装依頼</a
+            >
+          </th>
+          <td>
+            Eumenes向けの実装プロンプト。音声接続、逐次配信、ブラウザー再生と割り込み時の受入条件。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>eumenes-streaming-speech-handoff</code></small
+            >
+          </td>
+          <td>2026-12-13。LARMは配備済み。Eumenesの実装と実機器での検証は別途行う。</td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="miyabi-tts-api">
+          <th scope="row"><a href="./miyabi-tts-api.html">みやびの音声合成API</a></th>
+          <td>
+            REST、双方向WebSocket、24 kHz出力と音声の選び方。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-tts-api</code></small
+            >
+          </td>
+          <td>2026-12-13。日本語の優先モデルを一時的にみやびに変更。VOICEVOXの明示選択を維持。</td>
+        </tr>
         <tr data-kind="plan" data-state="implemented" data-domain="larm-stability-improvements">
           <th scope="row">
             <a href="./larm-stability-implementation-plan-2026-12-13.html"
@@ -61,33 +88,84 @@
             >
           </td>
         </tr>
-        <tr data-kind="evidence" data-state="current" data-domain="irodori-daytrial-20261212">
+        <tr data-kind="plan" data-state="proposed" data-domain="miyabi-tts-provider">
           <th scope="row">
-            <a href="./irodori-daytrial-2026-12-12.html">Irodori低遅延日本語TTSの1日試行</a>
+            <a href="./miyabi-tts-provider-plan-2026-12-13.html"
+              >みやび（Miyabi）を常駐TTS Providerとして提供する設計案</a
+            >
+          </th>
+          <td>
+            VOICEVOXと共通のHTTP合成と、文字入力・音声出力を並行するWebSocketの境界を示す。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>miyabi-tts-provider</code></small
+            >
+          </td>
+          <td>2026-12-13。初期の設計案と評価記録。現行の仕様は「みやびの音声合成API」に記載。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-chunkwise-trial">
+          <th scope="row">
+            <a href="./miyabi-chunkwise-trial-2026-12-13.html"
+              >みやび（Miyabi）の2ステップ蒸留と区間生成の比較試験</a
+            >
+          </th>
+          <td>
+            保存した1,000更新版から3通りに追加学習し、条件のKV共有、分割復号、Q8_0をVulkanで比較。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-chunkwise-trial</code></small
+            >
+          </td>
+          <td>2026-12-13。試聴でladyとdandyを選び、開発用の両声を1.4倍速に固定。配備変更なし。</td>
+        </tr>
+        <tr data-kind="research" data-state="proposed" data-domain="miyabi-dual-streaming">
+          <th scope="row">
+            <a href="./miyabi-dual-streaming-2026-12-13.html"
+              >みやびの文字・音声ストリーミングと25 Hzコーデック</a
+            >
+          </th>
+          <td>
+            読みの確定と区間ごとの音声生成・復号で発声までの待ち時間を短縮する設計案。条件の再利用など追加8技術の適用範囲を整理した。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>miyabi-dual-streaming</code></small
+            >
+          </td>
+          <td>
+            2026-12-13。CPUで依存関係を検証し、VulkanでF16とQ8_0を比較。追加学習の結果は区間生成の比較試験を参照。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-daytrial-20261212">
+          <th scope="row">
+            <a href="./miyabi-daytrial-2026-12-12.html"
+              >日本語TTS「みやび」の低遅延化に向けた1日試行</a
+            >
           </th>
           <td>
             GPU事前確認、Qwen教師生成、RF追加学習、MF適応、文字・音声ストリーミングと実行上限。<small
               >分類: <code>evidence</code> · 状態:
               <code>current</code> · 正本領域:
-              <code>irodori-daytrial-20261212</code></small
+              <code>miyabi-daytrial-20261212</code></small
             >
           </td>
           <td>
-            2026-12-12 15:27
-            JST開始。最大24時間。教師音声生成中で、長時間学習結果と人間評価は未完了。
+            2026-12-13。改訂RFの検査で1日試行を終了。別実験でMFを1000更新し、500更新版を選抜。自動試験を通過し、聴取評価は未集計。
           </td>
         </tr>
-        <tr data-kind="research" data-state="proposed" data-domain="irodori-streaming-tts-training">
+        <tr data-kind="research" data-state="proposed" data-domain="miyabi-streaming-tts-training">
           <th scope="row">
-            <a href="./irodori-streaming-tts-training-research-2026-12-12.html"
-              >Irodoriの低遅延日本語TTS追加学習とストリーミング調査</a
+            <a href="./miyabi-streaming-tts-training-research-2026-12-12.html"
+              >みやびの追加学習とストリーミングの初期調査</a
             >
           </th>
           <td>
             学習データの公開状況、Qwen合成教師、Small-MF蒸留、文字・音声ストリーミング、GPU評価案。<small
               >分類: <code>research</code> · 状態:
               <code>proposed</code> · 正本領域:
-              <code>irodori-streaming-tts-training</code></small
+              <code>miyabi-streaming-tts-training</code></small
             >
           </td>
           <td>2026-12-12。公開資料とホストのハードウェアを確認。学習・推論・配備は未実施。</td>
@@ -4212,20 +4290,22 @@
         <tr
           data-kind="research"
           data-state="implemented"
-          data-domain="irodori-tts-evaluation"
+          data-domain="miyabi-tts-evaluation"
           data-audit="point-in-time"
           data-observed-on="2026-09-18"
           data-target-revision="a92d4ab8a3ad6a120b2b008a8a36013ec3a3195f"
         >
           <th scope="row">
-            <a href="./irodori-tts-evaluation.html">Irodori-TTS v4.1 Anime／MeanFlow 実機評価</a>
+            <a href="./miyabi-tts-evaluation.html"
+              >みやびの基盤候補の実機評価（Irodori-TTS v4.1 Anime／MeanFlow）</a
+            >
           </th>
           <td>
             TTS品質、レイテンシ、CPU・ROCm構成の実機評価
             <small
               >分類: <code>research</code> · 状態:
               <code>implemented</code> · 正本領域:
-              <code>irodori-tts-evaluation</code></small
+              <code>miyabi-tts-evaluation</code></small
             >
           </td>
           <td>
@@ -4235,10 +4315,10 @@
             >
           </td>
         </tr>
-        <tr data-kind="research" data-state="current" data-domain="irodori-v41-small-mf-research">
+        <tr data-kind="research" data-state="current" data-domain="miyabi-v41-small-mf-research">
           <th scope="row">
-            <a href="./irodori-v41-small-mf-research-2026-12-05.html"
-              >Irodori-TTS v4.1 Small MFのモデル調査</a
+            <a href="./miyabi-v41-small-mf-research-2026-12-05.html"
+              >みやびの基盤モデル調査（Irodori-TTS v4.1 Small MF）</a
             >
           </th>
           <td>
@@ -4246,12 +4326,12 @@
             <small
               >分類: <code>research</code> · 状態:
               <code>current</code> · 正本領域:
-              <code>irodori-v41-small-mf-research</code></small
+              <code>miyabi-v41-small-mf-research</code></small
             >
           </td>
           <td>
             2026-12-05の調査と試用。Bの声でTTS
-            APIを一時Irodori化し、公開APIの20連続生成を受入。応答中央値0.507秒。VOICEVOX復元も検証済み。
+            APIを一時的に基盤モデルへ切り替え、公開APIの20連続生成を受入。応答中央値0.507秒。VOICEVOX復元も検証済み。
           </td>
         </tr>
         <tr

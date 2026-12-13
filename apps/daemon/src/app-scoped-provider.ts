@@ -12,6 +12,7 @@ export async function validateScopedProviderModel(input: {
   protocol: RuntimeProtocol;
   maxBodyBytes: number;
   publicModel: string;
+  speechSocketModel?: string;
   prepared: PreparedGatewayRequestBody;
 }): Promise<ScopedProviderModelValidation> {
   try {
@@ -30,7 +31,9 @@ export async function validateScopedProviderModel(input: {
         ? [(request as Record<string, unknown>).model]
         : [];
     } else if (input.protocol === "openai.audio-speech.v1") {
-      modelValues = input.prepared.speechRequest ? [input.prepared.speechRequest.model] : [];
+      modelValues = input.speechSocketModel ? [input.speechSocketModel]
+        : input.request.method === "GET" ? new URL(input.request.url).searchParams.getAll("model")
+        : input.prepared.speechRequest ? [input.prepared.speechRequest.model] : [];
     } else {
       const clone = input.request.clone();
       const bytes = await readBodyLimited(clone as unknown as Request, input.maxBodyBytes);

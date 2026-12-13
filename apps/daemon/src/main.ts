@@ -1,3 +1,4 @@
+import { speechWebsocket } from "./speech-socket";
 import { VideoManager } from "./video-manager";
 import { OnDemandExecution } from "@larm/core";
 import { StartupGate } from "./startup-gate";
@@ -619,6 +620,7 @@ const server = (() => {
         ? { tls: { cert: Bun.file(config.tlsCertFile), key: Bun.file(config.tlsKeyFile) } }
         : {}),
       fetch: app.fetch,
+      websocket: speechWebsocket,
     });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);

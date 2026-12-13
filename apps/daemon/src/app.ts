@@ -1,3 +1,4 @@
+import { registerSpeechSocket } from "./speech-socket";
 import { registerMeshRoutes } from "./routes/mesh";
 import { registerVideoRoutes } from "./routes/videos";
 import { onDemandPolicy } from "./on-demand-policy";
@@ -455,6 +456,7 @@ export function createAppComponents(deps: AppDeps) {
     now: deps.now,
   });
 
+  registerSpeechSocket(app, handleGateway, agentConnections);
   registerInferenceRoutes(app, {
     modelBroker,
     gatewayMaxBodyBytes: deps.gatewayMaxBodyBytes ?? 4 * 1024 * 1024,

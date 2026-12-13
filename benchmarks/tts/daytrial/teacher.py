@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import hashlib
 import json
 import os
 import re
@@ -15,24 +16,48 @@ import time
 from pathlib import Path
 
 from common import atomic_json, edit_distance
-from corpus import build_corpus, write_corpus
+from corpus import build_corpus, phrase_reading, write_corpus
 
 
-def phonemes(text: str) -> list[str]:
+def phonemes(text: str, *, suffix_size: int = 0) -> list[str]:
     import pyopenjtalk
+    return normalize_phones(pyopenjtalk.g2p(text).split(), suffix_size=suffix_size)
+
+
+def normalize_phones(tokens: list[str], *, suffix_size: int = 0) -> list[str]:
     result = []
-    for phone in pyopenjtalk.g2p(text).split():
+    boundary = True
+    remaining = sum(p not in {"pau", "sil"} for p in tokens)
+    for phone in tokens:
         if phone in {"pau", "sil"}:
+            boundary = True
             continue
         phone = {"I": "i", "U": "u"}.get(phone, phone)
-        if result and ((result[-1] == "o" and phone == "u") or
-                       (result[-1] == "e" and phone == "i")):
+        if not boundary and remaining != suffix_size and (
+                (result[-1] == "o" and phone == "u") or (result[-1] == "e" and phone == "i")):
             phone = result[-1]
         result.append(phone)
+        remaining -= 1
+        boundary = False
     return result
 
 
-def screen(path: Path, expected_reading: str, target_reading: str | None = None) -> dict:
+def score_reading(transcript: str, expected: str, target: str | None = None) -> dict:
+    phrase = phonemes(target) if target else []
+    # ASR sometimes omits punctuation, e.g. デイチ instead of デ、イチ.
+    # At a known phrase start the イ cannot lengthen the previous デ.
+    suffix = len(phrase) if target and expected.rstrip("。！？!?").endswith(target) else 0
+    reference = phonemes(expected, suffix_size=suffix)
+    actual = phonemes(transcript, suffix_size=suffix)
+    per = edit_distance(actual, reference) / max(1, len(reference))
+    exact = not phrase or any(actual[i:i + len(phrase)] == phrase
+                              for i in range(len(actual) - len(phrase) + 1))
+    return {"phoneme_error_rate": per, "target_phonemes_exact": exact,
+            "accepted": per <= .03 and exact}
+
+
+def screen(path: Path, expected_reading: str, target_reading: str | None = None,
+           *, transcript_dir: Path | None = None) -> dict:
     import numpy as np
     import pyopenjtalk
     import soundfile as sf
@@ -49,8 +74,11 @@ def screen(path: Path, expected_reading: str, target_reading: str | None = None)
         return {**metrics, "accepted": False, "reason": "waveform"}
     # Keep recognition out of the GPU used by the teacher. No request to a
     # production Provider, and no target-text prompt supplied to Whisper.
-    prefix = path.with_suffix("")
-    with path.with_suffix(".asr.log").open("w") as log:
+    with path.open("rb") as handle:
+        metrics["audio_sha256"] = hashlib.file_digest(handle, "sha256").hexdigest()
+    prefix = (transcript_dir or path.parent) / path.stem
+    prefix.parent.mkdir(parents=True, exist_ok=True)
+    with prefix.with_suffix(".asr.log").open("w") as log:
         subprocess.run([
             "/srv/ai/apps/whisper.cpp/build/bin/whisper-cli",
             "-m", kana_model or "/srv/ai/models/whisper-large-v3-turbo-ggml/ggml-large-v3-turbo-q5_0.bin",
@@ -64,16 +92,9 @@ def screen(path: Path, expected_reading: str, target_reading: str | None = None)
     cer = edit_distance(expected, actual) / max(1, len(expected))
     # Kana spelling differs for the same sound (キョウ / キョー). Score
     # phoneme tokens as the admission gate; retain kana CER as a diagnostic.
-    expected_phones, actual_phones = phonemes(expected_reading), phonemes(transcript)
-    per = edit_distance(expected_phones, actual_phones) / max(1, len(expected_phones))
-    target = phonemes(target_reading) if target_reading else []
-    target_exact = not target or any(actual_phones[i:i + len(target)] == target
-                                     for i in range(len(actual_phones) - len(target) + 1))
     return {**metrics, "asr_text": transcript, "asr_reading": actual,
             "expected_reading": expected, "kana_cer": cer,
-            "phoneme_error_rate": per,
-            "target_phonemes_exact": target_exact,
-            "accepted": bool(per <= 0.03 and target_exact), "reason": "provisional-asr-screen"}
+            **score_reading(transcript, expected_reading, target_reading), "reason": "provisional-asr-screen"}
 
 
 def prepare_qwen(path: str):
@@ -87,17 +108,10 @@ def prepare_qwen(path: str):
     return model
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--limit", type=int, default=0)
-    parser.add_argument("--seconds", type=float, default=6 * 3600)
-    args = parser.parse_args()
-    import numpy as np
-    import soundfile as sf
+def configure_sampling(seed: int) -> None:
     import torch
     torch.set_num_threads(8)
-    torch.manual_seed(20261212)
+    torch.manual_seed(seed)
     native = torch.multinomial
 
     def multinomial(probabilities, num_samples, replacement=False, *, generator=None, out=None):
@@ -110,6 +124,18 @@ def main() -> None:
         return native(probabilities, num_samples, replacement, generator=generator, out=out)
 
     torch.multinomial = multinomial
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--seconds", type=float, default=6 * 3600)
+    args = parser.parse_args()
+    import numpy as np
+    import soundfile as sf
+    import torch
+    configure_sampling(20261212)
     root = args.root
     root.mkdir(parents=True, exist_ok=True)
     (root / "teacher-finished.json").unlink(missing_ok=True)
@@ -175,7 +201,9 @@ def main() -> None:
                 wave = np.asarray(wavs[0], dtype=np.float32)
                 path = Path(str(stem) + f"-{mode}.wav")
                 sf.write(path, wave, sr, subtype="PCM_16")
-                metrics = screen(path, row["reading"])
+                # A target-word error should trigger the kana retry even if the
+                # whole-utterance error rate is just under the cutoff.
+                metrics = screen(path, row["reading"], phrase_reading(row["phrase_group"]))
                 attempt = {"mode": mode, "audio": str(path), "synthesis_text": synthesis_text,
                            "generation_seconds": time.perf_counter() - start, **metrics}
                 attempts.append(attempt)

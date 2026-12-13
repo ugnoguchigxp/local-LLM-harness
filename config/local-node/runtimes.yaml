@@ -696,6 +696,33 @@ runtimes:
       service: audio8-tts.service
       healthPort: 8097
       endpoint: http://127.0.0.1:8097
+  miyabi-tts:
+    capability: [speech.tts]
+    protocol: openai.audio-speech.v1
+    speech:
+      style: true
+      stream: true
+      duplex: true
+      speed: { minimum: 1.4, maximum: 1.4, default: 1.4 }
+      pitch_scale: { minimum: 0, maximum: 0, default: 0 }
+      intonation_scale: { minimum: 1, maximum: 1, default: 1 }
+    backend: systemd
+    node: local-node
+    policy:
+      class: preferred
+      lifecycle: managed
+      warm: { minInstances: 1, idleTtlSeconds: 0 }
+    resources:
+      startupMemory: accelerator
+      estimatedMemoryGB: 4
+      maxConcurrentRequests: 1
+      maxQueuedRequests: 0
+      queueTimeoutMs: 1000
+    deployment:
+      scope: user
+      service: miyabi-tts.service
+      healthPort: 8107
+      endpoint: http://127.0.0.1:8107
   voicevox-tts:
     speech:
       style: true

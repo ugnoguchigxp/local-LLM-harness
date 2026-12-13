@@ -1,0 +1,154 @@
+<article lang="ja">
+  <h1>みやびの音声合成API</h1>
+  <p>
+    2026年12月13日の一時切り替えでは、日本語の
+    <code>tts-default</code> と会話Profileの
+    <code>tts</code> は
+    <code>tts-miyabi</code> route から
+    <code>miyabi-tts</code>
+    に解決する。Gatewayにモデルを直接指定できる認証情報では、 みやびに
+    <code>miyabi-tts</code>、従来のVOICEVOXに
+    <code>voicevox-core</code> を指定する。Allocationで汎用route
+    <code>tts-default</code>
+    を直接要求した場合は、みやびが優先候補、VOICEVOXが代替候補になる。
+    明示したモデルの生成途中で別の声には切り替えない。
+  </p>
+  <p>
+    Agent Connectionでは、公開selectorの <code>lfm2.5</code> や
+    <code>SAAA-gemma4-26b</code> で
+    <code>providers: ["tts"]</code> を要求する。
+    切り替え後はカタログと接続を再取得し、claimで得たモデル名と認証情報を使う。
+    <code>tts-default</code
+    >、<code>tts-miyabi</code>、<code>tts-voicevox</code>
+    は内部のProfile名で、Connection作成用の公開selectorには含まれない。
+  </p>
+  <section id="contract">
+    <h2>共通の設定</h2>
+    <p>
+      LARM Gateway の同一ホスト・ポートを使用する。HTTP要求またはWebSocketの接続時に
+      <code>Authorization: Bearer …</code> でAPIまたは割り当てられたTTSの認証情報を送る。
+      モデル名は <code>miyabi-tts</code>、声は
+      <code>lady</code>（既定）と
+      <code>dandy</code>。 どちらも1.4倍速、24
+      kHz、モノラル、符号付き16ビット、リトルエンディアン。 ワーカー内部の48
+      kHz音声はProviderが逐次24 kHzに変換する。 話速も適用済みなのでクライアントは24
+      kHz、等速で再生する。 <code>speed</code> は省略または1.4、<code
+        >pitch_scale</code
+      >
+      は省略または0、 <code>intonation_scale</code> は省略または1、<code
+        >style</code
+      >
+      は省略または <code>normal</code> に限る。
+      旧来の数値話者IDや声ごとの調整値を引き継がない。
+    </p>
+    <p>
+      1発話は累計4,096文字以内。RESTとWebSocketで1つの合成枠を共有し、処理中の別要求はHTTP 429または
+      <code>busy</code>
+      となる。音声受信後の失敗では冒頭からの自動再送を避ける。
+    </p>
+  </section>
+  <section id="rest">
+    <h2>RESTで全文を渡す</h2>
+    <p>
+      <code>GET /v1/audio/voices?model=miyabi-tts</code> で声と対応設定を取得する。
+      <code>POST /v1/audio/speech</code> にJSONを送ると完成したWAVを受け取れる。
+    </p>
+    <pre><code>{"model":"miyabi-tts","voice":"dandy","input":"実際に飛ぶ前に様々な計算が必要で..."}</code></pre>
+    <p>
+      <code>response_format</code> を
+      <code>pcm</code> にするとヘッダーなしのPCMになる。
+      <code>stream</code>
+      を真にするとPCMを合成しながら返す。HTTPの受信境界に余りがあれば1バイトを次に持ち越す。
+    </p>
+    <pre><code>{"model":"miyabi-tts","voice":"lady","input":"こんにちは。今日はいい天気ですね。","response_format":"pcm","stream":true}</code></pre>
+  </section>
+  <section id="websocket">
+    <h2>WebSocketで文字を追記する</h2>
+    <p>
+      <code>GET /v1/audio/speech/stream</code> をWebSocketにアップグレードする。
+      同時に1発話を扱い、制御は1フレームに1つのJSON、音声はバイナリPCMで受け取る。
+      <code>start</code> への
+      <code>ready</code>
+      で実際の声と音声形式を確認し、同じIDで確定した文字を追記する。
+    </p>
+    <pre><code>{"type":"start","id":"u1","model":"miyabi-tts","voice":"lady","sample_rate":24000}
+{"type":"text","id":"u1","text":"お前の前にいるのは、"}
+{"type":"text","id":"u1","text":"千年以上生きた魔法使いだ"}
+{"type":"finish","id":"u1"}</code></pre>
+    <p>
+      句読点で区切った部分から合成する。句の途中でも
+      <code>flush</code> で明示的に読みを確定できる。
+      <code>finish</code> で残りを読み切ると
+      <code>done</code> と総サンプル数
+      <code>samples</code> が届く。 割り込み時は再生キューを消去し、<code
+        >{"type":"cancel","id":"u1"}</code
+      >
+      を送る。
+      <code>cancelled</code>
+      まで届く旧音声を破棄する。終了後は同じ接続で新しい発話を開始できる。
+      次の句を30秒間待つと発話を解放する。待ち受けだけでは合成枠を予約しない。
+    </p>
+  </section>
+  <section id="service">
+    <h2>常駐ワーカーの運用</h2>
+    <p>
+      外部資産は
+      <code>/srv/ai/experiments/miyabi</code> のVulkanワーカー、2ステップのQ8_0モデル、
+      2声の参照音声。起動時にファイルのハッシュとロード結果を確認する。
+      <code>deploy/local-node/scripts/prepare-miyabi-provider.sh</code> でユーザー用の
+      <code>miyabi-tts.service</code> とPython環境を準備する。起動管理はLARMが担当する。
+      内部の
+      <code>127.0.0.1:8107/health</code>
+      は合成を行わない。VOICEVOXのユニットと資産は維持する。
+    </p>
+  </section>
+  <section id="verification">
+    <h2>稼働環境での確認</h2>
+    <p>
+      2026年12月13日21時35分（日本時間）に音声関連の変更を配備し、LARMの契約検証が完了した。
+      配備用ソースと稼働リリースは <code>17adecf751db7db90e96f87edc4c3745bb030569</code>、 実効カタログは
+      <code>41278033a62da0c31fa49113c154a02fcd8a696ce271b2f986199aafdd018a09</code>。 作業ツリーの起点
+      <code>82185386</code> にある別件の変更は今回の配備に含めていない。
+      自動で戻す期限は設けていない。切り替え前のリリースは
+      <code>e7ac27455403425ae3a6ffe82b981b8792266d6e</code>。
+    </p>
+    <p>
+      同一ホストのLARM経由で、両声とも完成WAVの音声と一括・逐次PCMの一致を確認した。
+      WebSocketは後続文の入力前に最初の句の音声を受信し、取消と同一接続での再開も確認した。
+      2つの会話用selectorはTTS限定の接続でみやびに解決し、解放後の認証情報はHTTP 401となった。
+      VOICEVOXの明示指定でも24 kHzのWAVを受信した。
+    </p>
+    <p>
+      常駐中のWebSocketで、台詞を送ってすぐに発話を確定した場合を各3回測った。
+      最初のPCMまでの時間と、音声中の最初の10ミリ秒区間が実効値で−40 dBFS以上となる位置を示す。
+      クライアントの再生バッファ、音響機器やネットワークを含む体感遅延は未測定。
+    </p>
+    <table>
+      <caption>
+        WebSocketの受信時間と音声の立ち上がり（常駐時、同一ホスト、各3回）
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">声と台詞</th>
+          <th scope="col">最初のPCM</th>
+          <th scope="col">音声中の立ち上がり</th>
+          <th scope="col">全音声の受信時間と再生時間</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">lady「お前の前にいるのは、千年以上生きた魔法使いだ。」</th>
+          <td>50〜52 ms</td>
+          <td>約110 ms</td>
+          <td>約0.30秒で3.20秒分</td>
+        </tr>
+        <tr>
+          <th scope="row">dandy「実際に飛ぶ前に様々な計算が必要で...」</th>
+          <td>62〜64 ms</td>
+          <td>約10 ms</td>
+          <td>約0.28秒で3.18秒分</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+</article>
