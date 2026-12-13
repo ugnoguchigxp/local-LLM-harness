@@ -1,0 +1,617 @@
+<article lang="ja">
+  <h1>Cactus Mirage CPU PoCと既存VLMの実機比較</h1>
+  <p>
+    2026年11月9日。保存済みの画像を使い、Mirageの構造化認識・Decision・連続認識を既存LFM3-VL-2Bと比較する独立PoC。研究結果の正本は本書であり、公開Providerとしての登録・本番統合は行っていない。
+  </p>
+  <p>
+    <strong>結論：Eumenesの既存VLMを置き換える用途は見送り。</strong> 10枚・10カテゴリの分類はMirage
+    1/10、既存LFM3-VL-2B 7/10。Mirageは省メモリで短い応答を返すが、不正JSONと意味の誤認があり、32
+    threads設定でも約1.81fpsで最低5fpsを満たさなかった。
+  </p>
+  <section id="scope">
+    <h2>環境と再現性</h2>
+    <dl>
+      <dt>評価機</dt>
+      <dd>
+        Ubuntu Linux、AMD Ryzen AI MAX+ 395、16 cores / 32 logical CPUs、物理メモリ130,315,792,384
+        bytes前後。既存LLM・音声・Ruriサービスが稼働するホスト上の測定。
+      </dd>
+      <dt>LARM source</dt>
+      <dd>
+        <code>ad375c68dffeeedcded438debfccab90d7fbc00a</code
+        >に既存の未コミット変更がある作業木。PoCの実行ソースと依存closureは証拠側にも記録する。
+      </dd>
+      <dt>配備済みLARM</dt>
+      <dd>
+        healthで確認したreleaseは<code>cc4876c25c8d8a88e09c4a1c52e7a44303e2abd6</code>、catalog/config
+        revisionは<code>73bfa004e4f37de8a989a756b5464a99b3d8143f13d907fb6e9364a2de74debf</code>。source登録と実推論を区別する。
+      </dd>
+      <dt>分離環境と証拠</dt>
+      <dd>
+        <code>/srv/ai/experiments/mirage-poc/</code
+        >にvenv、キャッシュ、モデル、入力画像、JSON、CSV、overlayを保存。repositoryにはソースと本書だけを置く。
+      </dd>
+      <dt>Python / SDK</dt>
+      <dd>
+        Python 3.12.14、cactus-compute 4.1.0。Pillow 13.0.0、NumPy 2.5.4、psutil
+        7.2.2、opencv-python-headless 5.0.0.93。全依存はrequirements.lockに固定。
+      </dd>
+      <dt>Mirage</dt>
+      <dd>
+        <code>Cactus-Compute/mirage</code>、revision
+        <code>76c1e9e53381aca8fc3843c636216c96ff220122</code>。公式2-bit archive 21,611,043 bytes、SHA-256
+        <code>4249a0f7515272ff76b9414bec17d7e7daf84b15b66c7fb4f17fce1e66f9f237</code>。
+      </dd>
+      <dt>Cactus engine</dt>
+      <dd>
+        4.1.0、revision
+        <code>4e822c9036be2eb0e47ef556df32a818bb1572ef</code
+        >、manylinux2014_x86_64。SDKのpinとchecksumを検査して取得。上流Python
+        source確認revisionは<code>bafcf7348607c89f30ff9fde8e59d20b76baa86f</code>。
+      </dd>
+    </dl>
+    <p>
+      初回の未キャッシュ取得は6.747秒、続くMirage初期化は41.55ms。モデル取得とモデルロードは別に測った。再取得時のキャッシュ済み値を初回ダウンロードとして使わない。推論時は明示したローカル重み・libraryとHF_HUB_OFFLINE=1を使い、CACTUS_TELEMETRY=0・DO_NOT_TRACK=1を設定する。
+    </p>
+    <p>
+      公式Python APIと対応platform一覧に基づいてLinux x86-64
+      CPUを使用した。PythonのMirageコンストラクターにはGPU / ROCm / AMD
+      NPU選択引数がない。今回これらの加速を検証しておらず、Galaxy
+      S26の公表値を本機の性能として扱わない。OS全体のネットワーク遮断は行っていない。
+    </p>
+  </section>
+  <section id="implementation">
+    <h2>実装した範囲</h2>
+    <p>
+      <code>benchmarks/vision/mirage/</code
+      >にprovision、image、benchmark、evaluate、stream、compareを実装。公式SDKのMirage.describeとMirage.extractを使用し、APIを推測して置き換えていない。
+    </p>
+    <table>
+      <caption>
+        公式オプションと測定条件
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">モード</th>
+          <th scope="col">呼び出し</th>
+          <th scope="col">対象</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Full</th>
+          <td>describe(image, mask_format="polygons")</td>
+          <td>
+            scene、objects、bbox、score、attributes、relations、text、mask、generated
+            reasoning。空のregions/eventsも原応答として保持。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Lite</th>
+          <td>sections=["objects"], fields=["bbox","score"]</td>
+          <td>物体名・枠・score。</td>
+        </tr>
+        <tr>
+          <th scope="row">Decision 3 / 5 / 10</th>
+          <td>extract(image, form, sections=[])</td>
+          <td>与えたenumだけの判定を要求。選択値・全候補の確率・暗黙の「-」を保持。</td>
+        </tr>
+        <tr>
+          <th scope="row">OCR</th>
+          <td>sections=["text"], fields=["bbox","score"]</td>
+          <td>認識文字列と枠・score。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      bboxは公式の[x1,y1,x2,y2]の0〜1000座標を、EXIF補正済みRGB画像の幅・高さへ変換する。物体は赤、文字は青のoverlayを保存する。正規化結果のraw_resultにSDKが返した全結果を保持し、LLM向けの別JSONからmaskとreasoningを除外する。認識観測と生成された推論文を混同しない。
+    </p>
+    <p>
+      SDKのenumは必ず一つを返す契約ではない。実機でvalue:nullとprobabilitiesの「-」を確認した。nullをunknownへ勝手に変換せず、アプリが与えたunknown候補と区別する。スコアは正解率ではなく、ラベル付きの正解・不正解を別集計する。
+    </p>
+    <p>
+      動画はOpenCVの取得スレッドが一つの最新フレームだけを置き換え、推論側へキューを積まない。入力動画は本来のFPSで読み進め、処理頻度・遅延・実FPS・スキップ枚数を表示・保存する。多数決、しきい値、確認回数と継続時間によるヒステリシスを、生の判定とは別に保存する。
+    </p>
+  </section>
+  <section id="measurement">
+    <h2>測定の読み方</h2>
+    <p>
+      ウォームアップ後に反復し、平均・p50・p95・p99、実処理FPS、process CPU、RSSを保存する。CPU
+      100%は論理CPU一つ分。RSSは50ms間隔のサンプリング最大値であり、一瞬の厳密なメモリピークとは限らない。
+    </p>
+    <p>
+      native_msは公式のcactus_describe呼び出し全体で、内部前処理・ニューラル計算・出力デコード・JSON生成を含む。sdk_msはさらにRGB変換とJSONパースを含む。e2e_msはファイルからの画像読込、EXIF補正、任意の縮小、SDK、正規化、JSONファイル書込みを含む。ファイル書込みはOSキャッシュ経由でfsyncはしない。純粋なニューラル推論時間はSDKに公開されていないため未測定とする。
+    </p>
+    <p>
+      API比較はPNGエンコード、Base64化、HTTP、待ち行列、推論、全応答受信までを計測する。初回の必要時起動を別記し、同じ画素の画像を両者へ渡す。Mirage単体の速度と文章まで完成させたMirage＋LLMの速度を別に示す。
+    </p>
+  </section>
+  <section id="images">
+    <h2>保存済み画像で確認した実例</h2>
+    <p>
+      最初の机・修理作業の2枚は過去の検証用合成画像であり、実写の一般精度を代表しない。続くdatasetは保存済みの写真8枚とこの2枚。入力画像のhash、目視した粗いsceneラベル、由来をmanifestへ記録した。顔の人物同定は評価しない。
+    </p>
+    <table>
+      <caption>
+        最初の1536×1024画像による未ウォームアップの観察
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">画像</th>
+          <th scope="col">Mirage Full</th>
+          <th scope="col">既存VLMの確認</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">desk-spill</th>
+          <td>
+            1002.62ms。laptop、mug、plant、handを検出。スマホと拭く布・液体の意味を見落とし、mouse、hand
+            holding mugを誤って出力。
+          </td>
+          <td>
+            LFM3-VL-2Bは布で液体を拭く手、PC、smartphone、2つのmugを記述。最初の全応答11.161秒は必要時起動等を含む。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">repair-workbench</th>
+          <td>
+            996.97ms。2人は検出できたが、ドライバーをtoy
+            gunと誤認。OCRはSN:A1058と誤文字列のみ。CAUTIONと電源を切るを取得できなかった。
+          </td>
+          <td>
+            後続の同一質問では、ドライバーで車を修理する人と説明書を持つ人を区別し、CAUTION、SN:
+            A1058を記述した。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      activityがworking/eating/sleeping/absent/unknownの5択では両画像ともnull。修理画像のworking確率0.46707と「-」0.46726はほぼ同じ。一方working/eating/unknownの3択ではworkingを0.81496で選んだ。選択肢数だけでなく候補内容も同時に変わるので、速度・正解率の差を候補数の純粋な因果効果とは断定しない。
+    </p>
+  </section>
+  <section id="existing-path">
+    <h2>既存経路との境界</h2>
+    <p>
+      参照したEumenes checkoutはmainでorigin/mainより49
+      commits遅れていたため、現在配備されたEumenesそのものとは扱わない。画像保存・EXIF補正、chat-requestのimage_url化、物体認識のannotation受渡しをsource上で確認した。EumenesやSAAAの変更・起動・データコピーは行っていない。
+    </p>
+    <p>
+      LARMのlive catalogと配備設定から、profile lfm3-vl-2b → route llm-lfm3-vl → runtime lfm3-vl →
+      llama-swapのCPU LFM3-VL-2Bを確認。公開model lfm3-vl-2bの既存Chat Completions
+      APIを再利用した。visual-perception
+      profileのdescription-only経路も同じ重みだが、今回はChat経路の実測である。別の常駐Ornithが動いていても、そのprocessをLFM3の代わりに比較していない。
+    </p>
+    <p>
+      Aは画像を直接読む既存VLM。BはMirageのcompact
+      JSONを同じモデルへテキストだけで渡す。CはMirageのDecisionが保留・unknown・低確率の場合にだけ同じ画像をVLMへ送る。細部への質問は確率にかかわらずVLMへ回す候補とする。Bで誤った観測をLLMが流暢に説明しても正解として数えない。
+    </p>
+    <p>
+      外部Lunan
+      APIの実行可能なインターフェースと利用権は確認できていないため未測定。料金は推定せず、local
+      API呼び出し回数とAPI
+      cost未測定を区別する。本PoCは本番service登録、API契約、Profile選択、lifecycle
+      policyを変更しないため、canonical能力一覧への新規Provider追加も行わない。
+    </p>
+  </section>
+  <section id="run">
+    <h2>起動・再実行</h2>
+    <pre><code>uv venv --python 3.12 /srv/ai/experiments/mirage-poc/venv
+uv pip install --python /srv/ai/experiments/mirage-poc/venv/bin/python -r benchmarks/vision/mirage/requirements.lock
+/srv/ai/experiments/mirage-poc/venv/bin/python benchmarks/vision/mirage/poc.py provision
+/srv/ai/experiments/mirage-poc/venv/bin/python benchmarks/vision/mirage/poc.py image /path/to/image.jpg --output /srv/ai/experiments/mirage-poc/example
+/srv/ai/experiments/mirage-poc/venv/bin/python benchmarks/vision/mirage/poc.py benchmark /path/to/image.jpg --threads 4 --sizes 0 --iterations 100 --output /srv/ai/experiments/mirage-poc/benchmark
+/srv/ai/experiments/mirage-poc/venv/bin/python benchmarks/vision/mirage/poc.py evaluate --manifest /srv/ai/experiments/mirage-poc/dataset/manifest.json --output /srv/ai/experiments/mirage-poc/evaluation
+/srv/ai/experiments/mirage-poc/venv/bin/python benchmarks/vision/mirage/poc.py stream /path/to/video.mp4 --hz 5 --duration 30 --output /srv/ai/experiments/mirage-poc/video
+/srv/ai/experiments/mirage-poc/venv/bin/python benchmarks/vision/mirage/poc.py stream 0 --hz 5 --output /srv/ai/experiments/mirage-poc/camera
+PYTHONDONTWRITEBYTECODE=1 /srv/ai/experiments/mirage-poc/venv/bin/python -m unittest discover -s benchmarks/vision/mirage -p 'test_*.py'</code></pre>
+    <p>
+      provisionだけが初回取得を許可する。別環境ではglobalの--workで格納先を選ぶ。compareは既存catalogで確認した公開model、既存endpoint、credentialの環境変数名を明示する。credentialの値は出力・保存しない。GUI表示は--displayを使う場合だけGUI対応OpenCVが必要で、今回のheadless環境では画像とJSONへ保存する。
+    </p>
+  </section>
+  <section id="benchmark-results">
+    <h2>CPU速度の実測：各100回</h2>
+    <p>
+      入力はrepair-workbench.png、1536×1024、公式set_threads(4)。各モード3回のウォームアップ後に100回を逐次実行した。既存サービスを止めずに測定している。以下のnativeは純粋なニューラル計算ではなく公式C
+      API全体の時間である。
+    </p>
+    <table>
+      <caption>
+        時間はms。E2Eは画像ファイル読込からJSON保存まで。CPUは1論理CPU=100%。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">モード</th>
+          <th scope="col">native p50 / p95</th>
+          <th scope="col">E2E 平均 / p50 / p95 / p99</th>
+          <th scope="col">実FPS</th>
+          <th scope="col">CPU % / RSS MiB</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">full</th>
+          <td>1023.99 / 1828.20</td>
+          <td>1238.63 / 1074.68 / 1908.36 / 2085.62</td>
+          <td>0.807</td>
+          <td>362.6 / 200.7</td>
+        </tr>
+        <tr>
+          <th scope="row">lite</th>
+          <td>913.75 / 1165.97</td>
+          <td>994.01 / 961.19 / 1212.01 / 1342.10</td>
+          <td>1.006</td>
+          <td>374.2 / 201.9</td>
+        </tr>
+        <tr>
+          <th scope="row">decision3</th>
+          <td>828.84 / 1244.80</td>
+          <td>954.41 / 876.45 / 1287.75 / 1363.32</td>
+          <td>1.048</td>
+          <td>356.8 / 202.9</td>
+        </tr>
+        <tr>
+          <th scope="row">decision5</th>
+          <td>820.36 / 1051.76</td>
+          <td>894.44 / 865.53 / 1090.41 / 1270.04</td>
+          <td>1.118</td>
+          <td>371.1 / 202.9</td>
+        </tr>
+        <tr>
+          <th scope="row">decision10</th>
+          <td>827.28 / 986.46</td>
+          <td>902.62 / 873.90 / 1031.86 / 1352.82</td>
+          <td>1.108</td>
+          <td>371.6 / 203.1</td>
+        </tr>
+        <tr>
+          <th scope="row">ocr</th>
+          <td>909.92 / 947.02</td>
+          <td>960.89 / 957.22 / 991.94 / 1052.14</td>
+          <td>1.041</td>
+          <td>381.3 / 202.2</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      この画像の5択DecisionはFullよりnative中央値で約20%短い。実FPSは約1.12にとどまり、最低5fpsという目標は未達だった。モデル自体が約22MBでも、測定したprocess
+      RSSは約200〜203MiBである。各100回は同一画像の速度反復であり、600枚の独立した精度試験ではない。
+    </p>
+    <p>
+      全600回はSDK呼び出しとJSON保存に成功した。ただし、これとは別の画像では不正JSONが発生しており、600回成功を一般の画像への信頼性保証に使わない。measurement-source-v1に、この主要測定で使用したソースのsnapshotを保持している。
+    </p>
+  </section>
+  <section id="comparison-results">
+    <h2>同一画像による既存VLMとの比較</h2>
+    <p>
+      主比較は各画像を長辺1024px以下へ縮小し、同じRGB画素を両方式へ渡した。Aは公開model
+      lfm3-vl-2bのChat Completions経路を使用。temperature=0、最大192
+      tokens、cache_prompt=false、同じ質問を使用した。10カテゴリ分類はすべての画像で正解候補を含む。caption生成と短い分類回答は処理内容が異なるので別行に示す。
+    </p>
+    <table>
+      <caption>
+        写真8枚＋合成画像2枚の探索試験。API経路のp95は少数例と待ち時間の影響を受ける。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">経路</th>
+          <th scope="col">分類結果</th>
+          <th scope="col">p50 / p95 ms</th>
+          <th scope="col">API試行</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Mirage 10択scene分類</th>
+          <td>1/10正解、2/10誤った候補、7/10はnull</td>
+          <td>886.83 / 1246.40</td>
+          <td>外部API 0</td>
+        </tr>
+        <tr>
+          <th scope="row">A：既存VLMの同じ10択</th>
+          <td>7/10正解、3/10はunknown</td>
+          <td>4792.97 / 7617.44</td>
+          <td>10</td>
+        </tr>
+        <tr>
+          <th scope="row">C：低確率・保留時にVLMへ</th>
+          <td>7/10正解。しきい値0.7では全10枚でfallbackした。</td>
+          <td>5419.97 / 10488.45</td>
+          <td>10。削減0件。</td>
+        </tr>
+        <tr>
+          <th scope="row">A：既存VLMの全体説明</th>
+          <td>応答9/10。そのうち室内写真1枚は説明拒否。別の1枚はHTTP 503。</td>
+          <td>5598.79 / 40007.48（完了した9件）</td>
+          <td>10（失敗1を含む）</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      MirageのFullは主比較10枚中3枚でJSONDecodeErrorになった。原応答にはscore:-nanというJSONとして不正な数値があり、coffee_sign、chess、busで確認した。SDKやモデルを書き換えて成功扱いにはしていない。原文字列と画像hashを保存した。明示されたunknownラベルと内部の「-」によるnullは別に集計する。
+    </p>
+    <p>
+      既存VLMのparasolの説明は62.68秒だったが、応答内のprompt_ms＋predicted_msは2.51秒だった。API経路の待ちなどを含む実測であり、62.68秒をモデル単独の計算時間とは扱わない。この差の原因は今回確定していない。p95を専有ホストの安定したモデル性能として読むべきではない。
+    </p>
+    <p>
+      既存VLM processのRSS観測最大は4321.0MiB、CPUは0.5秒サンプルの平均304.5%、p95
+      800.8%。この平均はAPI間の待ちも含む。GPUのホスト利用率は観測中100%で、両比較方式はCPU設定であるため、そのGPU負荷を本PoCの推論へ帰属させない。
+    </p>
+    <p>
+      対応画像のJSONとテキスト回答はcomparison-1024配下に保存。初期のB経路ではregionsに含まれる人物がLLM入力から落ちる問題を見つけ、adapterでobjectsとregionsの両方を保存するよう修正した。Bの結論は修正後の再測定を用いる。
+    </p>
+  </section>
+  <section id="scaling-results">
+    <h2>スレッドと画像サイズ</h2>
+    <p>
+      初期化後にset_threadsを変更した試行では、要求8
+      threadsでもCPU使用が約100%にとどまった。比較条件が成立しないため、その8設定の結果を除外し、benchmarkを設定ごとの別process起動へ修正した。中止した試行はthread-sweep-in-processに理由とともに保持する。
+    </p>
+    <table>
+      <caption>
+        新しいprocessで設定した5択Decision。4設定だけ100回、他は各10回の短い追加試験。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">設定threads</th>
+          <th scope="col">E2E p50 / p95 ms</th>
+          <th scope="col">実FPS</th>
+          <th scope="col">CPU %</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">1</th>
+          <td>2432.17 / 2444.63</td>
+          <td>0.411</td>
+          <td>100.3</td>
+        </tr>
+        <tr>
+          <th scope="row">4</th>
+          <td>865.53 / 1090.41</td>
+          <td>1.118</td>
+          <td>371.1</td>
+        </tr>
+        <tr>
+          <th scope="row">8</th>
+          <td>892.14 / 917.57</td>
+          <td>1.122</td>
+          <td>497.2</td>
+        </tr>
+        <tr>
+          <th scope="row">16</th>
+          <td>769.84 / 886.03</td>
+          <td>1.274</td>
+          <td>768.9</td>
+        </tr>
+        <tr>
+          <th scope="row">32</th>
+          <td>554.81 / 567.48</td>
+          <td>1.808</td>
+          <td>1806.3</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      32設定でも約1.81fpsで、最低5fpsは未達。CPU使用は約18.1論理コア分だった。CPU負担を大幅に増やしても、今回の目標を満たす速度には達していない。
+    </p>
+    <p>
+      4
+      threads、各10回の縮小条件では、5択のnative中央値は長辺256pxで807.02ms、512pxで811.73ms、1024pxで809.93ms。E2Eは857.47
+      / 865.06 /
+      868.71msだった。原本を毎回decodeした後に縮小した条件なので、サイズ別に別ファイルをdecodeする比較とは異なる。固定configのcanvas=512も確認したが、内部の各段階の時間までは公開APIで分離できない。
+    </p>
+  </section>
+  <section id="decision-accuracy">
+    <h2>Decisionの精度と変化への感度</h2>
+    <p>
+      10枚×5画像条件×3候補数に、同一条件再実行・正解候補なし・unknown追加・候補順変更・distractor変更を加え、計210回のDecisionを実行した。scene_typeの候補内の正解位置は画像ごとに分散させ、同一画像の変形では同じ候補順を維持した。
+    </p>
+    <table>
+      <caption>
+        各セルは正解数/10。候補数とdistractor内容が同時に変わるため、候補数だけの因果効果ではない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">3択</th>
+          <th scope="col">5択</th>
+          <th scope="col">10択</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">original</th>
+          <td>4/10</td>
+          <td>2/10</td>
+          <td>1/10</td>
+        </tr>
+        <tr>
+          <th scope="row">dark_0.5</th>
+          <td>5/10</td>
+          <td>2/10</td>
+          <td>1/10</td>
+        </tr>
+        <tr>
+          <th scope="row">bright_1.5</th>
+          <td>4/10</td>
+          <td>2/10</td>
+          <td>1/10</td>
+        </tr>
+        <tr>
+          <th scope="row">rotate_10deg</th>
+          <td>2/10</td>
+          <td>1/10</td>
+          <td>1/10</td>
+        </tr>
+        <tr>
+          <th scope="row">crop_10pct</th>
+          <td>5/10</td>
+          <td>4/10</td>
+          <td>1/10</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      同一画像・同一5択を2回追加した20/20で選択値が一致した。候補の並べ替えでも10/10で選択値は同じ。一方distractorを変えると3/10、10度回転と中央cropではそれぞれ3/10で5択の値が変わった。安定して同じ値を出すことと、その値が正しいことを区別する。
+    </p>
+    <p>
+      正解候補を除いた10条件は7回null、3回は誤った候補を選んだ。unknownを追加した別の10条件では、unknownを選んだ回数は0、nullは6、誤った候補は4だった。unknown文字列を足すだけで安全な保留になるとはいえない。内在するnullによる保留も完全ではない。
+    </p>
+    <p>
+      回転は画像上の幾何変換、cropは画角・背景量の代理条件であり、実カメラを違う位置へ移した比較ではない。背景だけを差し替えた統制実験、実生活のworking/eating/sleeping/absentの十分なラベル付き画像、物体単位のmAP・見落とし率、segmentation
+      IoUは未測定。少数のscene分類を一般的な活動認識精度とは扱わない。
+    </p>
+  </section>
+  <section id="text-reader-results">
+    <h2>Mirage JSONから文章化するB経路</h2>
+    <p>
+      regionsを含めた修正後に、Mirage Fullからtext
+      readerの全応答までを逐次再測定した。10枚中7枚で完了、3枚はMirageの不正JSONで停止した。完了7件のp50は5690.14ms、p95は7557.85ms。AとBの両方が完了した同一6枚では、Aの中央値5650.39msに対し、Bは6123.07msだった。異なる時刻の実行で、他の稼働負荷もあるため専有環境での速度差の証明ではない。
+    </p>
+    <p>
+      修正後も、机の画像ではスマホをcomputer
+      mouseとし、手がカップを持つという説明になった。修理作業では2人の存在を復元できても、toy
+      gunsと赤いtoy
+      carという誤認を引き継いだ。楽器の画像は自転車や屋外eventとして説明された。LLMは欠けた視覚情報を取り戻せず、誤認を自然な文章に整えてしまう。
+    </p>
+    <p>
+      正式主比較のAPI試行はA説明10、A分類10、旧B 7、C
+      10。regions補正後のB再測定は7。別途、初期探索と最初のsmokeを実施しており、それぞれのJSONを残している。外部Lunanへの課金API呼び出しは実施しておらず、電力・金銭コストは未測定である。
+    </p>
+  </section>
+  <section id="video-results">
+    <h2>動画と時間的な安定化</h2>
+    <p>
+      保存済みbus-29s.mp4で30.26秒間に27枚を認識し、実FPSは0.892、Decisionのp50 / p95は837.88 /
+      1063.05ms、process CPU
+      388.1%、RSS観測最大294.7MiBだった。古い263フレームを読み飛ばし、処理待ちキューは一つの最新フレームだけに保った。FullのJSON失敗5回も記録し、Decisionの連続処理を継続できた。
+    </p>
+    <p>
+      さらにbus→dogs→repair→busを各6秒、明るさを変えながら切り替える制御動画を作り、28枚を処理した。これは静止画を保持する制御刺激であり、実カメラの活動認識データではない。実FPSは1.116だった。
+    </p>
+    <table>
+      <caption>
+        制御動画の入力フレームに対する判定。保留は正解にも誤った選択にも含めない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">方式</th>
+          <th scope="col">正解 / 誤った選択 / 保留</th>
+          <th scope="col">出力の変化回数</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">生の判定</th>
+          <td>19 / 9 / 0</td>
+          <td>11</td>
+        </tr>
+        <tr>
+          <th scope="row">直近5回多数決</th>
+          <td>15 / 10 / 3</td>
+          <td>8</td>
+        </tr>
+        <tr>
+          <th scope="row">確率0.7しきい値</th>
+          <td>7 / 0 / 21</td>
+          <td>2</td>
+        </tr>
+        <tr>
+          <th scope="row">しきい値＋3回確認・0.6秒継続</th>
+          <td>5 / 2 / 21</td>
+          <td>2</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      多数決は変化回数を減らしたが、正解数は改善しなかった。18秒のbusへの切替は、生の判定が2.15秒後、多数決が3.80秒後に正しく応答した。しきい値方式は誤った選択を抑えた代わりに21/28が保留だった。ヒステリシスはrepairへの切替から確定まで3.10秒かかり、切替後に以前の状態を誤って保持する例もあった。処理完了時点の真値と比較した正解数も別JSONへ保存している。
+    </p>
+    <p>
+      このホストには利用可能な/dev/videoデバイスがなく、物理USBカメラとGUIウィンドウは未実行。streamのカメラ指定・画面表示は実装済みで、headlessではlatest-status.jpgとframes.jsonlに表示内容を保存する。
+    </p>
+  </section>
+  <section id="assessment">
+    <h2>採用評価と残る条件</h2>
+    <p>
+      <strong>Eumenesの既存VLMを置き換える用途は、現時点では見送り。</strong>
+      この試験では既存LFM3-VL-2Bの方が場面と人物の行動を捉え、10カテゴリ分類も優れていた。Mirageの省メモリ、構造化出力、短いDecision時間は確認できたが、最低5fps、十分な正解率、不正JSONを返さない出力の信頼性を満たしていない。
+    </p>
+    <p>
+      現在のEumenes / Lunan /
+      VLMの入力経路は維持する。将来再評価して限定採用する場合の最小案は、画像正規化後に独立したMirage処理を一度挟み、観測だけをannotationとして付ける構成。bboxの座標系・画像寸法・raw参照・観測時刻を保持し、maskとreasoningは既定でLLMへ渡さない。質問が細部、文字、人物の行動などに及ぶ場合は、高い数値でも元画像を既存VLMへ渡す。今回のしきい値だけで代替の採否を決めない。
+    </p>
+    <p>
+      採用に進む条件は、公式SDK /
+      engineの不正JSON解消、実利用を代表する独立した正解ラベル付きデータによる再評価、必要な頻度とCPU共存負荷の達成である。既存VLMにも説明拒否とAPIエラーがあったため、こちらを無条件に正確なteacherとは扱わない。
+    </p>
+    <p>
+      実装・実行済みは、モデル初期化、静止画認識、各Decision、6モード100回、追加スレッド・解像度、210回精度条件、動画・平滑化、既存VLM比較、原応答保存・overlay・正規化。実行失敗は特定画像のFull/OCRの不正JSONと既存APIの1件の503など、各JSONで識別する。未実行・未測定は物理カメラ、GUI、AMD
+      GPU / ROCm / NPU推論、外部Lunan API、十分な実生活ラベルと物体・mask指標である。
+    </p>
+    <p>
+      推論時のネットワーク追跡smokeでは、インターネットへのsocket接続を観測しなかった。LFM3の実モデルとprojectorも配備定義のSHA-256に一致し、最終healthのrelease
+      / config revisionは開始時と同一だった。
+    </p>
+  </section>
+  <section id="evidence">
+    <h2>成果物と確認した公式資料</h2>
+    <p>
+      検証はPython単体試験12件、実モデルsmoke、設定ごとの新しいprocess起動、依存関係整合性、source-only検査、Spec
+      HTMLのlint・catalog検査を実施。LARMの全体checkは本PoCの検証結果として実行したとは主張しない。
+    </p>
+    <p>
+      結果閲覧用HTMLはrepository外の<code>/srv/ai/experiments/mirage-poc/report/index.html</code>。主速度結果はbenchmark-original/benchmark.jsonとsamples.csv、最終比較はcomparison-1024/comparison-final.jsonとsummary-final.json、精度はevaluation/decisions.json、動画はvideo-busとvideo-transitionsにある。原画像はdataset、失敗した原文字列は対応するinvalid-engine-output.txt、ネットワークsmokeはoffline-network.traceに保存した。
+    </p>
+    <ul>
+      <li>公式Mirage紹介とAPI例：<code>https://cactuscompute.com/blog/mirage</code></li>
+      <li>公式Python仕様：<code>https://www.cactuscompute.com/blog/needle-python-docs</code></li>
+      <li>公式platform資料：<code>https://www.cactuscompute.com/blog/needle-supported-devices</code></li>
+      <li>
+        確認したSDK
+        source：<code>https://github.com/cactus-compute/cactus</code>、agent/mirage.py、agent/runtime.py、agent/fetch.py。
+      </li>
+      <li>モデルcardとconfig：<code>https://huggingface.co/Cactus-Compute/mirage</code>の固定revision。</li>
+    </ul>
+  </section>
+  <section id="targeted-ocr">
+    <h2>OCRを明示した追加比較</h2>
+    <p>
+      全体説明への文字取得要求に加え、同じ画像で文字の転記を明示した質問を既存VLMへ送った。Mirage側は公式のtext-only
+      describeを使用。Mirage Fullそのものは自由質問への回答APIではなく、A/Bの同じ自由質問はVLMとtext
+      readerへ渡す点を区別する。
+    </p>
+    <table>
+      <caption>
+        長辺1024px以下、追加の単発試験。遅延はp50やp95ではない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">画像</th>
+          <th scope="col">LFM3-VL-2B</th>
+          <th scope="col">Mirage OCR</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">repair-workbench</th>
+          <td>6618.60ms。CAUTIONと「電源を切る」を正しく取得。SN: A1058は見落とした。</td>
+          <td>
+            929.61ms。SN: A1058を取得し、他は「 t」という誤文字列。CAUTIONと日本語を見落とした。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">coffee_sign</th>
+          <td>
+            3725.92ms。REAL COFFEE、&amp;、Tea Café、10 METERS、AHEAD、TURN RIGHT、IN、SMALL
+            ALLEYの文字内容を取得。改行は一行へまとめられた。
+          </td>
+          <td>1003.84msでJSONDecodeError。原出力のscore:-nanによりSDKで取得できなかった。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      VLMもすべての文字を読めるわけではなく、製造番号ではMirageだけが正しかった。特定2画像の結果であり、一般的な日本語OCR正解率やCERは算出していない。追加API試行は2件、結果はtargeted-ocr.jsonに保持する。
+    </p>
+  </section>
+</article>

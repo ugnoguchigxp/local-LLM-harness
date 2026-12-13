@@ -1,5 +1,3 @@
-# Source/release identities used to reconstruct binaries under /srv/ai/apps.
-# No artifact from these projects is vendored into this repository.
 sources:
   unlimited-svg-engine:
     repository: https://github.com/ggml-org/llama.cpp.git
@@ -21,18 +19,6 @@ sources:
     patch: deploy/local-node/patches/llama-lfm3-vl-token-count-19cce69-experimental.patch
     patchSha256: e765864f450bf56ff72935a3eec15670825a16bf5806b93647905ef3eb82f0f8
     prepareScript: deploy/local-node/scripts/prepare-lfm3-vl-engine.sh
-  lfm25-engine:
-    repository: https://github.com/ggml-org/llama.cpp.git
-    revision: d05706b4f32a545814856e98ca518292585443b9
-    path: /srv/ai/apps/lfm25-engine-source
-    runtimePath: /srv/ai/apps/larm-lfm25-engine-d05706b
-    builds:
-      - directory: build-larm-vulkan
-        cmake:
-          - -DGGML_VULKAN=ON
-          - -DCMAKE_BUILD_TYPE=Release
-          - -DLLAMA_CURL=OFF
-
   ruri-system-one:
     repository: https://huggingface.co/cl-nagoya/ruri-v3-30m
     revision: 24899e5de370b56d179604a007c0d727bf144504
@@ -43,7 +29,6 @@ sources:
     headRevision: synthetic-v1-c100-A-9d382201d67e
     calibrationRevision: synthetic-v1-A-e768c18981af
     assetManifestSha256: 121aa557b2c878204c575f2ce08499a20e6d021361de3d3edf00ccfc2eda1a48
-
   laya-system-one:
     repository: https://github.com/NandhaKishorM/laya.git
     revision: 55cf4c4ebb4ebe31b2550e8bdf3bd21b99753851
@@ -51,14 +36,12 @@ sources:
     path: /srv/ai/apps/laya-system-one
     python: "3.13"
     wheelSha256: 6039e802fa5effb8dd492061cd7ad39a43087beadc4a4fa4a649614e77eb83d4
-
   local-llm:
     repository: https://github.com/ugnoguchigxp/local-llm.git
     revision: d2f40a755fdda85c87274b0724a62de7250d8526
     path: /srv/ai/apps/local-llm
     package: embedding
     modelManifest: models/manifests/multilingual-e5-small-onnx-qint8.json
-
   llama-cpp:
     repository: https://github.com/ggml-org/llama.cpp.git
     revision: cb300598d5f90189cb69d2702f4930aaf99d32a2
@@ -73,35 +56,19 @@ sources:
         cmake:
           - -DGGML_VULKAN=ON
           - -DCMAKE_BUILD_TYPE=Release
-
-  llama-cpp-lfm3:
-    repository: https://github.com/ggml-org/llama.cpp.git
-    revision: d05706b4f32a545814856e98ca518292585443b9
-    path: /srv/ai/apps/llama-lfm3-benchmark
-    builds:
-      - directory: build-vulkan
-        cmake:
-          - -DGGML_VULKAN=ON
-          - -DCMAKE_BUILD_TYPE=Release
-          - -DLLAMA_BUILD_TESTS=OFF
-          - -DLLAMA_BUILD_EXAMPLES=ON
-
   q38rocm:
     repository: https://github.com/julianmb/q38rocm.git
     revision: 2301c54b387a25d5b39c4381b41856a4e336c7af
     path: /srv/ai/apps/q38rocm
-
   llama-swap:
     repository: https://github.com/mostlygeek/llama-swap.git
     version: v251
     path: /srv/ai/apps/llama-swap
-
   qwen3-tts-openai-fastapi:
     repository: https://github.com/dingausmwald/Qwen3-TTS-Openai-Fastapi.git
     revision: eb14f6e6a50445cf442979abb9203ff0d5042c43
     path: /srv/ai/apps/Qwen3-TTS-Openai-Fastapi
     patch: apps/qwen-tts/rocm-gfx1151.patch
-
   whisper-cpp:
     repository: https://github.com/ggml-org/whisper.cpp.git
     revision: eacbd8234c6654cdbf2c377f72b2106875479bdc
@@ -112,7 +79,6 @@ sources:
           - -DGGML_HIP=ON
           - -DAMDGPU_TARGETS=gfx1151
           - -DCMAKE_BUILD_TYPE=Release
-
   reazonspeech-espnet-v2:
     repository: https://github.com/reazon-research/ReazonSpeech.git
     revision: 2d4d4762e7ee294ac8e47a177ac2e9b0e8d0d43f
@@ -120,12 +86,10 @@ sources:
     package: pkg/espnet-asr
     python: "3.11"
     torch: 2.11.0+rocm7.13.0
-
   voicevox-core:
     repository: https://github.com/VOICEVOX/voicevox_core.git
     version: 0.17.0
     path: /srv/ai/apps/voicevox-core-0.17.0
-
   voicevox-vvm:
     repository: https://github.com/VOICEVOX/voicevox_vvm.git
     version: 0.16.4
@@ -138,7 +102,6 @@ sources:
       sha256: 917e592cae92a02fb7668bd9e168df4e39c8ab2f5302c2be71906c70ec4e2df2
       terms: https://github.com/VOICEVOX/voicevox_vvm/blob/0.16.4/README.md
       acceptance: operator-required
-
   voicevox-vvm-masculine:
     repository: https://github.com/VOICEVOX/voicevox_vvm.git
     version: 0.16.4
@@ -163,21 +126,20 @@ sources:
     maxAudioSeconds: 12
     decoderContextTokens: 512
     threads: 16
-
   d1-system-one:
-    repository: https://huggingface.co/LiquidAI/d1-2B
-    revision: 97c57047d5852d77e02dfac211f8768aff77a8b2
-    path: /srv/ai/apps/d1-system-one-v2
+    repository: https://huggingface.co/LiquidAI/d1-3B
+    revision: 051bcc464b01b9f92942b364d9586b0ef5912432
+    path: /srv/ai/apps/d1-system-one
     python: "3.11"
     torch: 2.11.0+rocm7.13.0
     torchIndex: https://repo.amd.com/rocm/whl/gfx1151/
-    transformers: 5.20.2
+    transformers: 5.17.0
     device: gfx1151
     compile: false
     treeAttention: explicit-fp32-rocm
     aotritonExperimental: true
-    requirementsSha256: 6192ea0f746a33aa93d7e18698774893ba6b7b228436c12854d4c508afa11e61
-    assetManifestSha256: 6d0644ef69342141aac48cec16cc5d776445e3155a9749e3e7183aa2cd4fdcdc
+    requirementsSha256: 155362e86c80ab1ffe20f3912c98cae060024dea94ff0978cf5236a59e2eb4f4
+    assetManifestSha256: 1d5cf6efa5b5f46fa8fbafc4dc120f624b76bae778aa4ac468a948e8a7704f77
   lfm-retention-engine:
     repository: https://github.com/ggml-org/llama.cpp.git
     revision: d05706b4f32a545814856e98ca518292585443b9
@@ -195,44 +157,6 @@ sources:
           - -DGGML_VULKAN=ON
           - -DCMAKE_BUILD_TYPE=Release
           - -DLLAMA_BUILD_UI=OFF
-  ornith-prompt-retention-engine:
-    repository: https://github.com/charlie12345/ROCmFPX.git
-    revision: 0fc9568e07ccc8553010864cb8db1957e629cbfa
-    path: /srv/ai/apps/q38rocm/engine/src
-    runtimePath: /srv/ai/apps/larm-chat-input-engine-20261024-retention-v2
-    protocol: larm-prompt-cache.v1
-    executableSha256: c994e85f69f265c2e2260076f1a69240fd44c3318b3e7b20adf494408a39d937
-    patch: deploy/local-node/patches/llama-prompt-retention-v1.patch
-    patchSha256: dd170355a9e20ad44f0b2ddbfcedc58bf2414feec6516024c2326ba2dcefc9a8
-    buildScript: deploy/local-node/scripts/prepare-prompt-retention-engine.py
-  ornith-instruction-template:
-    path: /srv/ai/apps/larm-instruction-template-20261024-v1/chat-template.jinja
-    sha256: d5bd31a440a54192ae32eb65a4dbb96a1b401dc353a7a76585f0f634170e8edc
-    sourceTemplateSha256: f55f52930aa8bf44ab5cb85f99370fcc3c56e9a85640b812086d5330bce5d86b
-    prepareScript: deploy/local-node/scripts/prepare-instruction-template.ts
-
-  qwen38-rocmfp4-engine:
-    repository: https://github.com/ROCmFPX/ROCmFPX.git
-    revision: 120141f1f9da0a82bb109135c82cd173107fac25
-    path: /srv/ai/apps/qwen38-rocmfp4-engine-source
-    runtimePath: /srv/ai/apps/larm-qwen38-rocmfp4-engine-120141f-v1
-    builds:
-      - directory: build-larm-vulkan
-        cmake:
-          - -DGGML_VULKAN=ON
-          - -DCMAKE_BUILD_TYPE=Release
-          - -DLLAMA_CURL=OFF
-          - -DLLAMA_BUILD_TESTS=OFF
-          - -DLLAMA_BUILD_WEBUI=OFF
-
-  qwen38-rocmfp4-retention-engine:
-    repository: https://github.com/ROCmFPX/ROCmFPX.git
-    revision: 120141f1f9da0a82bb109135c82cd173107fac25
-    path: /srv/ai/apps/qwen38-rocmfp4-retention-source-120141f
-    runtimePath: /srv/ai/apps/larm-qwen38-retention-120141f-v2
-    prepareScript: deploy/local-node/scripts/prepare-qwen38-retention-engine.py
-    patch: deploy/local-node/patches/llama-prompt-retention-rocmfpx-120141f-v1.patch
-    patchSha256: d377f9848bdc7fa2b9505ef8198484b29e4ea00855cddafd18036b9268ca0186
 
   qwen38-rocmfp4-mtp-engine:
     repository: https://github.com/ROCmFPX/ROCmFPX.git
@@ -242,3 +166,13 @@ sources:
     prepareScript: deploy/local-node/scripts/prepare-qwen38-mtp-engine.py
     patch: deploy/local-node/patches/llama-prompt-retention-rocmfpx-120141f-mtp-v1.patch
     patchSha256: d84ce56cb258e9816fbaf3cfaa26ba2d307c493b88d3e351afec1a9d61f1de50
+  router-system-one:
+    repository: https://huggingface.co/hotchpotch/japanese-reranker-xsmall-v2
+    revision: de99fd2f16c7b5df1df1bcc1d9ad2c16d88ce93a
+    path: /srv/ai/apps/router-system-one
+    python: "3.13"
+    runtime: onnxruntime-1.30.0-cpu
+    requirementsSha256: 8c640529c1d0db08b1a5e7f83859d123348c4dfbbb125dd53571225d183281e3
+    assetManifestSha256: 86fcbe3bc8adbc9bc8b216338323ae7d617e5f57005ec6fa6111c2103a2b5119
+    headRevision: xsmall-v2-de99fd2-int8-vnni
+    calibrationRevision: unfitted-temperature-1-v1

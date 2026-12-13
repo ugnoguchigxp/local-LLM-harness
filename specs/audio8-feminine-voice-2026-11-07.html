@@ -1,0 +1,147 @@
+<article lang="ja">
+  <h1>Audio8の追加女性声とeumenesの声選択</h1>
+  <p>
+    2026年11月7日。百瀬ひよりを使う場面向けに、透明感と柔らかな息、落ち着いた響きを持つ女性声を明示選択できるようにする。既定の執事声と、承認済みのAudio8高速化を維持する。
+  </p>
+  <section id="selection">
+    <h2>要求と選択単位</h2>
+    <p>
+      利用者は早見沙織さんを声質の目安として指定し、eumenesでは会話モデルを変えずに「声」の選択欄へ追加する方式を選んだ。VoiceDesignで説明から合成した参照をAudio8へ符号化する。実在人物の録音は使用していない。特定人物への類似度は機械検査の合格条件とせず、Audio8で生成した試聴によって判断する。
+    </p>
+    <p>
+      Agent ProfileはProvider群とrouteを選び、voiceは同じTTS
+      Providerに渡す話者選択である。既存のeumenesはLARMの声一覧から選択欄を作り、選んだIDを読み上げ要求に渡す。別のLLM
+      Profileや追加の常駐モデルを作らない。Live2Dのモデルに応じた自動切替は今回の要求に含めない。
+    </p>
+  </section>
+  <section id="voice-design">
+    <h2>音声の設計と準備</h2>
+    <p>
+      参照作成はQwen3-TTS 12Hz 1.7B VoiceDesign、revision
+      <code>5ecdb67327fd37bb2e042aab12ff7391903235d3</code
+      >を一時的に利用する。主モデルはGPU、codecは検証済みのCPU経路で処理し、参照生成後に終了する。常用の合成はAudio8
+      TTS Realistic 0.6B、revision <code>1e857568bfd4f02931aca3988ee773a44d2d26d3</code>を引き続き使う。
+    </p>
+    <p>
+      最初のA・Bは声質の修正を求められたため採用しなかった。天気についての普通の会話でC・Dを再試聴し、Cを基準に話速を調整した。利用者はCの音程を変えない1.35倍のテンポを選んだ。参照音声、参照文、指示、seed、codesのchecksum、試聴音声と計測値は外部の結果directoryへ保存する。
+    </p>
+    <p>
+      公開IDは <code>audio8-ja-feminine-clear-v1</code>、表示名は「Audio8
+      女性（透明感・1.35倍速）」。女性声は
+      <code>feminine-clear-speed135-v1</code
+      >でテンポ1.35倍と音量調整だけを行い、胸のEQを適用しない。省略時の既定IDは
+      <code>audio8-ja-butler-v1</code>のままとする。既存2声も保持する。
+    </p>
+    <p>
+      声一覧の <code>voice_presentation</code>は女性声を
+      <code>feminine</code>、設計済みの執事を
+      <code>masculine</code>として返す。従来2声の未指定値は
+      <code>unspecified</code
+      >のままとする。eumenesが英語音声を組み合わせる際にも、この既存のメタデータ契約を使える。
+    </p>
+    <p>
+      準備スクリプトに反復可能な
+      <code>--reference-bank</code
+      >を追加し、参照文・モデルrevision・ファイル名・長さ・SHA-256・整数codesの範囲を検証してから全資産を書き込む。異なる資産の上書きを拒否し、旧bankを残してrollbackを可能にする。生成media・codes・weightをソースrepositoryへ入れない。
+    </p>
+  </section>
+  <section id="verification">
+    <h2>検証と配備の状態</h2>
+    <p>
+      2026年11月7日6時9分ごろ（日本時間）に配備と実Connection検証を完了した。配備用source
+      revisionと稼働releaseは
+      <code>a5635951958f98afb871604aa25f8aeab6227bdd</code>、稼働bankはv4。catalog revisionは
+      <code>73bfa004e4f37de8a989a756b5464a99b3d8143f13d907fb6e9364a2de74debf</code>。
+    </p>
+    <p>
+      新しいbankは <code>/srv/ai/models/Edge0/audio8-ja-voices-v4</code>。女性参照codesは10×195、15,728
+      bytes、SHA-256
+      <code>136ce1cb097e08014fbcd791fdff72531340f11b6a6b4d63b07a37ff096d42d9</code
+      >。参照文は「今日はよく晴れていますね。風も穏やかで、少し外を歩くと気持ちよさそうです。」。採用しなかった準備bank
+      v3を上書きせず、旧v2と分けた。既存3声の参照codesは同じbytesのまま保持する。
+    </p>
+    <p>
+      天気の試聴は加工前13.560秒、1.35倍で10.049秒。APIと同じ処理で作った検証用WAVと承認済み試聴との相関は0.99999998、最大差はPCM16の2段階、正規化RMSEは0.000025。FFmpeg出力の量子化順の差による微差であり、声の音程を変更していない。生成の待ち時間と話速は別の指標として扱う。
+    </p>
+    <p>
+      CPU検査では、女性声の明示選択、WAVとPCMの一致、男性用補正の不適用、既定声の維持、声一覧のpresentation、未対応presentationの拒否を確認した。既存の参照整合性・cancel・timeout・slot回収の検査も通過した。
+    </p>
+    <p>
+      install・audit・check・coverageの通常の署名付きrelease検査をすべて通過し、release
+      controllerはdesired／observedとも対象commit、contract_verified／succeededを確認した。Audio8がbusyでないことを確認してuser
+      unitを登録し直し、v4 bankを読み込ませた。既定声、warm保持数、Profile、routeとcatalog
+      revisionは変更していない。
+    </p>
+    <table>
+      <caption>
+        実Connectionの合成受入。Profile selector contextStill、Provider subset tts、audience
+        same-host
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">検査</th>
+          <th scope="col">結果</th>
+          <th scope="col">生成時間</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">女性声のWAV</th>
+          <td>HTTP 200、24kHz mono PCM16、10.049秒。検証用WAVと全bytes一致</td>
+          <td>再起動後の初回17.133秒</td>
+        </tr>
+        <tr>
+          <th scope="row">女性声のPCM</th>
+          <td>HTTP 200、WAV内PCMと全bytes一致</td>
+          <td>準備後10.195秒</td>
+        </tr>
+        <tr>
+          <th scope="row">voice省略の執事</th>
+          <td>HTTP 200。高速化済み旧releaseの同文WAVと全bytes一致</td>
+          <td>28文字4.849秒</td>
+        </tr>
+        <tr>
+          <th scope="row">旧voice audio8-ja-01</th>
+          <td>HTTP 200。高速化済み旧releaseの同文WAVと全bytes一致</td>
+          <td>1.025秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      検証用Connectionは終了時にreleaseし、terminal status
+      releasedを確認した。credentialは保存していない。実APIの女性WAVのSHA-256は
+      <code>773481b2da1bb6cf77cadba5f39822841297d69079066020f4c67c4c36cd3b52</code>。
+    </p>
+    <p>
+      eumenesの参照checkoutは
+      <code>62e91216cf74bd232bb234438b686fecef52e89d</code>。稼働LARMのcontrol
+      originから取得した声一覧を、eumenesが使うttsVoicesSchemaで検証し、女性ID・表示名・presentationと既定IDの維持を確認した。このホストのcheckoutに保存済み設定DBと稼働サーバーはなく、利用環境の画面操作と端末音声は未確認。別環境の設定を書き換えず、eumenesサーバーを起動・停止・再起動していない。既に一覧を開いていた場合はアプリの再読み込み後に声を選択する。
+    </p>
+    <p>
+      正本Page「LARMの全体コンセプト」と「LARMのモデルとProfileの現行一覧」の日本語TTS欄、確認日、source
+      revision、稼働releaseを同期した。他能力の配置・件数・実行状態は今回再検証せず、2026年11月3日の確認日を保持した。
+    </p>
+    <p>
+      証拠は
+      <code>/srv/ai/results/larm/tts/2026-11-07-audio8-feminine-weather</code
+      >のrelease-gate.json、service-update.json、eumenes-contract-check.json、live/control-voices.json、live/speech-checks.jsonとlive/connection-cleanup.jsonに保存した。rollback時は旧release
+      <code>0d84aedf838469536f0585853b205ed7e4a164c6</code>を通常のrelease builderで再申請し、保存済みuser
+      unitとv2 bankを整合させて戻す。旧bankを新manifestで上書きしない。
+    </p>
+  </section>
+  <section id="references">
+    <h2>関連資料</h2>
+    <ul>
+      <li>
+        <a href="./audio8-tts-latency-investigation-2026-11-07.html"
+          >Audio8の高速化と実Connection検証</a
+        >
+      </li>
+      <li>
+        <a href="./audio8-voicevox-compatible-provider-plan-2026-11-01.html"
+          >Audio8の共通APIと既定の執事声</a
+        >
+      </li>
+    </ul>
+  </section>
+</article>

@@ -3,10 +3,10 @@ import { agentPrincipal, type AgentConnectionController } from "./agent-connecti
 import { secretMatcher, authenticatedBearerKinds } from "./app-auth";
 import { UsageProtectionError, type UsageCoordinator } from "./usage-coordinator";
 
-const gatewayPaths = new Set(["/v1/chat/completions", "/v1/chat/completions/input-tokens", "/v1/audio/transcriptions", "/v1/audio/speech", "/v1/embed", "/v1/images/vectorize", "/v1/systemone"]);
+const gatewayPaths = new Set(["/v1/chat/completions", "/v1/chat/completions/input-tokens", "/v1/audio/transcriptions", "/v1/audio/speech", "/v1/embed", "/v1/vision/perceive", "/v1/images/vectorize", "/v1/systemone"]);
 function inference(method: string, path: string): boolean {
   return method === "POST" && (gatewayPaths.has(path)
-    || /^\/v[12]\/(contexts|context-views|context-measurements|images\/generations|music\/generations)(?:\/|$)/.test(path));
+    || /^\/v[12]\/(contexts|context-views|context-measurements|images\/generations|music\/generations|videos\/generations|3d\/generations)(?:\/|$)/.test(path));
 }
 function guarded(method: string, path: string): boolean {
   return (method === "POST" && (path === "/prepare" || path === "/resolve")) || inference(method, path)
@@ -31,7 +31,7 @@ export function usagePolicy(usage: UsageCoordinator, token: string, connections?
       owner = connections?.verifyProviderToken(authorization.slice(7)).record.principal;
     }
     const providerHealth = /^\/v1\/agent-connections\/([^/]+)\/providers\/([^/]+)\/health$/.exec(c.req.path);
-    const audio = ["/v1/audio/transcriptions", "/v1/audio/speech", "/v1/audio/voices"].includes(c.req.path)
+    const audio = ["/v1/audio/transcriptions", "/v1/audio/speech", "/v1/audio/speech/stream", "/v1/audio/voices"].includes(c.req.path)
       || (providerHealth !== null && connections?.isIndependentAudioProvider(providerHealth[1]!, providerHealth[2]!) === true);
     const work = () => usage.run(owner, async () => {
       const isInference = inference(c.req.method, c.req.path);

@@ -1,0 +1,16 @@
+[Unit]
+Description=Expire private LARM SVG diagnostic records
+
+[Service]
+Type=oneshot
+ExecStart=@PYTHON@ -B @RELEASE@/prune_diagnostics.py
+Environment=PYTHONDONTWRITEBYTECODE=1
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/srv/ai/state/svg-diagnostics
+PrivateTmp=yes
+MemoryMax=128M
+CPUQuota=100%
+TimeoutStartSec=30
+UMask=0077

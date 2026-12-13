@@ -1,0 +1,130 @@
+<article lang="ja">
+  <h1>Mac接続不調時のLARM API健康調査</h1>
+  <p>
+    2026年12月1日22:56〜22:59 JST、gnosis上で実施した読み取り調査。
+    対象アプリは利用者回答によりEumenesと確認した。LARMの入口と制御APIは応答しており、
+    直近のEumenes名義の接続作成とチャット推論も成功している。
+    Mac上の設定URL、具体的なエラー、利用者が問題とした操作の復旧は未確認。
+  </p>
+  <section id="identity">
+    <h2>調査対象の識別</h2>
+    <dl>
+      <dt>作業ツリーの基準commit</dt>
+      <dd><code>55f3a184685500ed075a733f3ae827a9a9211f08</code>。既存の未commit変更あり。</dd>
+      <dt>稼働release</dt>
+      <dd><code>24018eb1da71e05e645e51c124264d2438463004</code></dd>
+      <dt>稼働configRevisionおよびcatalogRevision</dt>
+      <dd><code>204f78fff55ca91b147b730759545aec6464bf4ece241c53078842103b6e9b46</code></dd>
+      <dt>実効listener</dt>
+      <dd>
+        <code>http://0.0.0.0:9810</code
+        >。LANアドレスは<code>192.168.0.130</code>。
+      </dd>
+    </dl>
+    <p>
+      作業ツリー、稼働release、実効catalogは区別した。release-convergence APIではdesiredReleaseと
+      observedReleaseが一致し、stage=contract_verified、result=succeededだった。
+      この応答の更新日時は2026年11月21日であり、今回の推論受入を意味しない。
+    </p>
+  </section>
+  <section id="observations">
+    <h2>確認結果</h2>
+    <table>
+      <caption>
+        サーバー上からの確認と観測範囲
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">結果</th>
+          <th scope="col">範囲・制限</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">daemon</th>
+          <td>active、2026年11月21日16:21 JSTから稼働、NRestarts=0。</td>
+          <td>0.0.0.0:9810で待受中。</td>
+        </tr>
+        <tr>
+          <th scope="row">healthとreadiness</th>
+          <td>127.0.0.1、192.168.0.130、gnosis.localの全経路でHTTP 200。</td>
+          <td>各経路でreadyを5回追加確認し全成功。サーバー自身からのアクセス。</td>
+        </tr>
+        <tr>
+          <th scope="row">Profile discovery</th>
+          <td>v1とv2は20件、v3は27件をHTTP 200で返却。</td>
+          <td>v3のprofile=lfm2.5指定も200、1件。登録確認であり推論受入ではない。</td>
+        </tr>
+        <tr>
+          <th scope="row">認証付きAPI</th>
+          <td>OpenAPI、model一覧、activity、state、release-convergenceはHTTP 200。</td>
+          <td>既存のAPI credentialを使用し、値は出力しなかった。OpenAPIの未認証401は正常。</td>
+        </tr>
+        <tr>
+          <th scope="row">LAN通信</th>
+          <td>192.168.0.31から9810番へのESTABLISHED接続と、送受信・ACKを確認。</td>
+          <td>接続元が対象のMacアプリかは未確認。一時的なSYN-RECVも観測したが原因は未確定。</td>
+        </tr>
+        <tr>
+          <th scope="row">名前解決とfirewall</th>
+          <td>
+            gnosis.localは192.168.0.130へ解決。Avahiはactive。当日のUFWログに9810番の遮断記録なし。
+          </td>
+          <td>
+            Mac側の名前解決は未確認。sudoの対話認証が必要なため実効UFWルールは取得できなかった。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+  <section id="eumenes-live-requests">
+    <h2>Eumenes名義の直近要求</h2>
+    <p>
+      22:49 JSTにEumenes名義のEmbedding要求がHTTP 200で完了していた。 追加調査中の22:58:34〜22:58:35
+      JSTには、Eumenes名義のLLM接続作成201、claim 200、
+      GatewayのJSON終端検証と推論完了http_200、release 204が記録された。 この要求の解決経路はProfile
+      lfm2.5 → route llm-lfm25 → runtime
+      ornith15-strix-conversation。Profile名だけから別モデルの稼働が必要とは判断しない。
+    </p>
+    <p>
+      22:58:58 JSTにはEumenes名義の補助Provider接続が作成され、ASR、Embedding、System One、
+      日本語TTS、英語TTSがreadyになった。22:59 JSTの日本語TTS要求もhttp_200で完了した。
+      既存接続のhealthを照会すると、全5 Providerでready=true、acceptingRequests=trueだった。
+      このhealth照会はASR、Embedding、System Oneのsemantic probeを伴う。
+      調査側からConnection作成、claim、チャット要求、音声合成要求は送っていない。
+    </p>
+    <p>
+      上記はLARMが記録した実要求の成功であり、Mac画面の表示や問題発生時の要求との対応は未確認。
+      Eumenesの保存済み接続設定やDBは取得・変更していない。
+    </p>
+  </section>
+  <section id="monitor-failure">
+    <h2>定期監視の失敗原因</h2>
+    <p>
+      larm-http-provider-monitor.serviceは失敗していた。実効設定はLARM_HTTP_MODEL=coding-defaultだが、
+      現在のGET
+      /v1/modelsには同名モデルがない。稼働releaseのsmoke関数をGETだけ許可するfetchで実行すると、
+      health、ready、modelsがすべて200の後、model is not advertised: coding-defaultで失敗した。
+      推論要求へ到達する前の監視設定の不整合である。
+    </p>
+    <p>
+      保存済み監視状態のlastSuccessAtは2026年10月1日03:48
+      JSTで、記録releaseは現在の稼働releaseと異なる。
+      失敗回数5685を現在のreleaseの推論失敗回数として解釈しない。
+      今回は監視設定の修正、独立した推論canary、モデル起動、service再起動、配備変更を行っていない。
+      停止中のオンデマンドruntimeは、それだけで故障とは判定しない。
+    </p>
+  </section>
+  <section id="mac-follow-up">
+    <h2>Mac側で残る確認</h2>
+    <p>
+      対象アプリと同じ実行環境から次の2件を実行し、名前解決・TCP到達・HTTP応答を比較する。
+      両方200なら、そのアプリのProfile選択、接続作成、claimのHTTP statusとエラーを調べる。
+      IPだけ成功ならMac側の名前解決、両方timeoutならMac側の経路と接続元を確認する。
+      アプリ内コンテナやsandboxからの通信は、Macのターミナルでの成功と区別する。
+    </p>
+    <pre><code>curl --noproxy '*' --connect-timeout 3 --max-time 5 -i http://gnosis.local:9810/health
+curl --noproxy '*' --connect-timeout 3 --max-time 5 -i http://192.168.0.130:9810/health</code></pre>
+  </section>
+</article>

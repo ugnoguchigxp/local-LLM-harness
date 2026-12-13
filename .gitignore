@@ -31,6 +31,25 @@ models/
 *.onnx
 *.vvm
 
+# Training data, checkpoints, and local TTS outputs
+*.pt
+*.pth
+*.ckpt
+*.sft
+*.npz
+*.npy
+*.parquet
+*.arrow
+*.pcm
+*.flac
+checkpoints/
+latents/
+miyabi-training.json
+corpus.jsonl
+train-manifest.jsonl
+valid-manifest.jsonl
+dataset-summary.json
+
 # Python/model caches and local environments
 .venv/
 __pycache__/

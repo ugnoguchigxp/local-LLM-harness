@@ -16,7 +16,10 @@ import {
 import {
   resolveAllocationBindings,
   type AllocationBindingResolution,
+  type AllocationRuntimeConstraints,
 } from "./allocation-binding-resolver";
+import { hasAllocationResourceConflict } from "./allocation-admission";
+import { planAllocationPreemption } from "./allocation-preemption";
 
 type BindingFailure = Extract<AllocationBindingResolution, { ok: false }>;
 type CapacityFailure = Extract<AllocationCapacityPlan, { ok: false }>;
@@ -36,21 +39,19 @@ export type AllocationRequestAdmission =
     capabilities: string[];
     runtimeIds: string[];
     waiting: boolean;
+    victims: readonly Allocation[];
   };
 
 export function planAllocationRequestAdmission(input: {
   registry: Registry;
   request: AllocationRequest;
+  runtimeConstraints?: AllocationRuntimeConstraints;
   getState: () => ClusterState;
   getAllocations: () => Allocation[];
   isLifecycleReserved: (runtimeId: string) => boolean;
   isRuntimeMutating?: (runtimeId: string) => boolean | undefined;
-  hasResourceConflict: (
-    runtimeIds: string[],
-    predicate: (allocation: Allocation) => boolean,
-  ) => boolean;
   providerSwitchHoldUntil: (runtimeIds: string[], priority: number) => number | undefined;
-  preemptLowerPriorityConflicts: (priority: number, runtimeIds: string[]) => void;
+  lowerPriorityConflicts: (priority: number, runtimeIds: string[], allocations: readonly Allocation[]) => Allocation[];
   getRuntimeRelease?: (runtimeId: string) => string | undefined;
   getRuntimeReleaseDefinition?: (runtimeId: string) => RuntimeReleaseDefinition | undefined;
   serviceReservations?: readonly ServiceMemoryReservation[];
@@ -63,6 +64,7 @@ export function planAllocationRequestAdmission(input: {
     registry: input.registry,
     state: input.getState(),
     request: input.request,
+    runtimeConstraints: input.runtimeConstraints,
     getRuntimeRelease: input.getRuntimeRelease,
     getRuntimeReleaseDefinition: input.getRuntimeReleaseDefinition,
     onRejected: input.onRejected,
@@ -82,10 +84,11 @@ export function planAllocationRequestAdmission(input: {
   const priority = input.request.priority ?? 0;
   const waitsForCapacity = input.request.capacityPolicy === "wait";
   const providerSwitchHoldUntil = input.providerSwitchHoldUntil(runtimeIds, priority);
-  const conflictsWithAdmitted = input.hasResourceConflict(
-    runtimeIds,
-    (allocation) => admittedAllocation(allocation.status),
+  const allocations = input.getAllocations();
+  const conflicts = (remaining: readonly Allocation[]) => hasAllocationResourceConflict(
+    input.registry, remaining, runtimeIds, allocation => admittedAllocation(allocation.status), false,
   );
+  const conflictsWithAdmitted = conflicts(allocations);
   if (transitioningRuntime && !(waitsForCapacity && conflictsWithAdmitted)) {
     input.onRejected("runtime_transition_in_progress");
     return {
@@ -120,22 +123,28 @@ export function planAllocationRequestAdmission(input: {
     };
   }
 
-  input.preemptLowerPriorityConflicts(priority, runtimeIds);
-  const capacityPlan = planAllocationCapacity({
+  const state = input.getState();
+  const { result: capacityPlan, victims } = planAllocationPreemption(
+    allocations,
+    () => transitioningRuntime || providerSwitchHoldUntil !== undefined
+      ? [] : input.lowerPriorityConflicts(priority, runtimeIds, allocations),
+    remaining => planAllocationCapacity({
     registry: input.registry,
-    state: input.getState(),
-    allocations: input.getAllocations(),
+    state,
+    allocations: remaining,
     runtimeIds,
     priority,
     capacityPolicy: waitsForCapacity ? "wait" : "reject",
-    conflictsWithAdmitted,
+    conflictsWithAdmitted: conflicts(remaining),
     transitioningRuntime,
     providerSwitchHoldUntil,
     serviceReservations: input.serviceReservations,
     requireFreshTelemetry: input.requireFreshTelemetry,
     telemetryMaxAgeMs: input.telemetryMaxAgeMs,
     ...(input.requireFreshTelemetry ? { now: input.now() } : {}),
-  });
+    }),
+    result => result.ok && !result.waiting,
+  );
   if (!capacityPlan.ok) {
     input.onRejected(capacityPlan.reason);
     return capacityPlan;
@@ -146,5 +155,6 @@ export function planAllocationRequestAdmission(input: {
     capabilities: bindingResolution.capabilities,
     runtimeIds,
     waiting: capacityPlan.waiting,
+    victims,
   };
 }

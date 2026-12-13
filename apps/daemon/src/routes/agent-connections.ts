@@ -53,6 +53,10 @@ export function registerAgentConnectionRoutes(app: Hono, options: {
       requestedWaitSeconds = Number(match[1]);
     }
     const waitSeconds = Math.min(requestedWaitSeconds, 3);
+    const demandReplay = c.req.header("x-larm-connection-idempotency");
+    if (demandReplay !== undefined && demandReplay !== "demand-v1") {
+      return c.json(errorBody("invalid_request", "unknown connection idempotency policy"), 400);
+    }
     if (parsed.data.deploymentPolicy === "allow-listed") {
       if (!options.managementToken) {
         return c.json(errorBody("management_not_configured", "allow-listed deployment is disabled"), 503);
@@ -70,6 +74,8 @@ export function registerAgentConnectionRoutes(app: Hono, options: {
       secretMatches(c.req.header("authorization"), `Bearer ${options.apiToken}`)
         || (options.protectedConsumerToken !== undefined && secretMatches(c.req.header("authorization"), `Bearer ${options.protectedConsumerToken}`)),
       waitSeconds * 1_000,
+      false,
+      demandReplay === "demand-v1",
     );
     const selector = options.catalog?.profileSelectors.find((item) => item.id === parsed.data.profile);
     const errorCode = typeof created.body === "object" && created.body !== null && "error" in created.body
@@ -182,7 +188,11 @@ export function registerAgentConnectionRoutes(app: Hono, options: {
     if (key instanceof Response) return key;
     const parsed = agentConnectionRenewRequestSchema.safeParse(await readJson(c, options.maxBodyBytes));
     if (!parsed.success) return c.json(errorBody("invalid_request", "invalid renewal request"), 400);
-    return result(c, await controller.renew(c.req.param("id"), parsed.data.ttlSeconds, requestPrincipal(c), key));
+    const replayPolicy = c.req.header("x-larm-renewal-idempotency");
+    if (replayPolicy !== undefined && replayPolicy !== "ttl-v1") {
+      return c.json(errorBody("invalid_request", "unknown renewal idempotency policy"), 400);
+    }
+    return result(c, await controller.renew(c.req.param("id"), parsed.data.ttlSeconds, requestPrincipal(c), key, replayPolicy === "ttl-v1"));
   });
 
   app.delete("/v1/agent-connections/:id", async (c) => {

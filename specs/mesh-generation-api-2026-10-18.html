@@ -1,0 +1,377 @@
+<article lang="ja">
+  <h1>3D生成・ライブラリAPIとEumenes連携</h1>
+  <p>
+    2026-10-18。<a href="./mesh-generation-api-and-storage-plan-2026-10-18.html">採用計画</a
+    >に基づく初版。TRELLIS.2 4B、trellis.cpp v0.8.1、Vulkan、512、12
+    stepsに固定する。実装と配備の検証結果はこの文書の末尾で管理する。
+  </p>
+  <section id="entry">
+    <h2>入口と認証</h2>
+    <p>
+      ControlのURLとBearerを使用する。例は同一ホストのhttp://127.0.0.1:9810。LAN利用はProfile
+      audienceが返すControl originへ解決する。Provider credentialと内部worker
+      portを使用しない。通常catalogのroot
+      servicesに画像・楽曲・3Dを広告する。SAAA-w-ImageとSAAA-w-musicのservicesにもmesh、media.mesh.generate、larm.mesh-generation.v1、trellis2-4bを維持し、既存Provider
+      subsetを保持した。
+    </p>
+    <p>
+      すべての操作はBearer認証。生成時はIdempotency-KeyにUUIDを必須とする。同一キーと正規化後の同一要求は同じjob、変更した要求は409。キーと要求のhashはjobと同時に永続化し、24時間以上保持する。完成品削除後も同じキーでは再生成せずdeletedを返す。
+    </p>
+  </section>
+  <section id="catalog-discovery">
+    <h2>通常catalogからの発見とEumenes連携</h2>
+    <p>
+      GET /v3/agent-profilesのroot
+      <code>services</code
+      >に、画像・楽曲・3DのControlサービスを広告する。profile指定なしでも、現在の会話Profileを指定しても同じサービスを発見できる。Profileの選択やAgent
+      Connection取得は不要。既存のprofiles内servicesも互換性のため維持し、そちらにもurlを付与する。
+    </p>
+    <p>
+      3Dの公開識別子は既存の<code>media.mesh.generate</code>と<code>larm.mesh-generation.v1</code>を維持する。nameはmesh。Eumenesはcapabilityとprotocolでサービスを選び、model・url・descriptionをその応答から取得する。modelの値やホスト名をEumenesへ固定しない。urlは要求を受けたControl
+      originとendpointから組み立てる絶対URLであり、内部workerのURLではない。
+    </p>
+    <pre><code>const catalog = await getControlJson("/v3/agent-profiles");
+const mesh = catalog.services.find(s =&gt;
+  s.capability === "media.mesh.generate" &amp;&amp;
+  s.protocol === "larm.mesh-generation.v1");
+const image = catalog.services.find(s =&gt;
+  s.capability === "media.image.generate" &amp;&amp;
+  s.protocol === "larm.image-generation.v1");
+if (!mesh || !image) throw new Error("必要な生成サービスが見つかりません");
+
+// 一つの生成意図に対してUUIDを保存し、再送でも同じ値を使う。
+await postControlJson(mesh.url, {
+  model: mesh.model,
+  source: {
+    type: "prompt", prompt: userPrompt,
+    imageModel: image.model, imageSeed: 42
+  },
+  resolution: 512, seed: 42, title, tags
+}, { "Idempotency-Key": savedUuid });</code></pre>
+    <p>
+      source.imageModelはprompt入力のときだけ使用し、同じcatalogのmedia.image.generateサービスのmodelを指定する。2026-11-13の作業ソースの広告値は3Dがtrellis2-4b、画像がminimax-h3-imageで、実際のrequest
+      schemaが両値を受理することを試験する。既存image-artifactを入力する場合、sourceはtypeとidだけにする。
+    </p>
+    <p>
+      descriptionには512固定、3Dは12
+      steps固定でstepsフィールドを送らないこと、画像IDまたはprompt入力、PNG/WebP・20
+      MiB・最大4096px、URL・ホストパス・直接upload非対応、下絵は768角・PNGで、imageModel省略時は画像サービスのプライマリH3（6
+      steps）、Qwen明示選択時は8 steps、Control
+      Bearerと再送キーが必要、接続取得不要、job追跡と保存後停止を記載する。
+    </p>
+    <p>
+      この変更はv3の追加フィールドとして公開する。SDKもroot
+      servicesを読み取る契約に更新する。新SDKは旧catalogのservices省略を空配列として扱えるが、3Dが広告されない場合にEumenesがmodelを推測して生成してはならない。
+    </p>
+    <table>
+      <caption>
+        生成状態APIのstage値と画面表示例。statusとは別のフィールド。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">stage</th>
+          <th scope="col">日本語表示</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>queued</td>
+          <td>受付済み・待機中</td>
+        </tr>
+        <tr>
+          <td>image</td>
+          <td>元画像を生成中</td>
+        </tr>
+        <tr>
+          <td>waiting_gpu</td>
+          <td>生成枠・メモリの空きを待機中</td>
+        </tr>
+        <tr>
+          <td>background</td>
+          <td>背景を除去中</td>
+        </tr>
+        <tr>
+          <td>mesh</td>
+          <td>3Dモデルを生成中</td>
+        </tr>
+        <tr>
+          <td>validating</td>
+          <td>3Dデータを検証中</td>
+        </tr>
+        <tr>
+          <td>stopping</td>
+          <td>生成エンジンを停止中</td>
+        </tr>
+        <tr>
+          <td>completed</td>
+          <td>生成完了</td>
+        </tr>
+        <tr>
+          <td>failed</td>
+          <td>生成失敗</td>
+        </tr>
+        <tr>
+          <td>cancelled</td>
+          <td>生成を取消済み</td>
+        </tr>
+        <tr>
+          <td>deleted</td>
+          <td>完成品は削除済み</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      deletedは完成品削除後のjobに現れる。この場合はstatus=completed、deleted=trueで、assetと取得URLを持たない。UIはこの状態を生成完了の表示と分ける。未知のstageは処理中として表示し、推測の百分率を作らない。
+    </p>
+  </section>
+  <section id="catalog-verification">
+    <h2>catalog対応の本番確認</h2>
+    <p>
+      2026-10-18、code revision
+      <code>bcfc382991d3a50b18d9a168a0621957800fdc97</code
+      >を署名付きreleaseで配備した。install・依存監査・全体検査・coverageに合格し、固定試験899件成功、失敗0、critical
+      coverage ratchet 20ファイル合格を確認した。
+    </p>
+    <p>
+      正式APIの通常catalog、会話Profile指定、画像Profile指定を照合し、root
+      servicesには重複なく画像・楽曲・3Dの3件があり、model・url・descriptionが揃っていることを確認した。LANアドレスで読み取った場合も、その呼出先originに対応するurlが返り、内部worker
+      portやloopbackを誤って広告しないことを確認した。
+    </p>
+    <p>
+      3Dと画像のmodelを応答から取得して要求を組み立て、生成を行わないよう再送キーを省略した検査でinvalid_idempotency_keyへ到達した。これによりControl認証と両モデルの入力検証を通ることを確認した。Agent
+      Connectionは取得せず、保存済み素材は維持され、画像・楽曲・3Dのworkerもinactive、MainPID=0のままであった。
+    </p>
+  </section>
+  <section id="operations">
+    <h2>操作一覧</h2>
+    <table>
+      <caption>
+        公開namespace /v1/3d
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">メソッド・パス</th>
+          <th scope="col">動作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>POST /generations</td>
+          <td>202。入力コピーと受理記録を保存してjobを返す。</td>
+        </tr>
+        <tr>
+          <td>GET /generations/:jobId</td>
+          <td>状態・実測stage・終端時のasset。</td>
+        </tr>
+        <tr>
+          <td>GET /generations/:jobId/events</td>
+          <td>SSE。最初に現在状態、その後の変更。終端で閉じる。</td>
+        </tr>
+        <tr>
+          <td>DELETE /generations/:jobId</td>
+          <td>対象jobを取消。停止確認後にjobを返す。完成品は削除しない。</td>
+        </tr>
+        <tr>
+          <td>GET /assets</td>
+          <td>一覧・検索。assets、total、nextCursor。</td>
+        </tr>
+        <tr>
+          <td>GET /assets/:assetId</td>
+          <td>詳細・由来・geometry・警告・取得URL。</td>
+        </tr>
+        <tr>
+          <td>PATCH /assets/:assetId</td>
+          <td>titleとtagsの編集。</td>
+        </tr>
+        <tr>
+          <td>DELETE /assets/:assetId</td>
+          <td>204。入力コピーを含む素材を削除。未知IDは404。</td>
+        </tr>
+        <tr>
+          <td>GET /assets/:assetId/content</td>
+          <td>GLB。model/gltf-binary、ETag、Range、条件付き取得。</td>
+        </tr>
+        <tr>
+          <td>GET /assets/:assetId/source</td>
+          <td>保護した元画像。PNGまたはWebP。</td>
+        </tr>
+        <tr>
+          <td>GET /assets/:assetId/metadata</td>
+          <td>詳細と同じ公開metadata。ホストパスや認証情報なし。</td>
+        </tr>
+        <tr>
+          <td>GET /assets/:assetId/preview</td>
+          <td>単体HTML。固定したmodel-viewer 4.1.0とGLB・元画像を内包。回転・拡大対応。</td>
+        </tr>
+      </tbody>
+    </table>
+    <pre><code>{
+  "model": "trellis2-4b",
+  "source": { "type": "image-artifact", "id": "image_4a2bb7dad9ee4d5c90823d00fe49ca3f" },
+  "title": "青緑のロボット",
+  "tags": ["ロボット", "試作"],
+  "resolution": 512,
+  "seed": 42
+}</code></pre>
+    <p>
+      prompt入力ではsourceだけを以下へ置き換える。Qwen Image 2.1 Turboを768角、8
+      steps、PNGで生成し、停止後に3Dの枠を取る。画像は独立したimage artifactとしても残る。
+    </p>
+    <pre><code>{
+  "type": "prompt",
+  "prompt": "白い背景に青緑の小さなロボットを全身で描く",
+  "imageModel": "qwen-image-2.1-turbo",
+  "imageSeed": 42
+}</code></pre>
+    <p>
+      stateはqueued、running、completed、failed、cancelled。stageはqueued、image、waiting_gpu、background、mesh、validating、stoppingと終端。進捗率は推測しない。completedでassetIdとassetのcontentUrl、metadataUrl、sourceUrl、previewUrlを公開する。削除後のjobはstage=deleted、deleted=trueで、prompt・画像参照・成果物URLを持たない。
+    </p>
+    <p>
+      検索条件はq（最大512文字）、tags（カンマ区切りAND、最大32個・各64文字）、sort=createdAtまたはrelevance、order=ascまたはdesc、limit=1〜100（既定20）、cursor。qはNFKC・大小文字正規化、空白区切りAND、title・prompt・tagsの部分一致。cursorは条件を固定して次ページへ渡す。条件変更時はcursorを破棄する。
+    </p>
+    <table>
+      <caption>
+        主な失敗と利用側の動作
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">状態・code</th>
+          <th scope="col">扱い</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>400 invalid_mesh_request / invalid_source</td>
+          <td>要求、対応解像度、既存画像IDを修正。</td>
+        </tr>
+        <tr>
+          <td>401 unauthorized</td>
+          <td>Control Bearerと接続先を確認。</td>
+        </tr>
+        <tr>
+          <td>409 idempotency_conflict</td>
+          <td>同一意図なら要求を元に戻す。新しい意図の場合だけ新しいキー。</td>
+        </tr>
+        <tr>
+          <td>429 queue_full</td>
+          <td>Retry-Afterに従う。受理されたか不明な場合は同じキーで確認。</td>
+        </tr>
+        <tr>
+          <td>507 storage_full</td>
+          <td>不要素材を明示削除。既存素材は自動追放しない。</td>
+        </tr>
+        <tr>
+          <td>503 storage_unavailable</td>
+          <td>保存先・権限・filesystemを修復。別ドライブへfallbackしない。</td>
+        </tr>
+        <tr>
+          <td>failed / interrupted</td>
+          <td>再起動による中断。自動再生成しない。</td>
+        </tr>
+        <tr>
+          <td>failed / worker_stop_failed</td>
+          <td>
+            検証済み結果を非公開で保護。worker停止を修復して再起動すると保存済み結果から回復する。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+  <section id="storage">
+    <h2>保存と運用</h2>
+    <p>
+      保存先は/srv/ai/data/generated/3d。既存images/musicと同じ内蔵NVMe
+      filesystemを検証する。assets/YYYY/MM/mesh_IDにmodel.glb、source.image（内容のMIMEはmetadata）、cutout.png、metadata.jsonを保存する。jobsは再送・進捗、workは入力保護・作業・回復対象、.trashは削除の完遂に使う。HTMLは要求時だけ組み立てる。
+    </p>
+    <p>
+      完成品は期限なし・明示削除、既定50
+      GiB。LARM_MESH_ARTIFACT_ROOT、LARM_MESH_ARTIFACT_MAX_BYTES、LARM_MESH_FREE_FLOOR_BYTES（32
+      GiB）、LARM_MESH_WORK_BYTES（20 GiB）で設定する。受理済みの保存予約を追加計上する。入力20
+      MiB、寸法4096まで、GLB256
+      MiB。保存先変更時はworkerのartifact-rootとsystemdのReadWritePathsも揃える。
+    </p>
+    <p>
+      画像・楽曲・3Dの重い生成は全体で1件。待機はFIFO、3D受理枠4件、開始待ち10分、実行30分。画像を先に生成し、画像の枠を手放してからmeshを待つ。meshは32
+      GiBを既存resource
+      ledgerに予約し、実割当・resident・起動中runtimeを含む会計で判断する。別の稼働モデルを推測で停止しない。workerはMemAvailable
+      16 GiBの余白と作業枠を監視し、超過時に自分の子プロセスだけを停止する。
+    </p>
+    <p>
+      prepare-mesh-storage.pyは既存8重み・実行物・viewerをhash検証し、保存先を準備する。install-media-services.shはroot権限で3つのworker定義、限定polkit、daemonの3D書込み許可を設置する。busy
+      workerがある場合は変更を拒否する。自動起動は無効。新しいdaemon
+      releaseへの切替は署名付きbuilder・activatorを使用する。
+    </p>
+    <p>
+      GLB
+      container、buffer/accessor、geometry、UV、PBR、内包画像、サイズ・hashを検証して保存する。色と編集向け品質は保証しない。採用試験では暗いtexture、重複面・非多様体辺を確認したため警告を保持する。Blender
+      4.0以降とWebP拡張対応viewerを使用し、編集や印刷前に個別検査する。DINOv3の独立した利用条件も引き継ぐ。
+    </p>
+  </section>
+  <section id="eumenes">
+    <h2>Eumenesスキルの呼び出し手順</h2>
+    <ol>
+      <li>生成意図ごとにUUIDを作って保存。画像IDまたはprompt、title/tagsを決め、POSTする。</li>
+      <li>jobIdを保存。GETまたはSSEで同じjobを追跡し、通信timeoutだけで新規生成を送らない。</li>
+      <li>completedのassetId、URL、品質警告を表示。再表示は保存済みassetを取得する。</li>
+      <li>「前のロボット」などはqとtagsで検索し、候補からassetIdを選ぶ。</li>
+      <li>
+        削除は利用者が指定した完成品にDELETE /assets/:id。途中生成を止める場合はDELETE
+        /generations/:id。
+      </li>
+      <li>
+        previewはEumenes backendでBearer付き取得し、認証情報を除いたHTMLをsandbox
+        iframe等で表示する。BearerをURL
+        queryやHTMLへ埋め込まない。独立HTMLとして保存して開くこともできる。GLBを取得してBlob表示してもよい。
+      </li>
+    </ol>
+    <pre><code>const key = crypto.randomUUID(); // 同じ意図の再送でも保持
+const job = await client.mesh.generate({
+  source: { type: "prompt", prompt: "白背景の青緑ロボット" },
+  title: "ロボット", tags: ["試作"]
+}, key);
+const state = await client.mesh.job(job.jobId);
+const matches = await client.mesh.list({ q: "ロボット", limit: 20 });
+// completed後
+const html = await (await client.mesh.preview(state.assetId)).text();
+// 利用者の削除依頼時
+await client.mesh.delete(state.assetId);</code></pre>
+    <p>
+      SDKはLarmClient.meshにgenerate、job、events、cancel、list、get、patch、delete、content、source、metadata、previewを持つ。LARM側の契約と利用手順を提供し、Eumenes
+      repository内のスキル編集はここでは行わない。
+    </p>
+  </section>
+  <section id="verification">
+    <h2>検証・配備状況</h2>
+    <p>
+      実装済み。画像ID入力の実機生成は195.483秒、Qwen Image 2.1
+      Turboのprompt入力からの一連生成は171.196秒でcompletedになった。両方とも公開前にworkerの終了を確認し、認証付きAPIと単体HTMLで回転表示を検証した。表示の検証にはChromium
+      SwiftShaderを使用した。
+    </p>
+    <p>
+      実物のDELETEでは詳細・GLB・元画像・metadata・previewがすべて404となり、jobからpromptと成果物参照が除去された。削除意図を最小限のmarkerとして先に永続化し、完成記録前のクラッシュでも削除結果が復活しない固定試験を追加した。停止失敗時の非公開保存と再起動時の無推論回復も固定試験で確認した。
+    </p>
+    <p>
+      既存の採用試験ロボットをmesh_a745b8c2a29df1559f3dedf9b2968418として本番保存先へ登録した。GLBのhashと入力画像のhash、元の生成日時、既知の品質注意を保持し、元の試験ファイルと画像ライブラリは残した。3種類の保存先は同じ/dev/nvme0n1p4のext4にあり、8つの重み・実行物・viewerのhashも確認した。
+    </p>
+    <p>
+      初回の正式code revisionは<code>139137b0bc3aecfd1ba9294d6f3d72d5a131ab16</code>。署名付きrelease
+      gateでinstall・依存監査・bun run check・coverageを実行し、898件成功、失敗0、critical coverage
+      ratchet
+      20ファイル合格、production依存監査合格を確認した。新unit・限定polkit・daemonの3D書込み許可も設置し、正式APIの稼働とreadyを確認した。
+    </p>
+    <p>
+      正式APIの生成job
+      <code>meshjob_7ade3dfca8ab4e05afa757723672231c</code
+      >は268.293秒で完成し、<code>mesh_ee97f993639145f8ac46efc2730a6cd8</code>を保存した。その後のrelease切替による再起動でも同じjob・assetを復元し、同じ再送キーでは再生成しなかった。GLB・入力画像のhash、Range、SSE、検索、タグ編集、取消済み・完成済みjobの再送、公開metadataのパス非開示、単体HTMLの表示を確認した。
+    </p>
+    <p>
+      本番試験で見つかった競合時のHTTP応答は、Honoのroute単位のエラー境界で修正した。同じキーと異なる要求は409、不正キーは400、保存枠不足は507を固定HTTP試験で確認し、本番でも409を再確認した。画像・楽曲の既存動作は全体回帰試験に含めた。
+    </p>
+    <p>
+      実workerが背景除去中のjobも正式APIから取り消し、cancelledになった後の再送が同じjobへ収束することを確認した。完成素材2件を維持したまま、画像・楽曲・3Dのworkerはいずれもinactive、MainPID=0、trellis-cliも残存なしとなった。元の画像artifactと重みは保持した。
+    </p>
+    <p>
+      実装は別作業を保護するため<code>codex/mesh-generation</code>に分離した。並行して確定したSpatial監視APIのcommitへ本件を混在させず、今回の配備にその監視機能を含めていない。Eumenes本体のスキル追加と、他の並行作業とのsource統合は別作業とする。
+    </p>
+  </section>
+</article>

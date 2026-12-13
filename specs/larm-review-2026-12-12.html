@@ -1,0 +1,1017 @@
+<article lang="ja">
+  <h1>LARM の改善点と再現条件（2026-12-12）</h1>
+  <p>
+    対象は <code>e7772f19b225cebff4a6a919de8dcccd1c66ae14</code> のソースと local-node
+    設定。既存の未コミットの TTS
+    試行資料・実験は評価対象外とした。実機の稼働状態、配備版、推論精度、外部リポジトリは調査していない。
+  </p>
+  <section id="priorities">
+    <h2>結論と修正順</h2>
+    <p>
+      Profile から route、runtime、backend
+      へたどれる構成と、時計やバックエンドを差し替えられる設計が強みである。改善効果が最も大きいのは、要求の拒否、取消、期限切れ、再送が重なったときに、既存処理と返却結果の整合性を守ることだ。
+    </p>
+    <ol>
+      <li>
+        <strong>既存の処理を守る。</strong> 01〜06
+        を先に扱う。受理できない要求が既存の割り当てを変更しないこと、隔離中に新規実行が始まらないこと、停止と起動期限の判定が正しいことを回帰試験にする。
+      </li>
+      <li>
+        <strong>接続の更新と世代をそろえる。</strong> 13〜16、25〜26
+        を扱う。音声のみの継続利用、新旧トークンの有効性、実際に確認したインスタンスの一致を検査する。
+      </li>
+      <li>
+        <strong>保存後の復旧を保証する。</strong> 40〜42、45
+        を扱う。容量上限での削除、書き込み途中の再起動、応答喪失後の再送を一つずつ試験する。
+      </li>
+    </ol>
+    <p>
+      全 55 件のうち優先度は高 15 件、中 35 件、低 5
+      件。高は既存処理の中断、誤った成功、継続的な受付不能、重複実行を優先した。中は特定条件での不整合や運用負担、低は保守性や改善余地を表す。関連する失敗経路を別項目にしており、独立した障害件数を示す集計ではない。
+    </p>
+  </section>
+  <section id="scope">
+    <h2>検証の範囲</h2>
+    <ul>
+      <li>
+        Bun 1.4.0 で <code>bun run check</code> が成功。うち
+        <code>bun test apps packages</code> は 200 ファイルで 1197 件成功、11
+        件スキップ、失敗 0 件。別途 <code>bun run test:embedding-provider</code> は 5 件成功。
+      </li>
+      <li>
+        カバレッジ再計測と <code>bun run scripts/check-coverage.ts</code> が成功。集計対象で関数
+        92.05%、行 94.34%。未ロードのファイルと実機依存の経路には注意が必要である。
+      </li>
+      <li>
+        「再現」33 件は一時的な模擬試験、計測または入力例で挙動を確認した。「静読」21
+        件は実装や検査設定を追った結果で、発生頻度や運用影響は未測定。「要検証」1
+        件は実エンジンでの確認を要する。実機のモデルやサービスは起動・停止していない。
+      </li>
+      <li>
+        接続試験には <code>agent-connection-readiness.test.ts</code>、Provider の動作確認には
+        <code>semantic-readiness.test.ts</code>、3D には
+        <code>mesh-manager.test.ts</code>
+        のテスト用構成を利用した。追加試験は一時実行で、恒久的な回帰試験への移植は未実施。
+      </li>
+    </ul>
+    <p>
+      設定をたどった例として、<code>ornith1.5Strix-vision</code> の llm は
+      <code>llm-ornith15-strix</code> から
+      <code>ornith15-strix-conversation</code>、llama-swap へ解決する。設定上は割り当て上限
+      4、同時実行上限 3、200000 トークンが 1 枠、既定の 131072 が 2 枠。<code
+        >eumenes-router</code
+      >
+      の system-one は <code>system-one-router</code> から
+      <code>router-system-one</code>、systemd
+      へ解決する。いずれもソース上の例で、実際に空いている枠数は推定していない。
+    </p>
+    <p>
+      判定には<a href="./agent-provider-connection-api.html">接続 API 仕様</a>、<a
+        href="./independent-audio-provider-connections.html"
+        >音声の独立性</a
+      >、<a href="./eumenes-context-claim-investigation-2026-11-01.html"
+        >コンテキスト容量の既存調査</a
+      >も参照した。表の位置は評価時点のファイルと行番号。接頭辞のないファイルは
+      <code>apps/daemon/src/</code>、core・backends・client は各
+      <code>packages/各パッケージ名/src/</code> を指し、TypeScript の拡張子は省略した。
+    </p>
+  </section>
+  <section id="admission">
+    <h2>優先度・実行枠・起動</h2>
+    <table>
+      <caption>
+        優先度・実行枠・起動の評価
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">番号・優先度・根拠</th>
+          <th scope="col">指摘と該当箇所</th>
+          <th scope="col">発生条件と影響</th>
+          <th scope="col">改善案と検証方法</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr id="finding-01">
+          <th scope="row">01・高・再現</th>
+          <td>
+            <strong>成立しない要求が既存の割り当てを解除する</strong><br /><code
+              >allocation-request-admission:123</code
+            >、<code>core/admission:65</code>
+          </td>
+          <td>
+            同じ swap group の異なる runtime を別 capability で同時に指定。優先度 3000、reject で
+            HTTP 相当の 409 を返した時点で、先行する優先度 0 の ready が released になった。
+          </td>
+          <td>
+            要求単体での成立性と、退避後に受け入れ可能かを副作用なしで判定する。拒否した要求が既存
+            lease を変えないことを試験する。
+          </td>
+        </tr>
+        <tr id="finding-02">
+          <th scope="row">02・中・再現</th>
+          <td>
+            <strong>永久に成立しない組み合わせも待ち行列に入る</strong><br /><code
+              >allocation-admission-planner:76</code
+            >、<code>allocation-waiting-promotion:143</code>
+          </td>
+          <td>
+            上の要求を wait にすると既存割り当てとの競合がある場合は
+            202。外部の解放では要求内の排他違反を解消できない。
+          </td>
+          <td>同時指定禁止と一時的な資源競合を別の理由コードにし、前者は即時拒否する。</td>
+        </tr>
+        <tr id="finding-03">
+          <th scope="row">03・高・再現</th>
+          <td>
+            <strong>隔離後も予約済みの排他実行を開始できる</strong><br /><code
+              >execution-gate:85,325</code
+            >
+          </td>
+          <td>
+            A を実行中に B の排他実行を予約し、B を隔離して A を解放。B は隔離中のまま実行権を得て
+            active が 1 になった。
+          </td>
+          <td>
+            隔離時に対象の未開始予約を取り消し、昇格時にも再検査する。保留した通常要求の再開も試験する。
+          </td>
+        </tr>
+        <tr id="finding-04">
+          <th scope="row">04・高・再現</th>
+          <td>
+            <strong>停止済みの systemd サービスを再取得できない</strong><br /><code
+              >backends/systemd:151</code
+            >、<code>provider-instance-manager:157</code>
+          </td>
+          <td>
+            模擬サービスの起動・解放後、アイドル期間内に外部停止を模擬。次の acquire は COLD
+            の既存レコードを受け取り revision_conflict。start 呼び出しは累計 1 回だった。
+          </td>
+          <td>
+            同一 revision
+            でも稼働を再確認して復旧する。再起動後の世代、旧参照、並行取得を一緒に検査する。
+          </td>
+        </tr>
+        <tr id="finding-05">
+          <th scope="row">05・高・再現</th>
+          <td>
+            <strong>冷起動時に音声が LLM の完了を待つ</strong><br /><code
+              >main:238</code
+            >、<code>startup-gate:9</code>、<code
+              >agent-connection-readiness.test:353</code
+            >
+          </td>
+          <td>
+            既存のテスト構成に main と同じ共有 StartupGate を追加。LLM の起動を保留すると TTS
+            の起動記録は 0 件、解除後に 1 件。既存の独立性テストはこのゲートを通らない。
+          </td>
+          <td>
+            物理メモリの再確認を維持し、競合しない起動の並行可否を明文化する。共有ゲート込みで音声の待ち時間を試験する。
+          </td>
+        </tr>
+        <tr id="finding-06">
+          <th scope="row">06・高・再現</th>
+          <td>
+            <strong>起動期限を過ぎた正常応答が成功する</strong><br /><code
+              >allocation-runtime-startup:74</code
+            >、<code>allocation-startup-lifecycle:65</code>
+          </td>
+          <td>
+            期限を 100 として観測中に模擬時計を 200 へ進めると HOT を見て ready。期限側の abort
+            は観測待ちそのものを中断しない。
+          </td>
+          <td>
+            観測の直後と確定直前に期限と中断を再確認する。失効済みなら次の runtime も起動しない。
+          </td>
+        </tr>
+        <tr id="finding-07">
+          <th scope="row">07・中・再現</th>
+          <td>
+            <strong>CPU 用の起動判定にアクセラレータ残量を常に使う</strong><br /><code
+              >core/admission:123</code
+            >、<code>main:242</code>
+          </td>
+          <td>
+            CPU を想定した systemd の COLD で、RAM 空き 16 GiB、GPU 空き 1 GiB、下限 2 GiB
+            なら初段が live_memory_exhausted。直前判定は llama-swap の時だけ GPU を見る。
+          </td>
+          <td>
+            必要な資源を runtime で宣言し、両段で同じ判定を使う。GPU を使う systemd も試験する。
+          </td>
+        </tr>
+        <tr id="finding-08">
+          <th scope="row">08・中・再現</th>
+          <td>
+            <strong>公開アイドル時間と実際のタイマーが異なる</strong><br /><code
+              >provider-instance-manager:385</code
+            >、<code>controller:499</code>、<code
+              >config:394</code
+            >
+          </td>
+          <td>
+            preferred の個別値 120 秒に daemon 既定値を渡すと公開値 120 秒、停止予約 60
+            秒。router-system-one も個別値 120 秒、minInstances は 0。
+          </td>
+          <td>
+            個別設定と全体設定の優先順を一か所で決め、公開値も実効値から生成する。保持中と参照ゼロを分けて試験する。
+          </td>
+        </tr>
+        <tr id="finding-09">
+          <th scope="row">09・中・再現</th>
+          <td>
+            <strong>先に登録した長い待機が短い再試行を遅らせる</strong><br /><code
+              >allocation-timers:27</code
+            >、<code>controller:1167</code>
+          </td>
+          <td>
+            300000 ms の再試行に続いて 500 ms
+            を登録しても、模擬タイマーには前者しか残らない。別の通知が来ないと早い再評価を逃す。
+          </td>
+          <td>次の実行予定時刻を保持し、より早い時刻なら置き換える。</td>
+        </tr>
+        <tr id="finding-10">
+          <th scope="row">10・中・再現</th>
+          <td>
+            <strong>コンテキスト枠の待機数が見えない</strong><br /><code
+              >execution-gate:194,291</code
+            >、<code>main:214</code>
+          </td>
+          <td>
+            1 枠の pool を占有して次を待たせても snapshot と totals は
+            queued=0。子ゲートには計測コールバックも渡らない。
+          </td>
+          <td>
+            pool 待ちと全体待ちを区別して集計し、キャンセル時に両方がゼロへ戻ることを確認する。
+          </td>
+        </tr>
+        <tr id="finding-11">
+          <th scope="row">11・中・静読</th>
+          <td>
+            <strong>キュー上限とタイムアウトが段階ごとに再適用される</strong><br /><code
+              >execution-gate:145,194</code
+            >、<code>gateway:528</code>
+          </td>
+          <td>
+            各 pool と親で同じ maxQueuedRequests と queueTimeoutMs を別々に適用する。pool
+            が二つなら各 16 件待て、親へ移ると待ち時間も再計算される。
+          </td>
+          <td>
+            上限が runtime 単位か pool 単位かを明示し、全体予算なら共通の受付数と絶対期限を使う。
+          </td>
+        </tr>
+        <tr id="finding-12">
+          <th scope="row">12・中・要検証</th>
+          <td>
+            <strong>複数候補の生成数と確保する枠数が対応していない</strong><br /><code
+              >gateway:521,630</code
+            >、<code>execution-gate:194</code>
+          </td>
+          <td>
+            2 枠の pool では n=2 を許すが、要求ごとの取得は 1 枠。2 件同時に受けた場合の実際の KV
+            消費はエンジンの処理方式に依存する。
+          </td>
+          <td>
+            バックエンドで同時使用枠を測る。候補別に枠が必要なら重み付きで確保するか n を制約する。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+  <section id="connections">
+    <h2>接続・更新・再試行</h2>
+    <table>
+      <caption>
+        接続・更新・再試行の評価
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">番号・優先度・根拠</th>
+          <th scope="col">指摘と該当箇所</th>
+          <th scope="col">発生条件と影響</th>
+          <th scope="col">改善案と検証方法</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr id="finding-13">
+          <th scope="row">13・高・再現</th>
+          <td>
+            <strong>音声の更新が失敗しても親は成功を返す</strong><br /><code
+              >agent-connection-controller:962,1443</code
+            >
+          </td>
+          <td>
+            LLM・ASR・TTS を作成し、冪等キーの空きを 1 件にして 120 秒から 240 秒に更新。親は
+            200、音声の期限は元のまま、旧トークンも音声だけ有効だった。
+          </td>
+          <td>
+            先に必要な枠を確保するか、Provider
+            別の更新成否と期限を明示する。部分失敗を一律に成功扱いしない。
+          </td>
+        </tr>
+        <tr id="finding-14">
+          <th scope="row">14・高・再現</th>
+          <td>
+            <strong>長寿命接続の更新履歴が全体の受付枠を埋める</strong><br /><code
+              >agent-connection-controller:952,1546,1574</code
+            >、<code>config:482</code>
+          </td>
+          <td>
+            上限 3、TTL 1 秒で同じ接続を 1.2 秒おきに別キーで更新。200 が 3 回、以後 503 が 2
+            回。active 中は過去の renew を破棄しない。既定上限 1000 を他の接続とも共有する。
+          </td>
+          <td>
+            有効な接続の再送保証を維持しつつ、更新世代単位の保存、接続別上限、作成用の予約枠を設計する。
+          </td>
+        </tr>
+        <tr id="finding-15">
+          <th scope="row">15・高・再現</th>
+          <td>
+            <strong>主系障害のたびに独立音声を重複確保する</strong><br /><code
+              >agent-connection-controller:385,439,490</code
+            >
+          </td>
+          <td>
+            LLM が利用不能で ASR と TTS が ready の状態で、同じ client
+            と構成を別キーで再度要求。親が failed のため音声の ready 割り当てが 2 件から 4
+            件に増えた。
+          </td>
+          <td>
+            生きている子をセッション単位で再利用する。親を作り直す場合は所有権移行後の旧親 DELETE
+            も試験する。
+          </td>
+        </tr>
+        <tr id="finding-16">
+          <th scope="row">16・高・再現</th>
+          <td>
+            <strong>共有中の Model Broker が失効した lease を返す</strong><br /><code
+              >model-broker:160,188,216</code
+            >、<code>app:149</code>
+          </td>
+          <td>
+            1 件目の参照を保持したまま 2 秒のテスト用 TTL を経過させ、同じモデルを取得。expired
+            と同じ allocationId、既に中断済みの signal が返った。連続利用で参照数が 0
+            にならない時に起こり得る。
+          </td>
+          <td>
+            再利用前に状態と残存期限を確認する。旧世代の close
+            が新世代を解放しないように更新または入れ替える。
+          </td>
+        </tr>
+        <tr id="finding-17">
+          <th scope="row">17・中・再現</th>
+          <td>
+            <strong>一時例外が同じキーで再送しても残る</strong><br /><code
+              >agent-connection-controller:1540,1556</code
+            >、<code>routes/allocations:94</code>
+          </td>
+          <td>
+            allocate が初回だけ例外になる模擬実装で 2 回とも同じ例外。実際の呼び出しは 1
+            回。非成功ステータスの削除処理を例外が通らない。
+          </td>
+          <td>
+            処理の確定状況を確認し、未確定の失敗は該当 Promise
+            だけ除去する。確定済みなら結果を復元する。
+          </td>
+        </tr>
+        <tr id="finding-18">
+          <th scope="row">18・中・静読</th>
+          <td>
+            <strong>処理中でも冪等キーが TTL で消える</strong><br /><code
+              >agent-connection-controller:1549,1574</code
+            >
+          </td>
+          <td>
+            結果が返るまで connectionId
+            がなく、期限超過で同じキーの別処理が入れる。元の失敗処理は同じキーの新しい entry
+            まで削除し得る。
+          </td>
+          <td>処理中は削除せず、完了時から期限を計算する。削除時に entry の同一性を照合する。</td>
+        </tr>
+        <tr id="finding-19">
+          <th scope="row">19・中・静読</th>
+          <td>
+            <strong>作成キーの再送保証と明文化された期間が違う</strong><br /><code
+              >agent-connection-controller:573,1562,1578</code
+            >
+          </td>
+          <td>
+            create は pruneWhileActive を有効にし、idleRelease なしの場合も active のまま TTL
+            で削除可能。終了時から TTL を確保する処理もない。
+          </td>
+          <td>
+            継続的な新規需要と同一操作の再送を分け、期限を API
+            仕様と合わせる。期限前後の異なる本文で 409 の範囲を試験する。
+          </td>
+        </tr>
+        <tr id="finding-20">
+          <th scope="row">20・中・再現</th>
+          <td>
+            <strong>既存セッションの再利用時にカタログ版を再検査しない</strong><br /><code
+              >agent-connection-controller:385,425</code
+            >
+          </td>
+          <td>
+            取得関数の版を A から B に変更し、期待版 A と同一の本文を新しいキーで再送しても
+            201。現在の main は起動時の版を固定するため、動的更新時の問題。
+          </td>
+          <td>再利用前に期待版を照合するか、既存セッションを旧版に固定する契約を明記する。</td>
+        </tr>
+        <tr id="finding-21">
+          <th scope="row">21・中・再現</th>
+          <td>
+            <strong>解放と競合すると個別 health が成功する</strong><br /><code
+              >agent-connection-controller:628,653,1114</code
+            >
+          </td>
+          <td>
+            個別の確認中に接続を解放してから正常応答を返すと、接続は released なのに個別 health は
+            200、ready=true。集約側には再検査がある。
+          </td>
+          <td>非同期確認後に状態と参照先を照合し直す。解放、期限切れ、子の交換を試験する。</td>
+        </tr>
+        <tr id="finding-22">
+          <th scope="row">22・中・再現</th>
+          <td>
+            <strong>SDK が claim できない Provider の待機を終了する</strong><br /><code
+              >client/client-agent-connections:128</code
+            >、<code>agent-connection-controller:726,1426</code>
+          </td>
+          <td>
+            非音声の親が probing、対象だけ readiness=ready、claimable=false の応答で、providers
+            指定の waitUntilReady が即時に成功。親の claim は 409 になる。
+          </td>
+          <td>
+            独立音声は子の準備状態に従い、主系は親の claim 条件も考慮する。古い probe
+            の更新方法も決める。
+          </td>
+        </tr>
+        <tr id="finding-23">
+          <th scope="row">23・低・再現</th>
+          <td>
+            <strong>一度の初期確認で ready 確定処理が二度走る</strong><br /><code
+              >agent-connection-controller:1121,1196,1622</code
+            >
+          </td>
+          <td>単独の正常な LLM 接続で markReady を 2 回計測。保持処理やタイマー設定が重複する。</td>
+          <td>状態遷移の責任を一方に集め、計測と引き継ぎが 1 回であることを検査する。</td>
+        </tr>
+        <tr id="finding-24">
+          <th scope="row">24・中・静読</th>
+          <td>
+            <strong>接続期限を更新しても起動待ちの期限は古い</strong><br /><code
+              >agent-connection-controller:509,974,1284</code
+            >、<code>allocation-api-lifecycle:49</code>
+          </td>
+          <td>
+            作成時に短い TTL で切り詰めた readyDeadline は、pending の renew 後も元の時刻。待機中の
+            operation.deadlineAt も Allocation の更新と連動しない。
+          </td>
+          <td>
+            起動の絶対上限と lease 期限を別に持ち、延長・短縮時の実効期限を状態応答とそろえる。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+  <section id="providers">
+    <h2>Provider の識別・状態確認・コンテキスト</h2>
+    <table>
+      <caption>
+        Provider の識別・状態確認・コンテキストの評価
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">番号・優先度・根拠</th>
+          <th scope="col">指摘と該当箇所</th>
+          <th scope="col">発生条件と影響</th>
+          <th scope="col">改善案と検証方法</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr id="finding-25">
+          <th scope="row">25・高・再現</th>
+          <td>
+            <strong>別インスタンスが前世代の疎通結果を引き継ぐ</strong><br /><code
+              >semantic-readiness:195,242,621</code
+            >
+          </td>
+          <td>
+            同じ endpoint、route、release、選択理由で instanceId と generation を更新。2
+            回目は追加通信なしで cached=true。新世代の推論可否を 10 秒間誤認し得る。
+          </td>
+          <td>
+            providerRevision、instanceId、generation
+            をキャッシュと処理共有のキーに入れ、旧世代の遅延応答を新世代に使わない。
+          </td>
+        </tr>
+        <tr id="finding-26">
+          <th scope="row">26・高・再現</th>
+          <td>
+            <strong>Embedding のモデル版が異なっても ready になる</strong><br /><code
+              >semantic-readiness:533,569</code
+            >、<code>apps/embedding-provider/embedding_api.py:87</code>
+          </td>
+          <td>
+            模擬 /health に期待値と異なる model.revision
+            を返し、同じ次元の正規化済みベクトルを応答させると
+            ready=true。異なる意味空間を混ぜる危険がある。
+          </td>
+          <td>
+            embeddingSpace を返す Provider
+            では識別子、成果物・トークナイザーのダイジェスト、前処理契約を照合する。旧実装で省略された場合の扱いは別に決める。
+          </td>
+        </tr>
+        <tr id="finding-27">
+          <th scope="row">27・中・再現</th>
+          <td>
+            <strong>Embedding の上流飽和が公開容量から消える</strong><br /><code
+              >semantic-readiness:300,359,605</code
+            >
+          </td>
+          <td>
+            上流が active=1、上限 1、待ち上限 0 とし、確認用応答は成功させた。公開結果は
+            active=0、acceptingRequests=true。取得した容量は存在確認にしか使われない。
+          </td>
+          <td>
+            上流と Gateway
+            の値を別々に保持し、重複を足し込まず、制約が厳しい側を受付可否に反映する。
+          </td>
+        </tr>
+        <tr id="finding-28">
+          <th scope="row">28・中・再現</th>
+          <td>
+            <strong>共有した確認結果に前の Provider 名が残る</strong><br /><code
+              >semantic-readiness:198,242,333</code
+            >、<code>agent-connection-controller:752</code>
+          </td>
+          <td>
+            同じ binding と公開モデルを別の名前で確認すると、alias に対して元の provider
+            が返る。名前から capacity を探す claim でも不一致になる。
+          </td>
+          <td>
+            共有キャッシュに名前を保存せず、応答時に要求側の名前を付け直す。並行確認の合流時も同様にする。
+          </td>
+        </tr>
+        <tr id="finding-29">
+          <th scope="row">29・中・再現</th>
+          <td>
+            <strong>Provider revision が入力制約と枠構成の変更を区別しない</strong><br /><code
+              >core/provider-lifecycle:83</code
+            >、<code>catalog-generation:26</code>
+          </td>
+          <td>
+            contextPools.defaultTokens を 131072 から 200000 に、また別試験で
+            chatInput.images.maxImages を 8 から 1 に変更しても同一
+            revision。全体のカタログ版は別計算。
+          </td>
+          <td>
+            実行契約に含める項目を明記し、契約変更時に digest が変わるテストを追加する。speech
+            も扱いを決める。
+          </td>
+        </tr>
+        <tr id="finding-30">
+          <th scope="row">30・中・再現</th>
+          <td>
+            <strong>Profile 選択と Gateway が返す入力予算が異なる</strong><br /><code
+              >core/agent-connection:336</code
+            >、<code>chat-input-gateway:40</code>
+          </td>
+          <td>
+            上限 8192、予約 2048、余白 128、入力 7500、要求出力 100
+            の場合、選択は成功するが入力予算は 6016。明示出力を使う Gateway の式では 7964。
+          </td>
+          <td>明示出力と省略時の計算を共通化する。保守的な既定予算も必要なら名前を分ける。</td>
+        </tr>
+        <tr id="finding-31">
+          <th scope="row">31・中・静読</th>
+          <td>
+            <strong>利用者が選べるコンテキスト容量を一覧から判別できない</strong><br /><code
+              >agent-connection-controller:251,319</code
+            >、<code>config/local-node/runtimes.yaml:462</code>
+          </td>
+          <td>
+            v3 は上限 200000 を示すが、対象 route の既定は 131072。指定可能な離散値と既定値の組は
+            Profile 一覧に含まれない。
+          </td>
+          <td>選択可能値、既定値、確定した容量を別々に公開し、省略時の SDK 試験を追加する。</td>
+        </tr>
+        <tr id="finding-32">
+          <th scope="row">32・中・静読</th>
+          <td>
+            <strong>fallback 時の容量検査が primary に固定される</strong><br /><code
+              >controller:493</code
+            >、<code>agent-connection-controller:319</code>、<code
+              >gateway:509</code
+            >
+          </td>
+          <td>
+            接続作成は最初の primary の pool だけを参照し、Gateway は採用 runtime
+            で再検査する。異なる pool の候補を追加すると作成と推論の判定がずれる。現行の対象 route
+            は単一候補。
+          </td>
+          <td>全候補の互換性を登録時に検査するか、解決後の binding で確定する。</td>
+        </tr>
+        <tr id="finding-33">
+          <th scope="row">33・中・静読</th>
+          <td>
+            <strong>観測失敗を停止済みと同じ COLD で扱う</strong><br /><code
+              >backends/routing:36</code
+            >、<code>core/status:21</code>、<code
+              >core/route-selector:57</code
+            >
+          </td>
+          <td>
+            backend.list の失敗や観測欠落を Unknown、応答なしで表すが、deriveStatus は COLD
+            に変換する。非 resident の場合は起動可能と判断される。
+          </td>
+          <td>
+            停止確認済みと観測不能を分け、再観測または明示的なエラーを選ぶ。状態不明時の二重起動判断を試験する。
+          </td>
+        </tr>
+        <tr id="finding-34">
+          <th scope="row">34・中・静読</th>
+          <td>
+            <strong>モデル名と最後の文だけで出力文法を追加する</strong><br /><code
+              >app-gateway-request:148</code
+            >、<code>app-http:103</code>
+          </td>
+          <td>
+            qwen3.8 の最終文が Reply with just X. 形式なら role 未確認で grammar
+            を追加し、投機生成も変更する。モデル比較や自由応答の評価結果に影響する。
+          </td>
+          <td>
+            互換処理を明示的なアダプターに移す。評価専用の出力制約は評価リクエスト側で指定する。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+  <section id="operations">
+    <h2>運用・観測</h2>
+    <table>
+      <caption>
+        運用・観測の評価
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">番号・優先度・根拠</th>
+          <th scope="col">指摘と該当箇所</th>
+          <th scope="col">発生条件と影響</th>
+          <th scope="col">改善案と検証方法</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr id="finding-35">
+          <th scope="row">35・中・再現</th>
+          <td>
+            <strong>同じ llama-swap 一覧を観測 1 回につき 20 回取得する</strong><br /><code
+              >backends/llama-swap:137,154,392</code
+            >、<code>config:388</code>
+          </td>
+          <td>
+            ソース設定の 39 runtime のうち 20 が同じ listener を共有。模擬 request で list 1 回に
+            /running が 20 回。切替中は同一観測内でも時点がずれる。
+          </td>
+          <td>listener ごとに 1 回取得して索引化し、ready の個別確認だけを残す。</td>
+        </tr>
+        <tr id="finding-36">
+          <th scope="row">36・中・再現</th>
+          <td>
+            <strong>起動世代の数だけメトリクス系列が増える</strong><br /><code
+              >provider-instance-manager:466</code
+            >、<code>main:203,256</code>、<code
+              >metrics:63,107</code
+            >
+          </td>
+          <td>
+            同じ runtime と revision の起動イベントを generation だけ変えて 1000 回記録すると 1000
+            系列が残った。停止と起動の反復でメモリと出力が増える。
+          </td>
+          <td>世代や hold の until はログに残し、メトリクスは固定ラベルの計数と最新値に分ける。</td>
+        </tr>
+        <tr id="finding-37">
+          <th scope="row">37・中・再現</th>
+          <td>
+            <strong>アイドル停止失敗後の再試行予定がない</strong><br /><code
+              >provider-instance-manager:407,433</code
+            >、<code>main:616</code>
+          </td>
+          <td>
+            停止を 1 回失敗させると FAILED、idleDeadline
+            は未設定。通常の観測周期内にこの管理レコードの停止を再試行する処理がない。
+          </td>
+          <td>
+            停止未確認を明示してバックオフ付きで再照合する。再取得済み世代を停止しないことも検査する。
+          </td>
+        </tr>
+        <tr id="finding-38">
+          <th scope="row">38・中・静読</th>
+          <td>
+            <strong>メモリ不足が続くと再回収を試さない</strong><br /><code
+              >main:108</code
+            >、<code>memory-reclaimer:30</code>
+          </td>
+          <td>
+            起動直前の待機ループは理由が変わった時だけ回収する。最初の回収では保護されていた候補が後から解放可能になっても同じ理由の間は再試行しない。
+          </td>
+          <td>ログの重複抑制と再回収の条件を分離し、参照解放や一定間隔で再評価する。</td>
+        </tr>
+        <tr id="finding-39">
+          <th scope="row">39・低・静読</th>
+          <td>
+            <strong>テレメトリ欠落後も前回の空き容量が残る</strong><br /><code
+              >main:87</code
+            >、<code>metrics:87</code>
+          </td>
+          <td>
+            計測不能なら更新せず、個別フィールド欠落時も前の gauge
+            を消さない。監視では古い値を現在値と見分けにくい。
+          </td>
+          <td>観測の成功フラグと最終成功時刻を公開し、欠落時の表示を無効化する。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+  <section id="storage">
+    <h2>動画・3D・画像の保存と復旧</h2>
+    <table>
+      <caption>
+        動画・3D・画像の保存と復旧の評価
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">番号・優先度・根拠</th>
+          <th scope="col">指摘と該当箇所</th>
+          <th scope="col">発生条件と影響</th>
+          <th scope="col">改善案と検証方法</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr id="finding-40">
+          <th scope="row">40・高・再現</th>
+          <td>
+            <strong>動画を削除しても件数上限が回復しない</strong><br /><code
+              >video-manager:105,187</code
+            >
+          </td>
+          <td>
+            削除後は一覧 0 件、内部記録 1 件。削除済み記録をメモリ上で 1000 件にした試験で新規受付は
+            507 video_storage_full。失敗や取消も同じ上限に含まれる。
+          </td>
+          <td>
+            冪等キーの削除記録と保存物の件数枠を分ける。上限到達後に 1
+            件削除して新規受付できることを確認する。
+          </td>
+        </tr>
+        <tr id="finding-41">
+          <th scope="row">41・高・再現</th>
+          <td>
+            <strong>未完成の動画ディレクトリ一つで初期化に失敗する</strong><br /><code
+              >video-manager:46,112</code
+            >、<code>main:515</code>
+          </td>
+          <td>
+            mkdir 後、record.json 保存前の中断を空ディレクトリで模擬。initialize が ENOENT
+            で中断した。以後の正常ジョブも読み込まれない可能性がある。
+          </td>
+          <td>
+            一時領域に記録を完成させてから公開する。起動時は未確定の項目を隔離し、正常な保存物の読取と新規受付の可否を分ける。
+          </td>
+        </tr>
+        <tr id="finding-42">
+          <th scope="row">42・高・再現</th>
+          <td>
+            <strong>3D 再試行の古いキーを再送すると再実行される</strong><br /><code
+              >mesh-manager:130,145</code
+            >
+          </td>
+          <td>
+            必ず失敗する模擬 worker で初回の後にキー A、B、A の順で retry。合計 4
+            回実行した。retryKey は最後の 1 件しか保持しない。
+          </td>
+          <td>
+            ジョブとキーの組ごとに再試行履歴を保存する。再起動後の遅延再送を含めて合計 3
+            回に抑える。
+          </td>
+        </tr>
+        <tr id="finding-43">
+          <th scope="row">43・中・再現</th>
+          <td>
+            <strong>3D の作成だけ UUID の大文字小文字を別キーと扱う</strong><br /><code
+              >mesh-manager:99,125</code
+            >、<code>video-manager:89</code>
+          </td>
+          <td>
+            同じ本文と同じ UUID の小文字版・大文字版で別 jobId を取得。動画作成と 3D retry
+            は小文字に正規化する。
+          </td>
+          <td>
+            キーを文字列として区別するか UUID
+            として統一するかを決め、既存の保存済みキーとの移行も試験する。
+          </td>
+        </tr>
+        <tr id="finding-44">
+          <th scope="row">44・中・再現</th>
+          <td>
+            <strong>3D のタイトル変更がジョブ応答に反映されない</strong><br /><code
+              >routes/mesh:70</code
+            >、<code>mesh-store:126</code>、<code
+              >mesh-manager:48,94</code
+            >
+          </td>
+          <td>
+            PATCH 後に asset のタイトルは変更済み、job.asset は元のまま。初期化時には asset
+            から作り直すため、再起動の前後でも異なる。
+          </td>
+          <td>
+            最新の asset を参照するか、生成時のスナップショットと明示して再起動前後で統一する。
+          </td>
+        </tr>
+        <tr id="finding-45">
+          <th scope="row">45・高・静読</th>
+          <td>
+            <strong>3D 公開中の中断で再公開に失敗し続ける経路がある</strong><br /><code
+              >mesh-store:116</code
+            >、<code>mesh-manager:54,72</code>
+          </td>
+          <td>
+            publish-&lt;id&gt; 作成後かつ rename 前の中断では、復旧時の publish
+            が同じディレクトリを再作成して失敗する。storageReady が false
+            になり末尾の掃除も抑制される。
+          </td>
+          <td>
+            中間ディレクトリを検証して再開するか、検証済みの元データから安全に作り直す。各書込み境界の中断を試験する。
+          </td>
+        </tr>
+        <tr id="finding-46">
+          <th scope="row">46・中・静読</th>
+          <td>
+            <strong>動画の取消記録と進捗記録が逆順に保存され得る</strong><br /><code
+              >video-manager:82,184</code
+            >
+          </td>
+          <td>
+            create の直列化に対し、cancel の save と run の update
+            は同じファイルへ並行して書く。個々の rename
+            は原子的でも、古い内容が最後に残る余地がある。
+          </td>
+          <td>ジョブ単位で全更新を直列化し、取消意図が後続の保存で消えないことを試験する。</td>
+        </tr>
+        <tr id="finding-47">
+          <th scope="row">47・中・静読</th>
+          <td>
+            <strong>動画削除の途中で中断すると実ファイルが残る</strong><br /><code
+              >video-manager:46,187</code
+            >
+          </td>
+          <td>
+            削除記録を先に確定してから出力と metadata.json を消す。再起動時に削除済み terminal
+            の残存ファイルを再削除しない。容量集計からも外れる。
+          </td>
+          <td>
+            削除記録をもとに出力とメタデータの消去を再開する。失敗・取消で残ったファイルも点検する。
+          </td>
+        </tr>
+        <tr id="finding-48">
+          <th scope="row">48・中・静読</th>
+          <td>
+            <strong>3D ジョブの終了通知が掃除の失敗で届かない</strong><br /><code
+              >mesh-manager:203,228</code
+            >
+          </td>
+          <td>
+            finally 内の作業ディレクトリ削除が例外になると runningDone.resolve に届かない。既に
+            Promise を待っている cancel が完了できない。
+          </td>
+          <td>
+            完了通知を最内側の finally
+            で保証し、掃除は別途再試行する。削除失敗を注入して待機者の終了を確認する。
+          </td>
+        </tr>
+        <tr id="finding-49">
+          <th scope="row">49・中・静読</th>
+          <td>
+            <strong>画像本体と生成履歴の削除が途中で分離し得る</strong><br /><code
+              >image-generation-store:53</code
+            >、<code>image-artifact-manager:77,161</code>
+          </td>
+          <td>
+            ファイル削除後の SQLite DELETE や COMMIT が失敗すると DB
+            だけが戻り、プロンプトを含む履歴が残り得る。部分的に失敗した一括整理でも同様。
+          </td>
+          <td>削除意図を永続化し、再起動時に再照合する。公開準備中の画像と削除待ちを区別する。</td>
+        </tr>
+        <tr id="finding-50">
+          <th scope="row">50・中・静読</th>
+          <td>
+            <strong>動画イベントの既定接続時間が想定生成時間より短い</strong><br /><code
+              >client/index:123</code
+            >、<code>client/client-videos:14</code>、<code
+              >client/client-transport:39</code
+            >
+          </td>
+          <td>
+            SDK の既定は 300 秒で受信中もタイマーが有効。ソースの動画説明は生成約 9
+            分、サーバー側の既定上限は 1200 秒。継続購読が途中で切れ得る。
+          </td>
+          <td>
+            イベント専用の期限を設け、途切れた場合は jobId
+            で状態照会または再購読する。再生成を伴わないことを試験する。
+          </td>
+        </tr>
+        <tr id="finding-51">
+          <th scope="row">51・低・静読</th>
+          <td>
+            <strong>部分取得でも 3D 全体を読み直してハッシュ化する</strong><br /><code
+              >routes/mesh:76</code
+            >、<code>mesh-store:96</code>
+          </td>
+          <td>
+            Range と If-None-Match 判定の前に最大 256 MiB
+            を読み込む。読み込み中は同じストアの更新も待つ。
+          </td>
+          <td>
+            整合性の保証を維持し、検証済みファイルの世代とサイズに基づき部分配信する。小範囲の反復取得でメモリと待ち時間を測る。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+  <section id="verification">
+    <h2>検証・保守</h2>
+    <table>
+      <caption>
+        検証・保守の評価
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">番号・優先度・根拠</th>
+          <th scope="col">指摘と該当箇所</th>
+          <th scope="col">発生条件と影響</th>
+          <th scope="col">改善案と検証方法</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr id="finding-52">
+          <th scope="row">52・中・静読</th>
+          <td>
+            <strong>Embedding の Python テストが標準チェックから外れている</strong><br /><code
+              >package.json:54,61</code
+            >、<code>scripts/check-release:5</code>
+          </td>
+          <td>
+            test:embedding-provider は個別に実行して 5 件成功。check
+            とリリース用の実行列には含まれない。
+          </td>
+          <td>
+            標準チェックまたは必須の独立ジョブに入れ、uv と Python 3.13 の準備を CI で明示する。
+          </td>
+        </tr>
+        <tr id="finding-53">
+          <th scope="row">53・中・静読</th>
+          <td>
+            <strong>実環境依存の 11 テストが省略されても通常の検査は成功する</strong><br /><code
+              >backends/compute/executor.live.test:6</code
+            >、<code>compute/api.live.test:12</code>、<code
+              >routes/docling-documents.integration.test:10</code
+            >
+          </td>
+          <td>
+            CPU 実行系 10 件と Docling 連携 1 件は環境変数で skip される。今回の apps/packages
+            でも全件が対象。
+          </td>
+          <td>
+            通常のローカル試験と別に、対応環境での実行件数と未実施項目をリリース証跡へ記録する。
+          </td>
+        </tr>
+        <tr id="finding-54">
+          <th scope="row">54・低・静読</th>
+          <td>
+            <strong>重要な接続境界がカバレッジ集計で目立ちにくい</strong><br /><code
+              >scripts/check-coverage:11</code
+            >、<code>main:238</code>
+          </td>
+          <td>
+            今回の行カバレッジは systemd.ts が 62.19%、client-videos.ts が 38.46%。main.ts
+            は集計に現れない。semantic-readiness.ts は 100% でも世代違いを検出できなかった。
+          </td>
+          <td>
+            本番の組み立てをテスト可能な関数に分け、停止後の再取得、世代交代、共有ゲートを試験する。率と遷移の両方を追う。
+          </td>
+        </tr>
+        <tr id="finding-55">
+          <th scope="row">55・低・静読</th>
+          <td>
+            <strong>Model Broker に効かないポーリング設定が残る</strong><br /><code
+              >model-broker:128,277</code
+            >、<code>app:148</code>
+          </td>
+          <td>
+            pollIntervalMs は検証するが待機は waitForAllocation
+            と残り期限を使う。設定変更で応答性が変わると誤解しやすい。
+          </td>
+          <td>通知方式へ移行済みなら設定を非推奨化し、起動期限の設定だけを説明する。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+</article>

@@ -1,9 +1,10 @@
 import {
   chatCompletionRequestSchema,
   getRuntime,
+  audioSpeechRequestSchema,
+  inspectSpeechControls,
   type Registry,
   type AgentProviderContextWindow,
-  type RuntimeProtocol,
 } from "@larm/core";
 import { requestObservation } from "./observability";
 import type { Context } from "hono";
@@ -17,13 +18,7 @@ import type { ControlPlane } from "./controller";
 import type { MetricsRegistry, RequestTracker } from "./metrics";
 import type { LlamaPromptRetention } from "@larm/backends";
 
-export type ModelBrokerGatewayRoute = {
-  protocol: RuntimeProtocol;
-  upstreamPath: string;
-  bodyMode: "buffered" | "stream" | "none";
-  maxBodyBytes: number;
-  capability?: string;
-};
+export type ModelBrokerGatewayRoute = import("./app-gateway-ingress").GatewayRouteOptions;
 
 export async function handleModelBrokerGateway(input: {
   context: Context;
@@ -82,7 +77,7 @@ export async function handleModelBrokerGateway(input: {
   const brokerEnd = requestObservation(c.req.raw)?.stage("broker_acquire");
   let lease;
   try {
-    lease = await broker.acquire(directModel, options.protocol, c.req.raw.signal);
+    lease = await broker.acquire(directModel, options.protocol, options.speechSocket?.signal ?? c.req.raw.signal);
   } catch (error) {
     if (error instanceof ModelBrokerError) {
       input.onEvent?.({ name: "monitoring_request_rejected", labels: { reason: error.code } });
@@ -104,6 +99,14 @@ export async function handleModelBrokerGateway(input: {
       "model",
     ), 503);
   }
+  if (options.protocol === "openai.audio-speech.v1" && directRequestBytes) {
+    const request = audioSpeechRequestSchema.parse(JSON.parse(new TextDecoder().decode(directRequestBytes)));
+    const error = inspectSpeechControls(runtime.speech, request);
+    if (error) {
+      await lease.close();
+      return c.json(openAiErrorBody(error.code, error.message, error.param), 400);
+    }
+  }
   try {
     return await proxyGateway({
       request: c.req.raw,
@@ -121,14 +124,15 @@ export async function handleModelBrokerGateway(input: {
       bootEpoch: input.identity.bootEpoch,
       executionGate: input.executionGate,
       fetchImpl: input.gatewayFetch,
+      speechSocket: options.speechSocket,
       ...(runtime.promptRetention && input.promptRetention && input.retentionPrincipal ? {
         prepareUpstreamHeaders: (binding, requestId, signal, metadata) => input.promptRetention!.headers({
-          cacheKey: metadata.promptCacheKey,
+          cacheKey: metadata.promptCacheKey, contextTokens: metadata.contextTokens,
           principal: input.retentionPrincipal!, connection: `broker:${directModel}`, epoch: input.identity.bootEpoch,
           instance: [binding.runtime, binding.endpoint, runtime, lease.release,
-            input.control.getProviderInstances().filter(({ instance }) => instance.runtimeId === binding.runtime).map(({ instance }) => [instance.id, instance.generation, instance.revision])],
+            input.control.getProviderInstances().filter(({ instance }) => instance.runtimeId === binding.runtime).map(({ instance }) => [instance.id, instance.generation, instance.revision]), metadata.contextTokens],
           expiresAt: (input.now ?? Date.now)() + runtime.promptRetention!.idleTtlMs, now: (input.now ?? Date.now)(),
-          requestId, endpoint: binding.endpoint, policy: runtime.promptRetention!, signal,
+          requestId, endpoint: binding.endpoint, policy: runtime.promptRetention!, contextPools: runtime.contextPools, signal,
           runtimeId: binding.runtime,
         }),
       } : {}),
@@ -170,7 +174,10 @@ export async function handleModelBrokerGateway(input: {
             body: openAiErrorBody("model_unavailable", "model binding is no longer ready", "model"),
           };
         }
-        if (current.body.runtime !== lease.runtime || current.body.endpoint !== lease.endpoint) {
+        if (current.body.runtime !== lease.runtime || current.body.endpoint !== lease.endpoint
+          || current.body.providerRevision !== lease.providerRevision
+          || current.body.instanceId !== lease.instanceId
+          || current.body.instanceGeneration !== lease.instanceGeneration) {
           return {
             ok: false,
             status: 409,

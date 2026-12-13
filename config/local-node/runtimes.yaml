@@ -15,6 +15,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 0
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 12
       maxConcurrentAllocations: 1
       maxConcurrentRequests: 1
@@ -26,6 +27,59 @@ runtimes:
       healthPort: 8104
       healthPath: /health
       endpoint: http://127.0.0.1:8104
+  unlimited-svg-photo:
+    artifacts:
+      - unlimited-svg-q8
+      - unlimited-svg-projector-bf16
+    capability:
+      - image.vectorize
+    protocol: larm.image-vectorization.v2
+    backend: systemd
+    node: local-node
+    policy:
+      class: elastic
+      lifecycle: managed
+      warm:
+        minInstances: 0
+        idleTtlSeconds: 0
+    resources:
+      startupMemory: accelerator
+      estimatedMemoryGB: 12
+      maxConcurrentAllocations: 1
+      maxConcurrentRequests: 1
+      maxQueuedRequests: 0
+      queueTimeoutMs: 100
+    deployment:
+      scope: user
+      service: larm-unlimited-svg-photo.service
+      healthPort: 8106
+      healthPath: /health
+      endpoint: http://127.0.0.1:8106
+  vtracer:
+    capability:
+      - image.vectorize
+    protocol: larm.image-vectorization.v2
+    backend: systemd
+    node: local-node
+    policy:
+      class: elastic
+      lifecycle: managed
+      warm:
+        minInstances: 0
+        idleTtlSeconds: 0
+    resources:
+      startupMemory: cpu
+      estimatedMemoryGB: 2
+      maxConcurrentAllocations: 1
+      maxConcurrentRequests: 1
+      maxQueuedRequests: 0
+      queueTimeoutMs: 100
+    deployment:
+      scope: user
+      service: larm-vtracer.service
+      healthPort: 8105
+      healthPath: /health
+      endpoint: http://127.0.0.1:8105
   lfm3-vl:
     chatInput: {}
     artifacts:
@@ -81,6 +135,7 @@ runtimes:
       allowedModes:
         - source-rebuild
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 40
       maxConcurrentAllocations: 1
       maxConcurrentRequests: 1
@@ -99,6 +154,7 @@ runtimes:
       - llm.reasoning
       - llm.coding
     protocol: openai.chat-completions.v1
+    chatCompatibility: qwen38-tool-choice-v1
     backend: llama-swap
     node: local-node
     policy:
@@ -128,6 +184,7 @@ runtimes:
       - llm.reasoning
       - llm.coding
     protocol: openai.chat-completions.v1
+    chatCompatibility: qwen38-tool-choice-v1
     backend: llama-swap
     node: local-node
     policy:
@@ -157,6 +214,7 @@ runtimes:
       - llm.reasoning
       - llm.coding
     protocol: openai.chat-completions.v1
+    chatCompatibility: qwen38-tool-choice-v1
     backend: llama-swap
     node: local-node
     policy:
@@ -216,6 +274,7 @@ runtimes:
       - llm.reasoning
       - llm.coding
     protocol: openai.chat-completions.v1
+    chatCompatibility: qwen38-tool-choice-v1
     backend: llama-swap
     node: local-node
     policy:
@@ -366,106 +425,6 @@ runtimes:
       listen: http://127.0.0.1:8083
       endpoint: http://127.0.0.1:8083/upstream/gemma4-26b-conversation
       backendEndpoint: http://127.0.0.1:8083/upstream/gemma4-26b-conversation
-  lfm25-conversation:
-    textInput:
-      protocol: llama-chat-input-tokens.v1
-      engineBuild: llama.cpp-d05706b-larm-retention-v1
-    artifacts:
-      - lfm25-24b-a2b-qad-q4-0
-    capability:
-      - llm.general
-      - llm.reasoning
-      - llm.coding
-    protocol: openai.chat-completions.v1
-    reasoning:
-      defaultEffort: medium
-      budgets:
-        low: 64
-        medium: 256
-        high: 512
-        max: -1
-    backend: llama-swap
-    node: local-node
-    policy:
-      class: preferred
-      lifecycle: managed
-      warm:
-        minInstances: 0
-        idleTtlSeconds: 60
-      swapGroup: conversation-llm-slot
-    resources:
-      estimatedMemoryGB: 40
-      maxConcurrentAllocations: 4
-      maxConcurrentRequests: 4
-      maxQueuedRequests: 16
-      queueTimeoutMs: 30000
-    deployment:
-      chatAdapter: llama-reasoning-budget-v1
-      modelId: lfm25-conversation
-      listen: http://127.0.0.1:8083
-      endpoint: http://127.0.0.1:8083/upstream/lfm25-conversation
-      backendEndpoint: http://127.0.0.1:8083/upstream/lfm25-conversation
-    promptRetention:
-      protocol: larm-prompt-cache.v1
-      maxBytes: 8589934592
-      principalMaxBytes: 4294967296
-      entryMaxBytes: 1073741824
-      stagingMaxBytes: 1073741824
-      metadataMaxBytes: 67108864
-      maxEntries: 64
-      principalMaxEntries: 16
-      idleTtlMs: 300000
-      maxAgeMs: 1800000
-  lfm3-conversation:
-    textInput:
-      protocol: llama-chat-input-tokens.v1
-      engineBuild: llama.cpp-d05706b-larm-retention-v1
-    artifacts:
-      - lfm3-1.7b-qad-q4-0
-    capability:
-      - llm.general
-      - llm.reasoning
-    protocol: openai.chat-completions.v1
-    reasoning:
-      defaultEffort: medium
-      readinessDisableThinking: true
-      budgets:
-        low: 64
-        medium: 256
-        high: 512
-        max: -1
-    backend: llama-swap
-    node: local-node
-    policy:
-      class: preferred
-      lifecycle: managed
-      warm:
-        minInstances: 0
-        idleTtlSeconds: 60
-      swapGroup: conversation-llm-slot
-    resources:
-      estimatedMemoryGB: 12
-      maxConcurrentAllocations: 4
-      maxConcurrentRequests: 4
-      maxQueuedRequests: 16
-      queueTimeoutMs: 30000
-    deployment:
-      chatAdapter: llama-reasoning-budget-v1
-      modelId: lfm3-conversation
-      listen: http://127.0.0.1:8083
-      endpoint: http://127.0.0.1:8083/upstream/lfm3-conversation
-      backendEndpoint: http://127.0.0.1:8083/upstream/lfm3-conversation
-    promptRetention:
-      protocol: larm-prompt-cache.v1
-      maxBytes: 8589934592
-      principalMaxBytes: 4294967296
-      entryMaxBytes: 1073741824
-      stagingMaxBytes: 1073741824
-      metadataMaxBytes: 67108864
-      maxEntries: 64
-      principalMaxEntries: 16
-      idleTtlMs: 300000
-      maxAgeMs: 1800000
   ornith15-strix-conversation:
     chatInput: {}
     artifacts:
@@ -489,7 +448,7 @@ runtimes:
     resources:
       estimatedMemoryGB: 56
       maxConcurrentAllocations: 4
-      maxConcurrentRequests: 4
+      maxConcurrentRequests: 3
       maxQueuedRequests: 16
       queueTimeoutMs: 30000
     deployment:
@@ -499,15 +458,22 @@ runtimes:
       backendEndpoint: http://127.0.0.1:8083/upstream/ornith15-strix-conversation
     promptRetention:
       protocol: larm-prompt-cache.v1
-      maxBytes: 25769803776
-      principalMaxBytes: 25769803776
-      entryMaxBytes: 8589934592
-      stagingMaxBytes: 8589934592
+      maxBytes: 6442450944
+      principalMaxBytes: 6442450944
+      entryMaxBytes: 2147483648
+      stagingMaxBytes: 2147483648
       metadataMaxBytes: 67108864
       maxEntries: 64
       principalMaxEntries: 16
       idleTtlMs: 300000
       maxAgeMs: 1800000
+    contextPools:
+      defaultTokens: 131072
+      pools:
+        - maxTokens: 200000
+          slots: 1
+        - maxTokens: 131072
+          slots: 2
   ornith15-conversation:
     artifacts:
       - ornith15-35b-quality
@@ -668,6 +634,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 60
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 10
       maxConcurrentRequests: 1
       maxQueuedRequests: 0
@@ -691,6 +658,7 @@ runtimes:
         minInstances: 1
         idleTtlSeconds: 60
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 1
       maxConcurrentRequests: 1
       maxQueuedRequests: 0
@@ -699,7 +667,68 @@ runtimes:
       service: whisper-asr.service
       healthPort: 8085
       endpoint: http://127.0.0.1:8085
+  audio8-tts-realistic:
+    artifacts:
+      - audio8-tts-realistic-snapshot
+    capability:
+      - speech.tts
+    protocol: openai.audio-speech.v1
+    speech:
+      speed: { minimum: 1, maximum: 1, default: 1 }
+      pitch_scale: { minimum: 0, maximum: 0, default: 0 }
+      intonation_scale: { minimum: 1, maximum: 1, default: 1 }
+    backend: systemd
+    node: local-node
+    policy:
+      class: preferred
+      lifecycle: managed
+      warm:
+        minInstances: 0
+        idleTtlSeconds: 0
+    resources:
+      startupMemory: accelerator
+      estimatedMemoryGB: 8
+      maxConcurrentRequests: 1
+      maxQueuedRequests: 0
+      queueTimeoutMs: 1000
+    deployment:
+      scope: user
+      service: audio8-tts.service
+      healthPort: 8097
+      endpoint: http://127.0.0.1:8097
+  miyabi-tts:
+    capability: [speech.tts]
+    protocol: openai.audio-speech.v1
+    speech:
+      style: true
+      stream: true
+      duplex: true
+      speed: { minimum: 1.4, maximum: 1.4, default: 1.4 }
+      pitch_scale: { minimum: 0, maximum: 0, default: 0 }
+      intonation_scale: { minimum: 1, maximum: 1, default: 1 }
+    backend: systemd
+    node: local-node
+    policy:
+      class: preferred
+      lifecycle: managed
+      warm: { minInstances: 1, idleTtlSeconds: 0 }
+    resources:
+      startupMemory: accelerator
+      estimatedMemoryGB: 4
+      maxConcurrentRequests: 1
+      maxQueuedRequests: 0
+      queueTimeoutMs: 1000
+    deployment:
+      scope: user
+      service: miyabi-tts.service
+      healthPort: 8107
+      endpoint: http://127.0.0.1:8107
   voicevox-tts:
+    speech:
+      style: true
+      speed: { minimum: 0.5, maximum: 2, default: 1 }
+      pitch_scale: { minimum: -0.15, maximum: 0.15, default: 0 }
+      intonation_scale: { minimum: 0, maximum: 2, default: 1 }
     capability:
       - speech.tts
     protocol: openai.audio-speech.v1
@@ -710,8 +739,9 @@ runtimes:
       lifecycle: managed
       warm:
         minInstances: 1
-        idleTtlSeconds: 60
+        idleTtlSeconds: 0
     resources:
+      startupMemory: cpu
       estimatedMemoryGB: 1
       maxConcurrentRequests: 1
       maxQueuedRequests: 0
@@ -721,6 +751,8 @@ runtimes:
       healthPort: 8084
       endpoint: http://127.0.0.1:8084
   kittentts-nano:
+    speech:
+      speed: { minimum: 0.5, maximum: 2, default: 1 }
     artifacts:
       - kitten-tts-nano-fp32
       - kitten-tts-nano-voices
@@ -737,6 +769,7 @@ runtimes:
         minInstances: 1
         idleTtlSeconds: 60
     resources:
+      startupMemory: cpu
       estimatedMemoryGB: 1.5
       maxConcurrentRequests: 1
       maxQueuedRequests: 2
@@ -760,6 +793,7 @@ runtimes:
         minInstances: 1
         idleTtlSeconds: 60
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 5
       maxConcurrentRequests: 1
       maxQueuedRequests: 0
@@ -801,9 +835,10 @@ runtimes:
       class: preferred
       lifecycle: managed
       warm:
-        minInstances: 1
+        minInstances: 0
         idleTtlSeconds: 60
     resources:
+      startupMemory: cpu
       estimatedMemoryGB: 1
       maxConcurrentAllocations: 8
       maxConcurrentRequests: 1
@@ -814,6 +849,54 @@ runtimes:
       healthPort: 44512
       healthPath: /health
       endpoint: http://127.0.0.1:44512
+  ruri-v3-130m:
+    artifacts:
+      - ruri-v3-130m
+    capability:
+      - embedding.ruri-v3-130m
+    protocol: larm.embedding.v1
+    embedding:
+      contractVersion: larm-embedding.v1
+      workload: embedding
+      model:
+        id: cl-nagoya/ruri-v3-130m
+        revision: e3114c6ee10dbab8b4b235fbc6dcf9dd4d5ac1a6
+        artifactDigest: d54a6f15699221b4683b5c121c8fc9ab54982fc8cbacb363d0f2b6aa1ebfdffb
+      dimension: 512
+      inputTypes:
+        - query
+        - passage
+      prefixes:
+        query: "検索クエリ: "
+        passage: "検索文書: "
+      normalization: l2
+      tokenization:
+        kind: sentencepiece-unigram
+        tokenizerDigest: 0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062
+        maxTokens: 8192
+        truncation: end
+        pooling: mean
+    backend: systemd
+    node: local-node
+    policy:
+      class: preferred
+      lifecycle: managed
+      warm:
+        minInstances: 1
+        idleTtlSeconds: 60
+    resources:
+      startupMemory: cpu
+      estimatedMemoryGB: 16
+      maxConcurrentAllocations: 8
+      maxConcurrentRequests: 1
+      maxQueuedRequests: 32
+      queueTimeoutMs: 30000
+    deployment:
+      service: larm-ruri-embedding.service
+      healthPort: 44513
+      healthPath: /health
+      endpoint: http://127.0.0.1:44513
+      scope: user
   laya-system-one:
     artifacts:
       - laya-multilingual
@@ -829,6 +912,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 60
     resources:
+      startupMemory: cpu
       estimatedMemoryGB: 2
       maxConcurrentAllocations: 1
       maxConcurrentRequests: 1
@@ -854,6 +938,7 @@ runtimes:
         minInstances: 1
         idleTtlSeconds: 60
     resources:
+      startupMemory: cpu
       estimatedMemoryGB: 1
       maxConcurrentAllocations: 4
       maxConcurrentRequests: 1
@@ -879,6 +964,7 @@ runtimes:
         minInstances: 1
         idleTtlSeconds: 60
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 3.5
       maxConcurrentRequests: 1
       maxQueuedRequests: 1
@@ -890,9 +976,10 @@ runtimes:
       endpoint: http://127.0.0.1:8089
   d1-system-one:
     artifacts:
-      - d1-2b
+      - d1-3b
     capability:
       - decision.game
+      - decision.general
     protocol: larm.system-one.v1
     backend: systemd
     node: local-node
@@ -903,6 +990,7 @@ runtimes:
         minInstances: 0
         idleTtlSeconds: 120
     resources:
+      startupMemory: accelerator
       estimatedMemoryGB: 10
       maxConcurrentAllocations: 4
       maxConcurrentRequests: 1
@@ -913,6 +1001,134 @@ runtimes:
       healthPort: 8093
       healthPath: /health
       endpoint: http://127.0.0.1:8093
+  lfm3-vl-perception:
+    artifacts:
+      - lfm3-vl-2b-qad-q4-0
+      - lfm3-vl-2b-vision-f16
+    capability:
+      - vision.perception
+    protocol: larm.visual-perception.v1
+    backend: systemd
+    node: local-node
+    policy:
+      class: elastic
+      lifecycle: managed
+      warm:
+        minInstances: 0
+        idleTtlSeconds: 0
+    resources:
+      startupMemory: accelerator
+      estimatedMemoryGB: 4
+      maxConcurrentAllocations: 1
+      maxConcurrentRequests: 1
+      maxQueuedRequests: 0
+      queueTimeoutMs: 100
+    deployment:
+      scope: user
+      service: lfm3-vl-perception.service
+      healthPort: 8095
+      healthPath: /health
+      endpoint: http://127.0.0.1:8095
+  lfm25-conversation:
+    textInput:
+      protocol: llama-chat-input-tokens.v1
+      engineBuild: llama.cpp-d05706b-larm-retention-v1
+    artifacts:
+      - lfm25-24b-a2b-qad-q4-0
+    capability:
+      - llm.general
+      - llm.reasoning
+      - llm.coding
+    protocol: openai.chat-completions.v1
+    reasoning:
+      defaultEffort: medium
+      budgets:
+        low: 64
+        medium: 256
+        high: 512
+        max: -1
+    backend: llama-swap
+    node: local-node
+    policy:
+      class: preferred
+      lifecycle: managed
+      warm:
+        minInstances: 0
+        idleTtlSeconds: 60
+      swapGroup: conversation-llm-slot
+    resources:
+      estimatedMemoryGB: 40
+      maxConcurrentAllocations: 4
+      maxConcurrentRequests: 4
+      maxQueuedRequests: 16
+      queueTimeoutMs: 30000
+    deployment:
+      chatAdapter: llama-reasoning-budget-v1
+      modelId: lfm25-conversation
+      listen: http://127.0.0.1:8083
+      endpoint: http://127.0.0.1:8083/upstream/lfm25-conversation
+      backendEndpoint: http://127.0.0.1:8083/upstream/lfm25-conversation
+    promptRetention:
+      protocol: larm-prompt-cache.v1
+      maxBytes: 8589934592
+      principalMaxBytes: 4294967296
+      entryMaxBytes: 1073741824
+      stagingMaxBytes: 1073741824
+      metadataMaxBytes: 67108864
+      maxEntries: 64
+      principalMaxEntries: 16
+      idleTtlMs: 300000
+      maxAgeMs: 1800000
+  lfm3-conversation:
+    textInput:
+      protocol: llama-chat-input-tokens.v1
+      engineBuild: llama.cpp-d05706b-larm-retention-v1
+    artifacts:
+      - lfm3-1.7b-qad-q4-0
+    capability:
+      - llm.general
+      - llm.reasoning
+    protocol: openai.chat-completions.v1
+    reasoning:
+      defaultEffort: medium
+      readinessDisableThinking: true
+      budgets:
+        low: 64
+        medium: 256
+        high: 512
+        max: -1
+    backend: llama-swap
+    node: local-node
+    policy:
+      class: preferred
+      lifecycle: managed
+      warm:
+        minInstances: 0
+        idleTtlSeconds: 60
+      swapGroup: conversation-llm-slot
+    resources:
+      estimatedMemoryGB: 12
+      maxConcurrentAllocations: 4
+      maxConcurrentRequests: 4
+      maxQueuedRequests: 16
+      queueTimeoutMs: 30000
+    deployment:
+      chatAdapter: llama-reasoning-budget-v1
+      modelId: lfm3-conversation
+      listen: http://127.0.0.1:8083
+      endpoint: http://127.0.0.1:8083/upstream/lfm3-conversation
+      backendEndpoint: http://127.0.0.1:8083/upstream/lfm3-conversation
+    promptRetention:
+      protocol: larm-prompt-cache.v1
+      maxBytes: 8589934592
+      principalMaxBytes: 4294967296
+      entryMaxBytes: 1073741824
+      stagingMaxBytes: 1073741824
+      metadataMaxBytes: 67108864
+      maxEntries: 64
+      principalMaxEntries: 16
+      idleTtlMs: 300000
+      maxAgeMs: 1800000
   qwen38-rocmfp4-fast-conversation:
     textInput:
       protocol: llama-chat-input-tokens.v1
@@ -926,13 +1142,13 @@ runtimes:
     protocol: openai.chat-completions.v1
     reasoning:
       defaultEffort: medium
-      allowNone: true
       readinessDisableThinking: true
       budgets:
         low: 64
         medium: 256
         high: 512
         max: -1
+      allowNone: true
     backend: llama-swap
     node: local-node
     policy:
@@ -965,3 +1181,56 @@ runtimes:
       principalMaxEntries: 16
       idleTtlMs: 300000
       maxAgeMs: 1800000
+  router-system-one:
+    artifacts:
+      - router-xsmall-v2-int8
+    capability:
+      - decision.system-one
+    protocol: larm.system-one.v1
+    backend: systemd
+    node: local-node
+    policy:
+      class: preferred
+      lifecycle: managed
+      warm:
+        minInstances: 0
+        idleTtlSeconds: 120
+    resources:
+      startupMemory: cpu
+      estimatedMemoryGB: 2
+      maxConcurrentAllocations: 4
+      maxConcurrentRequests: 1
+      maxQueuedRequests: 4
+      queueTimeoutMs: 100
+    deployment:
+      service: router-system-one.service
+      healthPort: 8098
+      healthPath: /health
+      endpoint: http://127.0.0.1:8098
+  ruri-context:
+    artifacts:
+      - ruri-context-conv20-structure-v1-s0-fp32-v1
+    capability:
+      - decision.context
+    protocol: larm.system-one.v1
+    backend: systemd
+    node: local-node
+    policy:
+      class: preferred
+      lifecycle: managed
+      warm:
+        minInstances: 0
+        idleTtlSeconds: 60
+    resources:
+      startupMemory: accelerator
+      estimatedMemoryGB: 4
+      maxConcurrentAllocations: 4
+      maxConcurrentRequests: 1
+      maxQueuedRequests: 4
+      queueTimeoutMs: 100
+    deployment:
+      scope: user
+      service: ruri-context.service
+      healthPort: 8099
+      healthPath: /health
+      endpoint: http://127.0.0.1:8099

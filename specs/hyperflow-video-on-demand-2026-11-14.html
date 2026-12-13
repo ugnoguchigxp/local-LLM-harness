@@ -1,0 +1,308 @@
+<article lang="ja">
+  <h1>HyperFlowをプライマリとする動画生成APIとノード排他実行</h1>
+  <p>
+    2026-11-14 JST。利用者はHyperFlow H3 Flashの5秒動画を「まあまあクオリティが出ている」と評価し、
+    プライマリ動画生成ドメインへの採用、画像・楽曲に準じたAPIとオンデマンド起動、
+    動画実行中は他のオンデマンド処理を受け付けないことを指示した。
+    Flashの超高速感は弱く、先の猫はPikaより脚が短くなるという品質上の限界を保持する。
+  </p>
+  <p>
+    状態：2026-11-14 JST、初版MP4 APIの署名付き本番反映と公開APIの実生成受入を完了した。
+    その実装source・稼働releaseは49b6de4840338dac102a14bf53d7db474679e1c0。
+    利用者が追加指定したWebMバランス設定の自動保存はsource実装済みで、本番反映・実生成受入はこれから行う。
+    初版7ddf90bc984835634f44e287e0b24b7f5b5a5e30の長時間通信を修正し、再試験で完成を確認した。
+    作業元sourceは80d1bbddc44d7369259f6c818668c84ac750c352。
+    配備前に読み取りで確認した稼働releaseはf38d716d369cf62d4601df2c0eb3a1c7fc080121、 catalog
+    revisionはbeb28d13e6c1ee4931298bfa375bad3e31ca281521ce61bd3626e55649951fe5。
+    配備用branchは稼働版f38d716d369cf62d4601df2c0eb3a1c7fc080121を基点に、今回の動画変更だけを適用した。
+    元worktreeの未commit実験記録と未配備変更は保持する。登録やfile配置だけで本番受入済みとは扱わない。
+  </p>
+  <section id="api">
+    <h2>依頼と成果物の契約</h2>
+    <p>
+      modelは<code>hyperflow-h3-flash</code>、FL2VA 13.7BのQ4_K_M。
+      現時点で実機確認した480×480、5秒、24fps、Euler 4 steps、CFG 1を公開条件とする。
+      seedの既定は42。native 124 framesから先頭120
+      framesと音声5秒をWebM（AV1＋Opus）へ自動圧縮して保存し、再生速度は変えない。
+      AV1はバランス設定の10bit・CRF24・preset6、Opusは96kbps・48kHz stereo。
+      生成engineのMJPEG・PCMから直接圧縮し、中間のH.264圧縮は行わない。
+      参照画像、任意寸法・長さ・step数は未対応として起動前に400で拒否する。
+    </p>
+    <table>
+      <caption>
+        Control Bearerを使う公開API。会話Connectionの取得は不要。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">API</th>
+          <th scope="col">動作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">POST /v1/videos/generations</th>
+          <td>
+            prompt、任意title・seedを指定し、Idempotency-Key UUIDを付ける。202
+            jobとLocationを返す。同一キー・同一要求は元job、異なる要求は409。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">GET /v1/videos/generations/{id}</th>
+          <td>queued、running、completed、failed、cancelledとphaseを確認する。</td>
+        </tr>
+        <tr>
+          <th scope="row">GET /v1/videos/generations/{id}/events</th>
+          <td>SSEで同じjobの状態を追跡する。GETはモデルを起動しない。</td>
+        </tr>
+        <tr>
+          <th scope="row">DELETE /v1/videos/generations/{id}</th>
+          <td>取消。workerの停止確認を待って取消を確定する。</td>
+        </tr>
+        <tr>
+          <th scope="row">GET /v1/videos/generations/{id}/content</th>
+          <td>
+            停止確認済みの完成動画。新規はvideo/webm、既存MP4はvideo/mp4。Rangeと認証に対応し、停止後も取得できる。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">GET /v1/videos/generations/{id}/metadata</th>
+          <td>
+            生成要求、モデル、寸法、seed、SHA-256と、新規動画のencoding設定・conversionSecondsを取得する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">GET /v1/videos</th>
+          <td>保存済み完成動画の一覧。</td>
+        </tr>
+        <tr>
+          <th scope="row">DELETE /v1/videos/{id}</th>
+          <td>終了済み動画を削除。依頼IDのtombstoneを残し、再送による再生成を防ぐ。</td>
+        </tr>
+      </tbody>
+    </table>
+    <pre><code>{"prompt":"The Flash sprints along a city avenue, leaving golden lightning trails.","seed":42,"title":"Flash"}</code></pre>
+    <p>
+      完了は動画の圧縮・保存とworker停止確認の両方が済んだ状態とする。
+      Eumenes等のconsumerはresult.mimeTypeに従って再生・保存し、MP4を固定しない。
+      content応答も同じContent-Typeと、動画IDに正しい拡張子を付けたContent-Dispositionを返す。
+      requestの送り方は変えず、新しいformat項目は要求しない。既存依頼IDの再送は元のMP4またはWebMを返す。
+      ジョブを永続化し、再起動で中断した要求は失敗として回収して自動再生成しない。
+      全体期限は20分。保存上限10GiBと空きdisk 2GiBの床を持ち、保存済み動画を勝手に削除しない。
+      容量上限時はvideo_storage_fullとし、手動削除後に新しい依頼IDで再試行する。
+      job記録は1,000件までで、削除後も依頼IDのtombstoneを保持する。削除時にはpromptとtitleの原文をjournalから除く。
+      discoveryはSAAA-w-videoのservicesからmedia.video.generate、larm.video-generation.v1を広告する。
+    </p>
+  </section>
+  <section id="exclusion">
+    <h2>メモリ判定と排他実行を分離する</h2>
+    <p>
+      既存のStartupGate、admitLiveMemory、16GiBのhost安全床を再利用する。
+      起動時にsystemとGPUの実測空きの小さい側から安全余裕を引き、将来peakの固定予約は追加しない。
+      workerも生成中の実測空きを監視し、安全床を割ったら自分のchild process groupだけを停止する。
+      model、encoder、VAEのfile量や過去peakを、既存runtimeと重複する固定占有量として合算しない。
+    </p>
+    <p>
+      メモリに空きがあっても、動画には独立したノード実行排他を適用する。
+      依頼の永続化前に排他権を取得し、起動、生成、復元、保存、worker停止確認と状態永続化が終わるまで保持する。
+      実行中のProvider要求、起動待ち・起動中runtime、画像・音楽・3D、CPU job、判断training、
+      有効なLocal Service lease等があれば、動画POSTを409
+      on_demand_busyで拒否する。実行中の他処理を強制終了しない。
+    </p>
+    <p>
+      動画の受付後は、Control経由の新規推論、生成、Allocation・Connection取得、context実行、Local
+      Service取得等を409で拒否する。 既に起動済みのProviderに対する新しい実行要求も対象であり、cold
+      loadだけの直列化にはしない。 状態確認、完成動画の取得、取消・release等の後始末は継続できる。
+      Controlを経由しない内部portへの直接アクセスをこのAPI層で制御できるという主張ではない。
+      停止未確認時はnode排他を解放せず、受付を隔離する。再起動時も孤児worker停止の確認より先に実行を再開しない。
+    </p>
+  </section>
+  <section id="runtime">
+    <h2>実行部品と配備</h2>
+    <p>
+      bun run checkが成功し、型検査、全Bunテスト、配備用shell/Python、文書・境界検査を通過した。
+      ノード排他、停止待ち、取消、停止失敗時の隔離、再送、Range取得、stream終了までの保持と再起動回収を検証した。
+      Python workerは模擬engineと実FFmpegでMP4全decodeまで検証し、所有するprocess
+      groupだけを停止することも確認した。
+      取得済み実資産を使うworkerのhealth起動と正常終了も確認したが、この確認では推論を要求していない。
+      重みとengineの全hash照合・配置は済んでいる。新規systemd
+      unit登録、限定polkitと保存先drop-inの反映も完了し、自動起動は無効である。
+    </p>
+    <p>
+      model revisionはc8f74e481b9f7743cd91d2d3c4bf108eeb723748。
+      本体9.053GB、既存encoder・映像VAE・音声VAE込み33.085GBを再利用し、追加weight取得はない。
+      先行の単独CLI試験では、猫5秒が約8分49秒、Flashが約8分58秒だった。 FlashのGPU GTT
+      peakは16.120GiB、RSS peakは39.214GiB。UMAなので両者を単純加算しない。
+      Flashは高速感が弱いという利用者の評価を保持し、これらは新APIの本番実測ではない。
+    </p>
+    <p>
+      先行試験と同じ数値検査付きHIP engineをSHA-256照合し、
+      <code>/srv/ai/apps/hyperflow-h3-runtime/sd-cli</code>へ配置する。 映像VAEはF16保存値をF32で演算し、GPU
+      graph再利用を無効化する。
+      Euler各stepと保存latentのfinite検査、最終MP4の寸法・frame数・長さ・音声layout・全decodeを検証する。
+      promptはcommand lineへ埋め込まずprivateなfileへ渡す。
+    </p>
+    <p>
+      systemd unitはlarm-video-hyperflow.service、loopback portは8120、Restart=no、要求後TTL 0秒。
+      重み・engine・cache・ログ・生成メディアをsource-only repositoryへ含めない。
+      保存rootは<code>/srv/ai/data/generated/videos</code>。
+      prepare-video-runtime.pyは取得済み資産のhash照合とfile準備だけを行い、モデルを起動しない。
+      install-media-services.shは全mediaが停止中のときだけunitと限定polkitを反映し、workerの自動起動は無効にする。
+      今回の追加だけを登録するinstall-video-service.shも用意した。既存Providerを止めずに新規unit、限定polkit、
+      daemonの動画保存先を反映し、動画workerの自動起動を無効にする。新規unitの登録には管理者権限が必要である。
+    </p>
+    <p>
+      正本Pageの更新では、source実装、稼働release、公開APIの実生成受入とconsumer画面での受入を区別する。
+      Page保守だけを理由に起動・配備を行わない。
+    </p>
+  </section>
+  <section id="public-api-acceptance">
+    <h2>公開APIによる配備受入</h2>
+    <p>
+      初版MP4 API受入時の実装source・稼働releaseは49b6de4840338dac102a14bf53d7db474679e1c0、catalog
+      revisionは 8c3f9226e700746351d8f5f68cd0075afbbe95deb06f94ea4b4a36e9c6b262db。
+      builderの全体check・依存監査・critical coverage ratchet
+      20ファイルと、activatorのhealth・契約確認は成功した。 GET
+      /v3/agent-profiles?profile=SAAA-w-videoから
+      解決先saaa-conversation-gemma4-26b-voiceと動画serviceを確認した。 今回追跡したnative Provider
+      process 5件は配備前から実生成後までPIDと開始tickを維持した。 daemonと、その管理下のhost
+      ingress・gatewayは更新時に再起動した。
+    </p>
+    <p>
+      初回jobはvideo_1634941702924ba298a140846bf3db1a。約274秒で生成失敗となり、完成動画は公開しなかった。
+      推論の3/4段階までは832500/832500のfinite検査が正常で、host空きは安全床を十分上回っていた。
+      完成まで返答しない内部worker呼出しに通信ライブラリの既定idle timerが適用されるため、
+      後続修正ではこの呼出しだけsocket timerを無効にして、既存の取消と20分のjob期限へ統一した。
+      job期限時にも停止確認まで排他を保持する回帰試験を追加した。 Bun
+      1.4.0で、310秒後に返答するloopback serverへ同時に2要求を送る再現試験も行った。
+      既定設定は300.311秒でTimeoutError、socket timer無効の要求は310.003秒で200となった。
+    </p>
+    <p>
+      実生成中に画像・音楽・会話・音声・Allocation・Connection・追加動画・Python計算・3D・context・判断trainingの
+      11種類の新規要求が409 on_demand_busyで拒否された。
+      状態とSSEは取得でき、同じキーは同じjob、同じキーで異なる要求は409
+      idempotency_conflictとなった。失敗後のworkerはinactive・MainPID 0を確認した。
+      修正版でも11種類の拒否、状態・SSE、再送、変更bodyの競合を再確認した。
+    </p>
+    <p>
+      修正版の完成jobはvideo_00cdb25084744fafa8c29556ade0f2cf。公開POSTから完成確認まで519.629秒（約8分40秒）。
+      保存結果は480×480・24fps・120 frames・5.000秒、H.264と32kHz stereo AACのMP4、1,642,554 bytes。
+      SHA-256は<code>b0ab6d9d95bb77d7e794cb2be130156d00e488197b51c04e96d26a5d5829ee5d</code>で、
+      利用者が先に確認したFlash動画とbyte単位で一致した。4/4段階のfinite検査、MP4全decode、
+      保存requestとモデル・engineの固定revisionの一致、認証、Range 206と不正suffixの416を確認した。
+      consumer画面での依頼操作は今回の受入範囲に含めない。
+    </p>
+    <p>
+      3秒間隔の観測で、worker process groupのRSS最大は39.358GiB、host
+      MemAvailable最小は64.462GiBだった。 RSSにはmmapが含まれ、先行試験のGPU GTT値と単純加算しない。
+      完成jobの公開時はworkerがinactive・MainPID 0であり、保存後のMP4とmetadata取得、一覧への掲載、
+      その他の新規要求に対する排他解除を確認した。動画workerの自動起動は無効、次の動画要求でオンデマンド起動する。
+    </p>
+  </section>
+  <section id="av1-storage-comparison">
+    <h2>AV1とOpusによる保存容量・変換速度の比較</h2>
+    <p>
+      2026-11-14
+      JST。利用者の出力形式、圧縮効果と変換速度の質問に対し、保存済みFlash動画で比較した。
+      比較測定時には公開APIと保存済みMP4を変更せず、モデルの再生成も行っていない。 現行MP4はH.264
+      CRF 18とAAC 192kbps、480×480、24fps、120 frames、5秒、1,642,554 bytesである。
+      生成engineが保存したMJPEG・PCMのAVIから最初の120
+      framesを圧縮する方法と、既存MP4の再圧縮を区別した。
+    </p>
+    <p>
+      AI Max+ 395、FFmpeg 8.0.1、SVT-AV1 2.3.0のCPU encodingで測定した。 AV1はpreset 6、10bit
+      YUV420、full range、level-of-parallelism 6。 CPU affinityは利用可能な全logical CPUで、8
+      coreへの固定制限はしていない。 音声はOpus 96kbps・48kHz stereo。処理を直列に3回実行したwall
+      clockの中央値を用いる。 file
+      cacheがある状態でのffmpeg起動から終了までを測り、モデル生成、画質指標の計算、検証時間は含めない。
+    </p>
+    <table>
+      <caption>
+        5秒動画1本の実測。削減率の基準は現行MP4。MBは10進表記。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">入力と出力</th>
+          <th scope="col">設定</th>
+          <th scope="col">保存bytes</th>
+          <th scope="col">削減率</th>
+          <th scope="col">変換秒・中央値</th>
+          <th scope="col">元AVIに対するSSIM</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">元AVIから現行MP4</th>
+          <td>H.264 CRF 18</td>
+          <td>1,642,554</td>
+          <td>基準</td>
+          <td>今回未測定</td>
+          <td>0.987686</td>
+        </tr>
+        <tr>
+          <th scope="row">元AVIからWebM</th>
+          <td>AV1 CRF 18</td>
+          <td>1,326,777</td>
+          <td>19.22%</td>
+          <td>2.172</td>
+          <td>0.987595</td>
+        </tr>
+        <tr>
+          <th scope="row">元AVIからWebM</th>
+          <td>AV1 CRF 24</td>
+          <td>1,024,692</td>
+          <td>37.62%</td>
+          <td>2.173</td>
+          <td>0.984297</td>
+        </tr>
+        <tr>
+          <th scope="row">既存MP4からWebM</th>
+          <td>AV1 CRF 18</td>
+          <td>1,235,063</td>
+          <td>24.81%</td>
+          <td>2.174</td>
+          <td>0.982649</td>
+        </tr>
+        <tr>
+          <th scope="row">既存MP4からWebM</th>
+          <td>AV1 CRF 24</td>
+          <td>962,152</td>
+          <td>41.42%</td>
+          <td>2.218</td>
+          <td>0.980430</td>
+        </tr>
+        <tr>
+          <th scope="row">既存MP4からWebM</th>
+          <td>AV1 CRF 30</td>
+          <td>686,844</td>
+          <td>58.18%</td>
+          <td>2.171</td>
+          <td>0.976493</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      元データからのAV1 CRF
+      18は、今回のSSIMが現行H.264と近く、画質維持を優先する保存候補では約2割削減となった。 CRF
+      24では約4割を削減する一方、指標上の誤差も増える。MP4再圧縮のCRF 30では約6割を削減したが、
+      既存圧縮へ追加の非可逆損失を与える。実装する場合は生成engineのAVIから直接AV1へ圧縮する方針が適切である。
+      単一の480角・5秒のCG action動画に対する結果であり、他の内容や解像度への削減率を保証しない。
+      SSIMは知覚画質と同一ではなく、同等の指標を完全な見た目の一致と扱わない。
+    </p>
+    <p>
+      指標はdecoded frameの番号を合わせ、共通time base 1/24、setpts=N、full-range
+      YUV420に正規化した120 framesで求めた。 WebMのmillisecond
+      timestampをそのままframesyncへ渡すと比較frameがずれるため、その初期測定値は採用していない。
+      120 framesの映像と、各channel 240,000 samples（48kHzで5秒）の音声を復号して確認した。
+      FFmpegのOpus parserは警告を出すが、CRF 24のWebMを独立したlibopus decoderでも検証し、 251
+      packetsすべてで復号errorがなく、paddingを除いたsample数も一致した。consumer
+      browserでの再生は未確認である。
+    </p>
+    <p>
+      既存MP4のSHA-256は<code>b0ab6d9d95bb77d7e794cb2be130156d00e488197b51c04e96d26a5d5829ee5d</code>。
+      入力、変換引数、3回の時間、画質指標と出力hashの記録は
+      <code>/srv/ai/data/benchmarks/video-webm-comparison-20261114/comparison-final.json</code>に保存した。
+      WebMの比較動画、診断logと切り出し画像は同じ外部directoryに置き、source-only
+      repositoryへ含めない。
+    </p>
+  </section>
+</article>

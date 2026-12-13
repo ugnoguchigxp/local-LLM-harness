@@ -1,0 +1,18 @@
+[Unit]
+Description=LARM Miyabi Japanese streaming speech provider
+After=local-fs.target
+
+[Service]
+Type=simple
+WorkingDirectory=/srv/ai/apps/miyabi-tts-provider/apps/miyabi-tts
+Environment=MIYABI_ROOT=/srv/ai/experiments/miyabi
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/srv/ai/apps/miyabi-tts-provider/venv/bin/python -m uvicorn miyabi_provider:app --host 127.0.0.1 --port 8107 --workers 1 --ws websockets-sansio --ws-max-size 65536 --ws-max-queue 8 --no-access-log
+Restart=on-failure
+RestartSec=3
+TimeoutStartSec=90
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

@@ -52,7 +52,7 @@ function canonicalize(value: unknown): unknown {
 
 function digest(domain: string, value: unknown): string {
   return createHash("sha256")
-    .update(`larm-provider-${domain}-v1\0`)
+    .update(`larm-provider-${domain}-v2\0`)
     .update(JSON.stringify(canonicalize(value)))
     .digest("hex");
 }
@@ -80,13 +80,17 @@ export function compileProviderRevision(input: {
     protocol: runtime.protocol,
     node: runtime.node,
     deployment: runtime.deployment,
-    ...(runtime.reasoning ? { reasoning: runtime.reasoning } : {}),
     artifacts,
     providerConfigRevision: input.release?.providerConfigRevision ?? null,
     releaseDigest: input.release?.digest ?? null,
   };
   const resourceSpec = {
+    ...(runtime.contextPools ? { contextPools: runtime.contextPools } : {}),
+    ...(runtime.chatInput ? { chatInput: runtime.chatInput } : {}),
+    ...(runtime.chatCompatibility ? { chatCompatibility: runtime.chatCompatibility } : {}),
+    ...(runtime.speech ? { speech: runtime.speech } : {}),
     ...(runtime.textInput ? { textInput: runtime.textInput } : {}),
+    ...(runtime.reasoning ? { reasoning: runtime.reasoning } : {}),
     ...(runtime.promptRetention ? { promptRetention: runtime.promptRetention } : {}),
     resources: runtime.resources,
     context: runtime.context ?? null,
@@ -119,7 +123,7 @@ export function providerInstanceId(revision: ProviderRevision, generation: numbe
   return `pinst-${revision.runtimeId}-${revision.revision.slice(0, 12)}-${generation}`;
 }
 
-export function managedWarmPolicy(runtime: RuntimeDefinition): {
+export function managedWarmPolicy(runtime: RuntimeDefinition, idleTtlMs = 60_000): {
   lifecycle: "managed";
   minInstances: number;
   idleTtlSeconds: number;
@@ -128,7 +132,7 @@ export function managedWarmPolicy(runtime: RuntimeDefinition): {
     lifecycle: "managed",
     minInstances: runtime.policy.warm?.minInstances
       ?? (runtime.policy.class === "resident" ? 1 : 0),
-    idleTtlSeconds: runtime.policy.warm?.idleTtlSeconds ?? 60,
+    idleTtlSeconds: runtime.policy.warm?.idleTtlSeconds ?? Math.min(86_400, Math.ceil(idleTtlMs / 1000)),
   };
 }
 
@@ -139,8 +143,8 @@ export const providerStartupPolicySchema = z.object({
 
 export type ProviderStartupPolicy = z.infer<typeof providerStartupPolicySchema>;
 
-export function providerStartupPolicy(runtime: RuntimeDefinition): ProviderStartupPolicy {
-  const policy = managedWarmPolicy(runtime);
+export function providerStartupPolicy(runtime: RuntimeDefinition, idleTtlMs?: number): ProviderStartupPolicy {
+  const policy = managedWarmPolicy(runtime, idleTtlMs);
   return {
     minWarmInstances: policy.minInstances,
     idleTtlSeconds: policy.idleTtlSeconds,

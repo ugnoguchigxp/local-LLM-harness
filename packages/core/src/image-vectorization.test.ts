@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { imageVectorizationRequestSchema, imageVectorizationProbe, isStaticSvg, inspectImageVectorizationResponse } from "./image-vectorization";
+import { imageVectorizationV2RequestSchema, imageVectorizationRequestSchema, imageVectorizationProbe, isStaticSvg, inspectImageVectorizationResponse } from "./image-vectorization";
 import { loadRegistry } from "./registry";
 import { loadAgentConnectionCatalogForRegistry } from "./agent-connection";
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="20"/></svg>';
@@ -45,4 +45,24 @@ test("image vectorization resolves only by explicit selection and owns no warm i
   expect(registry.runtimes.find(r => r.id === "unlimited-svg")).toMatchObject({ policy: { class: "elastic", warm: { minInstances: 0, idleTtlSeconds: 0 } }, deployment: { scope: "user" }, resources: { maxConcurrentRequests: 1 } });
   expect(registry.routes.find(r => r.id === "image-vectorization-unlimited-svg")?.explicitOnly).toBe(true);
   expect(catalog.defaultAgentProfile).toBe("lfm2.5");
+});
+
+
+test("v2 requires honest CPU trace identity and explicit photo/trace selection",async () => {
+  const {traceFixture}=await import("./image-vectorization-fixtures");
+  const request=imageVectorizationV2RequestSchema.parse({model:"vtracer",image:imageVectorizationProbe("vtracer").image});
+  const response=traceFixture();
+  expect(inspectImageVectorizationResponse(response,request,"larm.image-vectorization.v2").ok).toBe(true);
+  expect(inspectImageVectorizationResponse(response,request).ok).toBe(false);
+  for(const change of [{usage:{inputTokens:1,outputTokens:1}},{execution:{backend:"llama.cpp",device:"ROCm0"}},{method:"generative"}]) {
+    expect(inspectImageVectorizationResponse({...response,...change},request,"larm.image-vectorization.v2").ok).toBe(false);
+  }
+  expect(imageVectorizationV2RequestSchema.safeParse({...request,temperature:0}).success).toBe(false);
+  expect(imageVectorizationV2RequestSchema.parse({model:"unlimited-svg",image:request.image})).toMatchObject({temperature:.6,maxNewTokens:16384});
+  const path=new URL("../../../config/local-node",import.meta.url).pathname;
+  const registry=loadRegistry(path),catalog=loadAgentConnectionCatalogForRegistry(path,registry);
+  for(const id of ["image-vectorization-photo","image-vectorization-trace"]) {
+    expect(catalog.profiles.find(p=>p.id===id)?.providers[0]).toMatchObject({protocol:"larm.image-vectorization.v2",capability:"image.vectorize"});
+    expect(registry.routes.find(r=>r.id===id)?.explicitOnly).toBe(true);
+  }
 });

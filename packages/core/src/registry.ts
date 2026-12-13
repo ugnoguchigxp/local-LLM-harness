@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
 import { runtimeMemoryGB } from "./prompt-retention";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
@@ -93,8 +93,15 @@ export function parseRegistryDocuments(input: {
   }
 
   for (const runtime of runtimes) {
+    if (runtime.speech && runtime.protocol !== "openai.audio-speech.v1") {
+      throw new RegistryError(`runtime ${runtime.id}: speech controls require the speech protocol`);
+    }
     if (runtime.textInput && (runtime.protocol !== "openai.chat-completions.v1" || runtime.chatInput || runtime.capability.includes("llm.vision"))) {
       throw new RegistryError(`runtime ${runtime.id}: textInput requires a text-only Chat Completions runtime`);
+    }
+    if (runtime.contextPools && (runtime.backend !== "llama-swap" || runtime.protocol !== "openai.chat-completions.v1"
+      || !runtime.promptRetention || !runtime.chatInput || runtime.contextPools.pools.reduce((n, pool) => n + pool.slots, 0) !== runtime.resources.maxConcurrentRequests)) {
+      throw new RegistryError(`runtime ${runtime.id}: context pools require an authenticated llama chat runtime and matching concurrency`);
     }
     if (runtime.promptRetention && runtime.protocol !== "openai.chat-completions.v1") {
       throw new RegistryError(`runtime ${runtime.id}: promptRetention requires Chat Completions`);
@@ -124,9 +131,12 @@ export function parseRegistryDocuments(input: {
         return capability.startsWith("embedding.");
       }
       if (runtime.protocol === "larm.system-one.v1") {
-        return capability === "decision.system-one" || capability === "decision.game";
+        return capability === "decision.system-one" || capability === "decision.game" || capability === "decision.general" || capability === "decision.context";
       }
-      if (runtime.protocol === "larm.image-vectorization.v1") return capability === "image.vectorize";
+      if (runtime.protocol === "larm.visual-perception.v1") {
+        return capability === "vision.perception";
+      }
+      if ((runtime.protocol === "larm.image-vectorization.v1" || runtime.protocol === "larm.image-vectorization.v2")) return capability === "image.vectorize";
       return capability.startsWith("speech.tts");
     });
     if (!compatible) {

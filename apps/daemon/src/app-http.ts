@@ -1,4 +1,4 @@
-import { chatCompletionRequestSchema, providerStartupPolicy, type Allocation, type AllocationRequest, type ClusterState, type Registry } from "@larm/core";
+import { providerStartupPolicy, type Allocation, type AllocationRequest, type ClusterState, type Registry } from "@larm/core";
 import { createHash } from "node:crypto";
 import { readBodyLimited, RequestBodyError } from "./http-body";
 
@@ -52,6 +52,8 @@ export function inspectionRuntime(runtime: Registry["runtimes"][number]) {
     node: runtime.node,
     policy: runtime.policy,
     resources: runtime.resources,
+    ...(runtime.contextPools ? { contextPools: runtime.contextPools } : {}),
+    ...(runtime.promptRetention ? { promptRetention: runtime.promptRetention } : {}),
     deployment: runtime.deployment,
   };
 }
@@ -96,94 +98,4 @@ export function normalizedAllocationRequestHash(request: AllocationRequest): str
     }),
   };
   return createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
-}
-
-export function normalizeChatRequest(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new RequestBodyError("invalid_request", "chat request must be a JSON object", 400);
-  }
-  const request = structuredClone(value as Record<string, unknown>);
-  if (!chatCompletionRequestSchema.shape.prompt_cache_key.safeParse(request.prompt_cache_key).success) {
-    throw new RequestBodyError("invalid_request", "prompt_cache_key must be null or a string of at most 1024 characters", 400);
-  }
-  const effort = request.reasoning_effort;
-  if (effort !== undefined && effort !== null) {
-    if (typeof effort !== "string" || !["none", "minimal", "low", "medium", "high", "xhigh", "max"].includes(effort)) {
-      throw new RequestBodyError("invalid_request", "reasoning_effort must be none, minimal, low, medium, high, xhigh, or max", 400);
-    }
-    const template = request.chat_template_kwargs;
-    if (template !== undefined && (!template || typeof template !== "object" || Array.isArray(template))) {
-      throw new RequestBodyError("invalid_request", "chat_template_kwargs must be an object when reasoning_effort is specified", 400);
-    }
-    const kwargs = (template ?? {}) as Record<string, unknown>;
-    const enabled = effort !== "none";
-    if (kwargs.enable_thinking !== undefined && kwargs.enable_thinking !== enabled) {
-      throw new RequestBodyError("invalid_request", "reasoning_effort conflicts with chat_template_kwargs.enable_thinking", 400);
-    }
-    kwargs.enable_thinking = enabled;
-    request.chat_template_kwargs = kwargs;
-  }
-  if (request.model !== "qwen3.8") return request;
-
-  const template = request.chat_template_kwargs;
-  if (effort === undefined || effort === null) {
-    if (template === undefined) {
-      request.chat_template_kwargs = { enable_thinking: false };
-    } else if (template && typeof template === "object" && !Array.isArray(template)) {
-      const kwargs = template as Record<string, unknown>;
-      if (kwargs.enable_thinking === undefined) kwargs.enable_thinking = false;
-    }
-  }
-
-  const messages = Array.isArray(request.messages) ? request.messages : [];
-  const messageCharacters = messages.reduce((sum, message) => {
-    if (!message || typeof message !== "object" || Array.isArray(message)) return sum;
-    const content = (message as Record<string, unknown>).content;
-    return sum + (typeof content === "string" ? content.length : 0);
-  }, 0);
-  const lastMessage = messages.at(-1);
-  const lastContent = lastMessage && typeof lastMessage === "object" && !Array.isArray(lastMessage)
-    ? (lastMessage as Record<string, unknown>).content
-    : undefined;
-  const exactLiteral = typeof lastContent === "string"
-    ? /^Reply with just ([A-Za-z0-9][A-Za-z0-9_-]{0,63})\.\s*$/.exec(lastContent)?.[1]
-    : undefined;
-  if (
-    exactLiteral
-    && !(typeof effort === "string" && effort !== "none")
-    && !(template && typeof template === "object" && !Array.isArray(template)
-      && (template as Record<string, unknown>).enable_thinking === true)
-    && request.grammar === undefined
-    && request.response_format === undefined
-    && request.tools === undefined
-  ) {
-    request.grammar = `root ::= "${exactLiteral}"`;
-  }
-  if ((exactLiteral || messageCharacters >= 1_000_000) && request["speculative.n_max"] === undefined) {
-    request["speculative.n_max"] = 0;
-  }
-
-  const choice = request.tool_choice;
-  if (!choice || typeof choice !== "object" || Array.isArray(choice)) return request;
-  const functionChoice = (choice as Record<string, unknown>).function;
-  const name = functionChoice && typeof functionChoice === "object" && !Array.isArray(functionChoice)
-    ? (functionChoice as Record<string, unknown>).name
-    : undefined;
-  const tools = request.tools;
-  if (typeof name !== "string" || !Array.isArray(tools)) {
-    throw new RequestBodyError("invalid_tool_choice", "named tool_choice must reference a declared function", 400);
-  }
-  const selected = tools.find((tool) => {
-    if (!tool || typeof tool !== "object" || Array.isArray(tool)) return false;
-    const fn = (tool as Record<string, unknown>).function;
-    return fn && typeof fn === "object" && !Array.isArray(fn)
-      && (fn as Record<string, unknown>).name === name;
-  });
-  if (!selected) {
-    throw new RequestBodyError("invalid_tool_choice", `tool_choice function ${name} is not declared`, 400);
-  }
-  request.tools = [selected];
-  request.tool_choice = "required";
-  if (request["speculative.n_max"] === undefined) request["speculative.n_max"] = 0;
-  return request;
 }

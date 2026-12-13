@@ -14,51 +14,6 @@ import {
 const repoConfig = join(import.meta.dir, "../../../config/local-node");
 const fixtures = join(import.meta.dir, "../test/fixtures");
 
-test("default profile selects Ornith while LFM stays prepared with its reasoning policy", () => {
-  const registry = loadRegistry(repoConfig);
-  const catalog = loadAgentConnectionCatalogForRegistry(repoConfig, registry);
-  expect(catalog.defaultAgentProfile).toBe("lfm2.5");
-  const profile = catalog.profiles.find(profile => profile.id === "lfm2.5")!;
-  expect(profile.providers.find(provider => provider.name === "llm")).toMatchObject({
-    route: "llm-lfm25", publicModel: "ornith1.5-strix", contextWindow: { maxTokens: 200000 },
-  });
-  const runtime = registry.runtimes.find(runtime => runtime.id === "lfm25-conversation")!;
-  expect(runtime.reasoning).toEqual({ defaultEffort: "medium", budgets: { low: 64, medium: 256, high: 512, max: -1 } });
-  expect(runtime.capability).not.toContain("llm.vision");
-  expect(runtime.resources.maxConcurrentRequests).toBe(4);
-  const configured = parseYaml(readFileSync(join(repoConfig, "llama-swap.yaml"), "utf8"));
-  expect(configured.models["lfm25-conversation"].cmd).toContain("--ctx-size 524288");
-  expect(configured.models["lfm25-conversation"].cmd).toContain("--parallel 4");
-  // A finite server default would turn a request budget of -1 back into that default.
-  expect(configured.models["lfm25-conversation"].cmd).toContain("--reasoning-budget -1");
-  expect(configured.models["lfm25-conversation"].cmd).toContain("--cache-prompt");
-  expect(configured.models["lfm25-conversation"].cmd).toContain("--no-kv-unified");
-  expect(configured.models["lfm25-conversation"].cmd).not.toContain("--no-cache-prompt");
-  expect(runtime.promptRetention?.protocol).toBe("larm-prompt-cache.v1");
-  expect(registry.runtimes.find(runtime => runtime.id === "lfm25-conversation")?.policy.warm?.minInstances).toBe(0);
-});
-
-test("configured scoped caches use bounded RAM, partitioned KV and matching runtime revisions", () => {
-  const registry = loadRegistry(repoConfig);
-  const swap = parseYaml(readFileSync(join(repoConfig, "llama-swap.yaml"), "utf8"));
-  const cached = registry.runtimes.filter(r => r.promptRetention);
-  expect(cached.map(r => r.id).sort()).toEqual([
-    "lfm25-conversation", "lfm3-conversation", "ornith15-strix-conversation",
-    "qwen38-rocmfp4-fast-conversation",
-  ].sort());
-  for (const runtime of cached) {
-    if (runtime.backend !== "llama-swap") throw new Error("fixture expects llama backend");
-    const args = swap.models[runtime.deployment.modelId].cmd.trim().split(/\s+/);
-    expect(args).toContain("--cache-prompt");
-    expect(args).not.toContain("--no-cache-prompt");
-    expect(args).toContain("--no-kv-unified");
-    expect(args).toContain("--no-cache-idle-slots");
-    const ram = args.findIndex((arg: string) => ["--cache-ram", "-cram"].includes(arg));
-    expect(Number(args[ram + 1]) * 1024 ** 2).toBe(runtime.promptRetention!.maxBytes);
-    expect(args.some((arg: string) => arg.endsWith("/launch-prompt-retention.py"))).toBe(true);
-  }
-});
-
 test("loads the Linux production registry", () => {
   const registry = loadRegistry(repoConfig);
   const general = registry.runtimes.find((runtime) => runtime.id === "ornith-general");
@@ -113,7 +68,7 @@ test("loads the Linux production registry", () => {
   expect(asr?.capability).toContain("speech.stt");
   expect(realtimeTts?.capability).toContain("speech.tts");
   expect(expressiveTts?.capability).toContain("speech.tts.expressive");
-  for (const runtime of registry.runtimes.filter((item) => item.backend === "systemd" && !["unlimited-svg", "laya-system-one", "d1-system-one", "qwen-asr", "ornith-general"].includes(item.id))) {
+  for (const runtime of registry.runtimes.filter((item) => item.backend === "systemd" && !["multilingual-e5-small", "laya-system-one", "d1-system-one", "router-system-one", "ruri-context", "qwen-asr", "ornith-general", "lfm3-vl-perception", "audio8-tts-realistic", "unlimited-svg", "unlimited-svg-photo", "vtracer"].includes(item.id))) {
     expect(runtime.policy.warm?.minInstances).toBe(1);
   }
   expect(model35b?.policy).toEqual({
@@ -305,7 +260,7 @@ test("production media variants are exclusive, bounded, and remain outside the b
       group: string;
       service: string;
       healthUrl: string;
-      estimatedMemoryGB: number;
+      estimatedMemoryGB?: number;
     }>;
   };
   expect(variants.baseProfile).toBe("saaa-conversation-gemma4-26b-voice");
@@ -317,14 +272,15 @@ test("production media variants are exclusive, bounded, and remain outside the b
     group: "accelerator-media-heavy",
     service: "larm-music-ace-step.service",
     healthUrl: "http://127.0.0.1:8090/health",
-    estimatedMemoryGB: 18,
   });
   expect(variants.variants.image).toMatchObject({
     group: "accelerator-media-heavy",
     service: "larm-image-qwen21.service",
     healthUrl: "http://127.0.0.1:8091/health",
-    estimatedMemoryGB: 34,
   });
+  for (const variant of Object.values(variants.variants)) {
+    expect(variant.estimatedMemoryGB).toBeUndefined();
+  }
 });
 
 test("production swap group matches llama-swap model membership", () => {
@@ -673,15 +629,15 @@ test("ContextStill resolves the default Ornith STRIX backend shared with the dis
   expect(runtime).toMatchObject({
     artifacts: ["ornith15-35b-strix-lean", "ornith15-vision-bf16"],
     policy: { warm: { minInstances: 1 }, swapGroup: "conversation-llm-slot" },
-    resources: { maxConcurrentAllocations: 4, maxConcurrentRequests: 4 },
+    resources: { maxConcurrentAllocations: 4, maxConcurrentRequests: 3 },
     deployment: { modelId: "ornith15-strix-conversation" },
   });
   const configured = parseYaml(readFileSync(join(repoConfig, "llama-swap.yaml"), "utf8"));
   if (!runtime || runtime.backend !== "llama-swap") throw new Error("expected llama-swap runtime");
   const command = configured.models[runtime.deployment.modelId].cmd;
   expect(command).toContain("Ornith-1.5-35B-ROCmFP4-STRIX_LEAN.gguf");
-  expect(command).toContain("--ctx-size 800000");
-  expect(command).toContain("--parallel 4");
+  expect(command).toContain("--ctx-size 462144");
+  expect(command).toContain("--parallel 3");
   expect(command).toContain("--cache-type-k q4_0");
   expect(command).toContain("--cache-type-v q4_0");
   expect(command).toContain("--reasoning off");
@@ -726,10 +682,9 @@ test("production warm floor keeps shared Ornith STRIX and speech warm while admi
       endpoint: runtime.deployment.endpoint, observedAt,
     })),
   };
-  // The Ornith cache reservation keeps this 40 GiB secondary outside node capacity.
-  // Retained payloads still reserve their complete independent memory budget.
+  // Structural planning does not reserve unallocated cache or historical estimates.
   const secondary = admitRuntimes({ registry, state, allocations: [], candidateRuntimeIds: ["ornith-general"] });
-  expect(secondary.ok).toBe(false);
+  expect(secondary.ok).toBe(true);
   const withoutRetention = structuredClone(registry);
   delete withoutRetention.runtimes.find(runtime => runtime.id === "ornith15-strix-conversation")!.promptRetention;
   expect(admitRuntimes({ registry: withoutRetention, state, allocations: [], candidateRuntimeIds: ["ornith-general"] }).ok).toBe(true);
@@ -776,7 +731,7 @@ test("Gemma adds an English CPU speech provider while Japanese TTS and auxiliary
   const catalog = loadAgentConnectionCatalogForRegistry(repoConfig, registry);
   const gemma = catalog.profiles.find((profile) => profile.id === "saaa-conversation-gemma4-26b-voice")!;
   expect(gemma.providers.find((provider) => provider.name === "tts")).toMatchObject({
-    capability: "speech.tts", route: "tts-voicevox", publicModel: "voicevox-core",
+    capability: "speech.tts", route: "tts-miyabi", publicModel: "miyabi-tts",
   });
   expect(gemma.providers.find((provider) => provider.name === "tts-english")).toMatchObject({
     capability: "speech.tts.english", route: "tts-kittentts-nano",
@@ -810,7 +765,7 @@ test("ornith1.5Strix-vision is an explicit Gemma voice copy routed to the tested
   expect(strix.providers.find(provider => provider.name === "llm")).toEqual({
     ...base.providers.find(provider => provider.name === "llm")!,
     supportedCapabilities: ["llm.general", "llm.vision"],
-    contextWindow: { ...base.providers.find(provider => provider.name === "llm")!.contextWindow!, maxTokens: 200000 },
+    contextWindow: { ...base.providers.find(provider => provider.name === "llm")!.contextWindow!, maxTokens: 200000, outputLimit: "remaining-context" },
     route: "llm-ornith15-strix",
     publicModel: "ornith-1.5-strix-lean",
     chatInput: registry.runtimes.find(runtime => runtime.id === "ornith15-strix-conversation")!.chatInput,
@@ -822,17 +777,23 @@ test("ornith1.5Strix-vision is an explicit Gemma voice copy routed to the tested
   expect(route.candidates).toEqual([{ runtime: "ornith15-strix-conversation", purpose: "primary" }]);
   const runtime = registry.runtimes.find(runtime => runtime.id === route.candidates[0]!.runtime)!;
   expect(runtime.artifacts).toEqual(["ornith15-35b-strix-lean", "ornith15-vision-bf16"]);
-  expect(runtime.resources.maxConcurrentRequests).toBe(4);
+  expect(runtime.resources.maxConcurrentRequests).toBe(3);
   const swap = parseYaml(readFileSync(join(repoConfig, "llama-swap.yaml"), "utf8"));
   expect(swap.models[runtime.id].cmd).toContain("Ornith-1.5-35B-ROCmFP4-STRIX_LEAN.gguf");
   expect(swap.models[runtime.id].cmd).toContain("--spec-type none");
   expect(swap.models[runtime.id].cmd).not.toContain("draft-mtp");
   expect(swap.models[runtime.id].cmd).toContain("--cache-prompt");
   expect(swap.models[runtime.id].cmd).toContain("-ctxcp 8");
-  expect(swap.models[runtime.id].cmd).toContain("--no-kv-unified");
-  expect(swap.models[runtime.id].cmd).toContain("launch-prompt-retention.py");
+  expect(swap.models[runtime.id].cmd).toContain("--parallel 3");
+  expect(swap.models[runtime.id].cmd).toContain("--ctx-size 462144");
   expect(runtime.resources.estimatedMemoryGB).toBe(56);
-  expect(runtime.promptRetention).toMatchObject({ protocol: "larm-prompt-cache.v1", maxBytes: 24 * 1024 ** 3 });
+  expect(runtime.promptRetention).toMatchObject({ protocol: "larm-prompt-cache.v1", maxBytes: 6 * 1024 ** 3,
+    principalMaxBytes: 6 * 1024 ** 3, idleTtlMs: 300_000, maxAgeMs: 1_800_000 });
+  expect(swap.models[runtime.id].cmd).toContain("--kv-unified");
+  expect(swap.models[runtime.id].cmd).toContain("-cram 6144");
+  expect(swap.models[runtime.id].cmd).toContain("larm-on-demand-kv-runtime-20261101-v1/launch-on-demand-kv.py");
+  expect(swap.models[runtime.id].cmd).toContain("larm-mixed-context-runtime-20261031-v1/llama-server");
+
 });
 test("registered llama-swap models leave idle shutdown to LARM", () => {
   const registry = loadRegistry(repoConfig);
@@ -848,7 +809,7 @@ test("d1 game decisions require the explicit Ornith game profile and leave ordin
   const ordinary = catalog.profiles.find(profile => profile.id === "ornith1.5Strix-vision")!;
   const game = catalog.profiles.find(profile => profile.id === "ornith1.5Strix-game")!;
   const gameProvider = game.providers.find(provider => provider.name === "game-decision");
-  expect(gameProvider).toMatchObject({ capability: "decision.game", publicModel: "d1-2b-game",
+  expect(gameProvider).toMatchObject({ capability: "decision.game", publicModel: "d1-3b-game",
     route: "game-decision-d1", protocol: "larm.system-one.v1", readiness: "system-one" });
   expect(game.providers.filter(provider => provider.name !== "game-decision")).toEqual(ordinary.providers);
   expect(ordinary.providers.some(provider => provider.capability === "decision.game")).toBe(false);
@@ -861,4 +822,52 @@ test("d1 game decisions require the explicit Ornith game profile and leave ordin
     policy: { lifecycle: "managed", warm: { minInstances: 0 } },
     resources: { maxConcurrentRequests: 1, maxQueuedRequests: 4, queueTimeoutMs: 100 },
     deployment: { service: "d1-system-one.service", endpoint: "http://127.0.0.1:8093" } });
+});
+
+
+test("Qwen FAST remains prepared with 200k four-slot MTP and branch cache but is not kept warm", () => {
+  const registry = loadRegistry(repoConfig);
+  const runtime = registry.runtimes.find(runtime => runtime.id === "qwen38-rocmfp4-fast-conversation")!;
+  expect(runtime).toMatchObject({ artifacts: ["qwen38-primary"], reasoning: { allowNone: true },
+    policy: { warm: { minInstances: 0 }, swapGroup: "conversation-llm-slot" },
+    resources: { estimatedMemoryGB: 48, maxConcurrentRequests: 4, maxConcurrentAllocations: 4 },
+    promptRetention: { maxBytes: 24 * 1024 ** 3, entryMaxBytes: 8 * 1024 ** 3, stagingMaxBytes: 8 * 1024 ** 3 } });
+  const configured = parseYaml(readFileSync(join(repoConfig, "llama-swap.yaml"), "utf8"));
+  const command = configured.models["qwen38-rocmfp4-fast-conversation"].cmd;
+  for (const option of ["Qwen3.8-27B-ROCmFP4-FAST.gguf", "--ctx-size 800000", "--parallel 4", "--ctx-checkpoints 8", "--spec-type draft-mtp", "--no-spec-mtp-strict-qwen"])
+    expect(command).toContain(option);
+  expect(registry.routes.find(route => route.id === "llm-qwen38-rocmfp4-fast"))
+    .toMatchObject({ explicitOnly: true, candidates: [{ runtime: runtime.id, purpose: "primary" }] });
+});
+
+
+test("Japanese TTS selects Miyabi and keeps VOICEVOX and Audio8 available", () => {
+  const registry = loadRegistry(repoConfig);
+  const audio8 = registry.runtimes.find(r => r.id === "audio8-tts-realistic")!;
+  expect(audio8.policy.warm).toEqual({ minInstances: 0, idleTtlSeconds: 0 });
+  expect(audio8.deployment).toMatchObject({ scope: "user", service: "audio8-tts.service", healthPort: 8097 });
+  expect(registry.runtimes.find(r => r.id === "voicevox-tts")?.policy.warm)
+    .toEqual({ minInstances: 1, idleTtlSeconds: 0 });
+  expect(audio8.speech?.pitch_scale).toEqual({ minimum: 0, maximum: 0, default: 0 });
+  expect(registry.routes.find(r => r.id === "tts-audio8")).toMatchObject({ explicitOnly: true });
+  expect(registry.routes.find(r => r.id === "tts-default")?.candidates).toEqual([
+    { runtime: "miyabi-tts", purpose: "primary" }, { runtime: "voicevox-tts", purpose: "fallback" },
+  ]);
+  expect(registry.runtimes.find(r => r.id === "miyabi-tts")).toMatchObject({
+    speech: { stream: true, duplex: true, speed: { default: 1.4, minimum: 1.4, maximum: 1.4 } },
+    policy: { warm: { minInstances: 1 } }, deployment: { scope: "user", service: "miyabi-tts.service", healthPort: 8107 },
+  });
+  expect(registry.routes.find(r => r.id === "tts-voicevox")?.candidates[0]?.runtime).toBe("voicevox-tts");
+  const catalog = loadAgentConnectionCatalogForRegistry(repoConfig, registry);
+  expect(catalog.profiles.find(p => p.id === "tts-audio8")?.providers).toMatchObject([{ name: "tts", publicModel: "audio8-tts-realistic-0.6b" }]);
+  expect(catalog.profiles.find(p => p.id === "tts-voicevox")?.providers)
+    .toMatchObject([{ name: "tts", route: "tts-voicevox", publicModel: "voicevox-core" }]);
+  for (const profile of catalog.profiles.filter(p => !["tts-audio8", "tts-voicevox"].includes(p.id))) {
+    for (const provider of profile.providers.filter(p => p.name === "tts" && p.capability === "speech.tts")) {
+      expect(provider).toMatchObject({ route: "tts-miyabi", publicModel: "miyabi-tts" });
+    }
+  }
+  for (const runtime of registry.runtimes.filter(r => r.id !== audio8.id && r.backend === "systemd")) {
+    if (runtime.backend === "systemd") expect(runtime.deployment.healthPort).not.toBe(8097);
+  }
 });

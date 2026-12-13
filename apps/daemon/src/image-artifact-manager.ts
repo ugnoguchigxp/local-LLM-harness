@@ -1,17 +1,19 @@
-import { mkdir, lstat, readFile, realpath } from "node:fs/promises";
+import { ImageImportStore } from "./image-import-store";
+import { mkdir, lstat, readFile, realpath, statfs, rename, open } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import {
   imageArtifactSchema,
   storedImageArtifactMetadataSchema,
   type ImageArtifact,
   type ImageArtifactList,
+  type ImageArtifactGeneration,
   type StoredImageArtifactMetadata,
 } from "@larm/core";
 import {
   GeneratedImageArtifactRetention,
   type GeneratedImagePruneResult,
 } from "@larm/backends";
-import { ImageImportStore } from "./image-import-store";
+import { ImageGenerationHistoryError, ImageGenerationStore } from "./image-generation-store";
 
 const MAX_METADATA_BYTES = 64 * 1024;
 
@@ -26,6 +28,7 @@ export type ImageArtifactContent = {
 export class ImageArtifactManager {
   private readonly retention: GeneratedImageArtifactRetention;
   private readonly imports: ImageImportStore;
+  private readonly history: ImageGenerationStore;
   private timer?: ReturnType<typeof setInterval>;
   private operationTail: Promise<void> = Promise.resolve();
 
@@ -37,6 +40,7 @@ export class ImageArtifactManager {
       pruneIntervalMs?: number;
     } = {},
   ) {
+    this.history = new ImageGenerationStore(artifactRoot);
     this.retention = new GeneratedImageArtifactRetention({
       artifactRoot,
       maxBytes: options.maxBytes,
@@ -58,7 +62,14 @@ export class ImageArtifactManager {
   async initialize(): Promise<GeneratedImagePruneResult> {
     await mkdir(this.artifactRoot, { recursive: true, mode: 0o700 });
     await this.imports.initialize();
-    return await this.prune();
+    try { return await this.prune(); }
+    catch (error) {
+      if (!(error instanceof ImageGenerationHistoryError)) throw error;
+      console.warn("image generation history unavailable; saved images retained and pruning deferred");
+      const stored = await this.retention.list();
+      return { removedArtifactIds: [], remainingArtifacts: stored.length,
+        remainingBytes: stored.reduce((sum, item) => sum + item.bytes, 0) };
+    }
   }
 
   close(): void {
@@ -67,9 +78,13 @@ export class ImageArtifactManager {
   }
 
   async prune(requiredBytes = 0, protectedArtifactIds = new Set<string>()): Promise<GeneratedImagePruneResult> {
-    return await this.serialized(async () =>
-      await this.retention.prune(requiredBytes, protectedArtifactIds)
-    );
+    return await this.serialized(async () => {
+      await this.history.recoverRemovals(id => this.retention.remove(id));
+      return await this.history.withRemoval(
+        () => this.retention.prune(requiredBytes, protectedArtifactIds, id => this.history.prepareRemoval(id)),
+        (result) => result.removedArtifactIds,
+      );
+    });
   }
 
   async list(): Promise<ImageArtifactList> {
@@ -123,8 +138,60 @@ export class ImageArtifactManager {
     });
   }
 
+  async generation(artifactId: string): Promise<ImageArtifactGeneration | undefined> {
+    return this.serialized(async () => {
+      const stored = (await this.retention.list()).find((item) => item.artifactId === artifactId);
+      if (!stored) return undefined;
+      const metadata = await this.readMetadata(stored.directory, artifactId);
+      if (!metadata) return undefined;
+      const generation = this.history.get(this.publicArtifact(metadata));
+      return { artifactId, generation };
+    });
+  }
+
+  async copyForMesh(artifactId: string): Promise<{ data: Buffer; mimeType: "image/png" | "image/webp" } | undefined> {
+    return this.serialized(async () => {
+      const item = (await this.retention.list()).find((v) => v.artifactId === artifactId);
+      if (!item) return undefined;
+      const metadata = await this.readMetadata(item.directory, artifactId);
+      if (!metadata || metadata.bytes > 20 * 1024 ** 2 || metadata.width > 4096 || metadata.height > 4096) return undefined;
+      const path = join(item.directory, metadata.file);
+      const st = await lstat(path);
+      if (!st.isFile() || st.isSymbolicLink() || st.size !== metadata.bytes || await realpath(path) !== resolve(path)) return undefined;
+      const data = await readFile(path);
+      if (data.length !== metadata.bytes || new Bun.CryptoHasher("sha256").update(data).digest("hex") !== metadata.sha256) return undefined;
+      return { data, mimeType: metadata.mimeType };
+    });
+  }
+
   async delete(artifactId: string): Promise<boolean> {
-    return await this.serialized(async () => await this.retention.remove(artifactId));
+    return await this.serialized(() => this.history.withRemoval(
+      async () => {
+        await this.history.prepareRemoval(artifactId);
+        return await this.retention.remove(artifactId);
+      }, () => [artifactId],
+    ));
+  }
+
+  /** Import admission never evicts another image to make room. */
+  async publishImport(stage: string, metadata: StoredImageArtifactMetadata): Promise<ImageArtifact> {
+    return this.serialized(async () => {
+      const used = (await this.retention.list()).reduce((sum, item) => sum + item.bytes, 0);
+      const reserved = metadata.bytes + 64 * 1024;
+      const fs = await statfs(this.artifactRoot);
+      if (used + reserved > this.retention.maxBytes || fs.bavail * fs.bsize < reserved + 64 * 1024 ** 2) {
+        const { ImageImportError } = await import("@larm/backends");
+        throw new ImageImportError("image_storage_full", 507);
+      }
+      const dir = join(this.artifactRoot, metadata.createdAt.slice(0, 4), metadata.createdAt.slice(5, 7));
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      if (await realpath(dir) !== resolve(dir)) throw new Error("unsafe image storage directory");
+      await rename(stage, join(dir, metadata.id));
+      for (const parentDir of [dir, resolve(dir, ".."), resolve(this.artifactRoot)]) {
+        const parent = await open(parentDir, "r"); try { await parent.sync(); } finally { await parent.close(); }
+      }
+      return this.publicArtifact(metadata);
+    });
   }
 
   async importImage(principal: string, requestId: string, bytes: Buffer, mimeType: string): Promise<ImageArtifact> {

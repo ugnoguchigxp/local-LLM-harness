@@ -31,7 +31,11 @@ while IFS= read -r -d "" file; do
     node_modules/*|*/node_modules/*|\
     coverage/*|*/coverage/*|.cache/*|*/.cache/*|__pycache__/*|*/__pycache__/*|\
     *.exe|*.dll|*.so|*.dylib|*.a|*.lib|*.pdb|*.bin|*.zip|*.7z|*.tar|*.tar.gz|*.tgz|\
-    *.gguf|*.safetensors|*.onnx|*.vvm|*.pt|*.pth|*.ckpt|*.pyc|*.pyo|*.log)
+    checkpoints/*|*/checkpoints/*|latents/*|*/latents/*|\
+    miyabi-training.json|*/miyabi-training.json|corpus.jsonl|*/corpus.jsonl|\
+    train-manifest.jsonl|*/train-manifest.jsonl|valid-manifest.jsonl|*/valid-manifest.jsonl|\
+    dataset-summary.json|*/dataset-summary.json|*.npz|*.npy|*.parquet|*.arrow|*.sft|\
+    *.wav|*.mp3|*.flac|*.pcm|*.gguf|*.safetensors|*.onnx|*.vvm|*.pt|*.pth|*.ckpt|*.pyc|*.pyo|*.log)
       echo "forbidden repository artifact: ${file}" >&2
       failed=1
       continue

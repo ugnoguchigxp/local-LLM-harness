@@ -72,14 +72,14 @@ export async function runEmbeddingSmoke(options: {
   const space = advertised.embeddingSpace;
   if (
     advertised.protocol !== "larm.embedding.v1"
-    || advertised.model !== "multilingual-e5-small"
-    || space.model.id !== "intfloat/multilingual-e5-small"
-    || space.model.revision !== "614241f622f53c4eeff9890bdc4f31cfecc418b3"
-    || space.dimension !== 384
-    || space.prefixes.query !== "query: "
-    || space.prefixes.passage !== "passage: "
+    || advertised.model !== "ruri-v3-130m"
+    || space.model.id !== "cl-nagoya/ruri-v3-130m"
+    || space.model.revision !== "e3114c6ee10dbab8b4b235fbc6dcf9dd4d5ac1a6"
+    || space.dimension !== 512
+    || space.prefixes.query !== "検索クエリ: "
+    || space.prefixes.passage !== "検索文書: "
     || space.normalization !== "l2"
-    || space.tokenization.maxTokens !== 512
+    || space.tokenization.maxTokens !== 8192
     || space.tokenization.truncation !== "end"
   ) throw new Error("advertised embedding semantic space drifted from the commissioned contract");
 

@@ -13,7 +13,7 @@ const health = await client.getHealth();
 const catalog = await client.listAgentProfilesV3("SAAA-gemma4-26b");
 const profile = catalog.profiles[0];
 if (!health.ready || profile?.id !== "saaa-conversation-gemma4-26b-voice"
-  || profile.providers.find((provider) => provider.name === "tts")?.model !== "voicevox-core"
+  || profile.providers.find((provider) => provider.name === "tts")?.model !== "miyabi-tts"
   || profile.providers.find((provider) => provider.name === "llm")?.contextWindow?.maxTokens !== 262144
   || profile.providers.find((provider) => provider.name === "tts-english")?.model !== "kitten-tts-nano-0.8-fp32") {
   throw new Error("Gemma discovery contract does not include the English TTS addition");

@@ -12,6 +12,24 @@ type ProviderSwitchHold = {
   until: number;
 };
 
+export function planAllocationPreemption<T>(
+  allocations: readonly Allocation[],
+  candidates: () => readonly Allocation[],
+  evaluate: (remaining: readonly Allocation[]) => T,
+  canAdmit: (result: T) => boolean,
+): { result: T; victims: readonly Allocation[] } {
+  const result = evaluate(allocations);
+  if (!canAdmit(result)) {
+    const victims = candidates();
+    if (victims.length) {
+      const excluded = new Set(victims.map(victim => victim.id));
+      const proposed = evaluate(allocations.filter(allocation => !excluded.has(allocation.id)));
+      if (canAdmit(proposed)) return { result: proposed, victims };
+    }
+  }
+  return { result, victims: [] };
+}
+
 export type AllocationPreemptionOptions = {
   now?: () => number;
   foregroundPriorityThreshold?: number;
@@ -71,15 +89,16 @@ export class AllocationPreemption {
     return blockedUntil;
   }
 
-  preemptLowerPriorityConflicts(input: {
+  lowerPriorityConflicts(input: {
     priority: number;
-    runtimeIds: string[];
+    runtimeIds: readonly string[];
     allocations: readonly Allocation[];
-    preempt: (allocationId: string, priority: number) => unknown;
-  }): void {
-    if (input.priority < this.foregroundPriorityThreshold()) return;
-    const victims = input.allocations.filter((allocation) => {
-      if (!admittedAllocation(allocation.status) || (allocation.priority ?? 0) >= input.priority) return false;
+    canPreempt?: (allocation: Allocation) => boolean;
+  }): Allocation[] {
+    if (input.priority < this.foregroundPriorityThreshold()) return [];
+    return input.allocations.filter((allocation) => {
+      if (!admittedAllocation(allocation.status) || (allocation.priority ?? 0) >= input.priority
+        || input.canPreempt?.(allocation) === false) return false;
       return runtimeSetsConflict(
         this.registry,
         input.runtimeIds,
@@ -87,9 +106,6 @@ export class AllocationPreemption {
         true,
       );
     });
-    for (const allocation of victims) {
-      void input.preempt(allocation.id, input.priority);
-    }
   }
 
   private now(): number {

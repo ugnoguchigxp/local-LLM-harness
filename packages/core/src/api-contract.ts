@@ -1,6 +1,15 @@
+import { videoGenerationRequestSchema, videoJobSchema, videoArtifactSchema, videoListSchema } from "./video";
+import { imageImportReceiptSchema } from "./image-import";
+import { doclingDocumentSchema, doclingDocumentListSchema, doclingDocumentWriteSchema, doclingFileCapabilitySchema,
+  doclingDocumentPatchSchema, doclingDocumentCopySchema, doclingFolderCreateSchema, doclingFolderPatchSchema,
+  doclingFolderCopySchema, doclingFolderSchema, doclingDeletedSchema, doclingLibrarySchema,
+  doclingOperationSchema, doclingOperationResultSchema } from "./docling-documents";
+import { meshRetryRequestSchema, meshAssetSchema, meshAssetListSchema, meshGenerationRequestSchema, meshJobSchema, meshAssetPatchSchema } from "./mesh";
+import { decisionDatasetSchema, decisionTrainingJobSchema, decisionTrainingRequestSchema, decisionAdapterDetailSchema } from "./decision-general";
 import { chatInputContractSchema, chatInputTokenCountSchema } from "./chat-input";
 import { localServiceListSchema, localServiceStatusSchema, localServiceLeaseSchema, localServiceLeaseRequestSchema, localServiceRenewSchema } from "./local-service";
 import { z } from "zod";
+import { computeEnvironmentSchema, computeJobSchema, computeRequestSchema, computeReceiptSchema } from "./compute";
 import { monitoringSnapshotSchema, monitoringEventsSchema, monitoringErrorSchema, monitoringJsonSchema } from "./monitoring";
 import {
   SUCCESS_SCHEMA_BY_OPERATION,
@@ -83,7 +92,8 @@ import {
 } from "./agent-connection";
 import { embeddingRequestSchema, embeddingResponseSchema } from "./embedding";
 import { systemOneRequestSchema, systemOneResponseSchema } from "./system-one";
-import { imageVectorizationRequestSchema, imageVectorizationResponseSchema } from "./image-vectorization";
+import { visualPerceptionRequestSchema, visualPerceptionResponseSchema } from "./visual-perception";
+import { imageVectorizationRequestSchema, imageVectorizationResponseSchema, imageVectorizationV2RequestSchema, imageVectorizationV2ResponseSchema } from "./image-vectorization";
 import {
   musicArtifactMetadataSchema,
   musicFavoriteListSchema,
@@ -99,10 +109,10 @@ import {
   imageArtifactDeleteSchema,
   imageArtifactListSchema,
   imageArtifactSchema,
-  imageImportStatusSchema,
   imageGenerationRequestSchema,
   imageGenerationResponseSchema,
 } from "./image-artifact";
+import { imageArtifactGenerationSchema, imageGenerationRecordSchema } from "./image-generation-history";
 import {
   clusterStateSchema,
   runtimeDefinitionSchema,
@@ -226,8 +236,25 @@ function jsonSchema(schema: z.ZodType): Record<string, unknown> {
 }
 
 export function createOpenApiDocument(version: string): Record<string, unknown> {
+  const meshJson = (schema: z.ZodType) => z.toJSONSchema(schema, { io: "input" });
   const schemas = {
+    VideoGenerationRequest: jsonSchema(videoGenerationRequestSchema), VideoJob: jsonSchema(videoJobSchema), VideoArtifact: jsonSchema(videoArtifactSchema), VideoList: jsonSchema(videoListSchema),
+    MeshAsset: meshJson(meshAssetSchema), MeshAssetList: meshJson(meshAssetListSchema),
+    AdmissionDrainRequest: { type: "object", additionalProperties: false },
+    AdmissionDrainResponse: { type: "object", additionalProperties: false, required: ["state", "activeRequests"], properties: {
+      state: { const: "draining" }, activeRequests: { type: ["integer", "null"], minimum: 0 },
+    } },
+    MeshRetryRequest: meshJson(meshRetryRequestSchema), MeshGenerationRequest: meshJson(meshGenerationRequestSchema), MeshJob: meshJson(meshJobSchema), MeshAssetPatch: meshJson(meshAssetPatchSchema),
     LocalServiceList: jsonSchema(localServiceListSchema),
+    DoclingFileCapabilities: jsonSchema(doclingFileCapabilitySchema),
+    DoclingDocument: jsonSchema(doclingDocumentSchema),
+    DoclingDocumentList: jsonSchema(doclingDocumentListSchema),
+    DoclingDocumentWrite: jsonSchema(doclingDocumentWriteSchema),
+    DoclingDocumentPatch: jsonSchema(doclingDocumentPatchSchema), DoclingDocumentCopy: jsonSchema(doclingDocumentCopySchema),
+    DoclingFolderCreate: jsonSchema(doclingFolderCreateSchema), DoclingFolderPatch: jsonSchema(doclingFolderPatchSchema),
+    DoclingFolderCopy: jsonSchema(doclingFolderCopySchema), DoclingFolder: jsonSchema(doclingFolderSchema),
+    DoclingDeleted: jsonSchema(doclingDeletedSchema), DoclingLibrary: jsonSchema(doclingLibrarySchema),
+    DoclingOperation: jsonSchema(doclingOperationSchema), DoclingOperationResult: jsonSchema(doclingOperationResultSchema),
     LocalServiceStatus: jsonSchema(localServiceStatusSchema),
     LocalServiceLease: jsonSchema(localServiceLeaseSchema),
     LocalServiceLeaseRequest: jsonSchema(localServiceLeaseRequestSchema),
@@ -294,6 +321,21 @@ export function createOpenApiDocument(version: string): Record<string, unknown> 
     AudioVoiceDiscovery: jsonSchema(audioVoiceDiscoverySchema),
     EmbeddingRequest: jsonSchema(embeddingRequestSchema),
     EmbeddingResponse: jsonSchema(embeddingResponseSchema),
+    DecisionDataset: jsonSchema(decisionDatasetSchema),
+    DecisionDatasetList: jsonSchema(z.object({ datasets: z.array(decisionDatasetSchema) }).strict()),
+    DecisionTrainingJob: jsonSchema(decisionTrainingJobSchema),
+    DecisionTrainingRequest: jsonSchema(decisionTrainingRequestSchema),
+    ComputeEnvironment: jsonSchema(computeEnvironmentSchema),
+    ComputeJob: jsonSchema(computeJobSchema),
+    ComputeRequest: jsonSchema(computeRequestSchema),
+    ComputeReceipt: jsonSchema(computeReceiptSchema),
+    DecisionAdapter: jsonSchema(decisionAdapterDetailSchema),
+    DecisionAdapterList: jsonSchema(z.object({ adapters: z.array(decisionAdapterDetailSchema) }).strict()),
+    DecisionDeleted: jsonSchema(z.object({ deleted: z.literal(true) }).strict()),
+    VisualPerceptionRequest: jsonSchema(visualPerceptionRequestSchema),
+    VisualPerceptionResponse: jsonSchema(visualPerceptionResponseSchema),
+    ImageVectorizationV2Request: jsonSchema(imageVectorizationV2RequestSchema),
+    ImageVectorizationV2Response: jsonSchema(imageVectorizationV2ResponseSchema),
     ImageVectorizationRequest: jsonSchema(imageVectorizationRequestSchema),
     ImageVectorizationResponse: jsonSchema(imageVectorizationResponseSchema),
     SystemOneRequest: jsonSchema(systemOneRequestSchema),
@@ -308,7 +350,9 @@ export function createOpenApiDocument(version: string): Record<string, unknown> 
     MusicFavorite: jsonSchema(musicFavoriteSchema),
     MusicFavoriteList: jsonSchema(musicFavoriteListSchema),
     ImageArtifact: jsonSchema(imageArtifactSchema),
-    ImageImportStatus: jsonSchema(imageImportStatusSchema),
+    ImageArtifactGeneration: jsonSchema(imageArtifactGenerationSchema),
+    ImageGenerationRecord: jsonSchema(imageGenerationRecordSchema),
+    ImageImportReceipt: jsonSchema(imageImportReceiptSchema),
     ImageGenerationRequest: jsonSchema(imageGenerationRequestSchema),
     ImageGenerationResponse: jsonSchema(imageGenerationResponseSchema),
     ImageArtifactList: jsonSchema(imageArtifactListSchema),

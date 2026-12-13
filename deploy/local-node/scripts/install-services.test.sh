@@ -95,8 +95,12 @@ done
 cmp --silent \
   "${repo_root}/deploy/local-node/polkit/50-larm-runtime-control.rules" \
   "${test_root}/etc/polkit-1/rules.d/50-larm-runtime-control.rules"
+cmp --silent \
+  "${repo_root}/deploy/local-node/polkit/60-larm-media-control.rules" \
+  "${test_root}/etc/polkit-1/rules.d/60-larm-media-control.rules"
 
 systemctl_log="${test_root}/var/lib/larm/install-systemctl.log"
+grep -F "larm-audio-stable.service" "${systemctl_log}" >/dev/null
 grep -F "enable llama-swap-worker.service larm-daemon.service" \
   "${systemctl_log}" >/dev/null
 grep -F "disable llama-server.service qwen-asr.service whisper-asr.service voicevox-tts.service qwen-tts.service larm-embedding.service laya-system-one.service ruri-system-one.service d1-system-one.service larm-music-ace-step.service larm-image-qwen21.service" \
@@ -106,7 +110,7 @@ grep -F "disable llama-server.service qwen-asr.service whisper-asr.service voice
 [[ -d "${test_root}/srv/ai/models/laya-multilingual" ]]
 [[ -d "${test_root}/srv/ai/models/ruri-v3-30m" ]]
 [[ -d "${test_root}/srv/ai/models/ruri-speaking-attitude-v1" ]]
-[[ -d "${test_root}/srv/ai/models/d1-2b" ]]
+[[ -d "${test_root}/srv/ai/models/d1-3b" ]]
 [[ -d "${test_root}/srv/ai/models/qwen36-35b" ]]
 [[ -d "${test_root}/srv/ai/models/ornith15-35b" ]]
 [[ "$(stat -c '%a' "${test_root}/var/lib/larm/inference-audit")" == "700" ]]

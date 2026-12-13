@@ -45,7 +45,7 @@ export function createAppRequestPolicy(
       }
       if (c.req.path === "/v1/activity" || c.req.path === "/v1/chat/completions/input-tokens") c.header("cache-control", "no-store");
       if (isPersonalStateApiPath(c.req.path)) c.header("cache-control", "no-store");
-      if (/^\/v1\/(?:local-services|local-service-leases|management\/local-services)(?:\/|$)/.test(c.req.path)) {
+      if (/^\/v1\/(?:docling|local-services|local-service-leases|management\/local-services)(?:\/|$)/.test(c.req.path)) {
         await next(); return; // Local service routes enforce their own scoped credentials.
       }
       const publicPath = c.req.path === "/health" || c.req.path === "/ready";
@@ -79,9 +79,9 @@ export function createAppRequestPolicy(
           "/v1/chat/completions",
       "/v1/chat/completions/input-tokens",
           "/v1/audio/transcriptions",
-          "/v1/audio/speech",
+          "/v1/audio/speech", "/v1/audio/speech/stream",
           "/v1/embed",
-          "/v1/systemone",
+          "/v1/vision/perceive", "/v1/images/vectorize", "/v2/images/vectorize", "/v1/systemone",
         ]).has(c.req.path)
         && !(
           gatewayReadiness.state === "verifying"

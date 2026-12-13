@@ -1,0 +1,440 @@
+<article lang="ja">
+  <h1>Audio8 TTSの追加高速化候補とVOICEVOXへの復帰判断</h1>
+  <p>
+    2026-11-12 JST。現在のTTSが遅いという報告を受け、稼働設定、前回の測定、公式モデルカード、
+    Audio8・PyTorch・ROCm・audio.cppの公開資料を照合した。
+    現在のカスタム声を維持して試す余地は残っている。優先候補はAMD向けmemory-efficient
+    Attentionの適用確認と、
+    音声に不要な語彙への出力射影を省く改修である。ただしVOICEVOX並みの応答を保証する実測はない。
+    即応性を最優先する場合は既存のVOICEVOX経路が実績のある選択肢になる。
+    初期調査では設定を変更していない。その後、利用者は候補1だけの採用を指示し、候補2は不採用とした。
+    以下の追記に候補1の適用・検証とWarm待機の確認結果を記録する。
+  </p>
+  <section id="adoption">
+    <h2>2026-11-12追記：候補1だけの適用とWarm待機の確認</h2>
+    <p>
+      利用者の指示によりAMD向けAttentionの設定だけを適用した。semantic出力射影の削減は不採用である。
+      sourceのAudio8 user unitへ<code>TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1</code>を追加し、
+      計算経路変更前のコンパイル結果と分けるため
+      <code>TORCHINDUCTOR_CACHE_DIR=/srv/ai/cache/audio8-tts/inductor-aotriton-gfx1151</code>を指定する。
+      モデル・codec・参照声・sampling・tempo・EQは同じ設定を使う。
+    </p>
+    <table>
+      <caption>
+        同じ独立APIで設定だけを切り替えた比較。各条件の2回目、初回準備を除く。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">入力・声</th>
+          <th scope="col">無効時</th>
+          <th scope="col">有効時</th>
+          <th scope="col">RTFの変化</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">7文字・執事声</th>
+          <td>0.948秒</td>
+          <td>0.916秒</td>
+          <td>1.326 → 1.268</td>
+        </tr>
+        <tr>
+          <th scope="row">28文字・執事声</th>
+          <td>4.496秒</td>
+          <td>4.504秒</td>
+          <td>1.099 → 1.094</td>
+        </tr>
+        <tr>
+          <th scope="row">63文字・執事声</th>
+          <td>9.118秒</td>
+          <td>9.305秒</td>
+          <td>1.075 → 1.073</td>
+        </tr>
+        <tr>
+          <th scope="row">28文字・女性声</th>
+          <td>4.691秒</td>
+          <td>4.430秒</td>
+          <td>1.031 → 1.021</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      条件ごとに9要求が成功し、EOS到達・WAV形式・compiled mode継続・声切替後の反復一致を確認した。
+      同じ設定内の反復WAVは一致するが、有効／無効の間では演算差により出力WAVと音声長が変わる。
+      63文字の音声長は8.479秒から8.674秒、女性28文字は4.552秒から4.337秒となった。
+      したがって生成完了時間の差をそのまま処理速度の改善率にはしない。
+      warm時のRTFはほぼ横ばいで、候補1による大幅な短縮は確認できなかった。
+      少数文の逐次測定であり、品質の人による再試聴や制御したLLM併走負荷試験ではない。
+    </p>
+    <p>
+      2026-11-12 JST 10:23ごろ、Providerのbusy解除を確認してuser unitのdrop-inへ同じ2変数を反映し、
+      Audio8だけを再起動した。drop-inは
+      <code>/home/ugnoguchi/.config/systemd/user/audio8-tts.service.d/20-aotriton.conf</code>。
+      新PIDは462765で、有効Environmentとhealthのreadyを確認した。 daemon
+      releaseは<code>f860294ba28d7e45990732fe343fbe230f1a973f</code>、catalog revisionは既存値を維持する。
+      daemonの再配備ではなく、Audio8の有効サービス設定の更新である。 再起動先current
+      releaseのadapter・optimizer・model/voice manifestは作業sourceとbyte一致を事前確認した。
+    </p>
+    <p>
+      反映後は公開selector
+      <code>contextStill</code
+      >の<code>providers=["tts"]</code>だけを要求し、
+      実ConnectionのclaimからAudio8を解決してgateway経由のWAVを確認した。
+      利用中のconsumerと枠が重なった初回試行は429
+      queue_fullだったため、Connectionを解放して再試行した。
+      最終の7要求はすべて成功し、執事声の7／28／63文字は隔離試験のWAVと一致した。
+      女性声は隔離プロセスとWAVが異なり、音声長は4.337秒に対して4.344秒だったが、
+      本番プロセス内の反復WAVは一致した。異なるプロセス間のbyte一致を女性声の受入れ条件にはしない。
+      WAV形式・無音でないこと・過大なpeakがないことも確認した。人による品質評価を代替する検査ではない。
+      最終のHTTP時間は7文字0.918秒、28文字4.503秒、63文字9.281秒、女性28文字4.412秒。
+      試験Connectionは解放し、最終healthのready=true、busy=falseを確認した。
+      受入れ結果は外部の<code>live-verification.json</code>、最終の稼働設定は
+      <code>final-verification.json</code>へ記録した。
+    </p>
+    <h3>常駐済みでも残る初回準備</h3>
+    <p>
+      変更前のTTSは11月7日から同一プロセスで常駐していた。
+      有効runtimeは<code>warm.minInstances=1</code>、<code>idleTtlSeconds=0</code>であり、
+      通常の各要求で重みをディスクから読み直していない。
+      起動時にモデル・codecと参照codesを読み込むため、各要求で参照音声を再符号化する処理もない。
+      通常の数秒の遅さに対して、常駐数や保持時間を増やすだけの大きな改善余地は確認できない。
+    </p>
+    <p>
+      一方、計算のcompile・graph準備とcodecの形状ごとの初回準備は、最初の明示的な合成まで残る。
+      今回の無効側プロセスでは、既存disk cacheを使っても7文字の最初の要求が7.907秒、
+      その次は0.945秒だった。有効側の新しいcompile cacheでは最初が32.351秒、その後は約0.92秒だった。
+      モデル読込の約6〜7秒と、この初回要求の準備時間は別の費用である。
+      再起動後の明示的な事前合成で初回準備を先に済ませる余地はあるが、28文字約4.5秒という通常生成は短くならない。
+      今回は受入れ合成で準備を済ませる。health／claimでの隠れた合成や、自動warmupの追加は行わない。
+    </p>
+    <p>
+      source変更はuser
+      unitと運用README、調査文書。既存API・最適化コード・モデルmanifestには変更を加えない。
+      APIと既存最適化のCPU回帰試験、systemd unitの検証を実行した。
+      A/Bのrunner・WAV・ログ・稼働設定の証跡はrepository外の
+      <code>/srv/ai/results/larm/tts/2026-11-12-audio8-aotriton</code>へ保存する。 戻す場合はこのdrop-inを外し、user
+      managerの設定再読込とAudio8の再起動を行う。 source unitの2変数も合わせて戻し、以前のcompile
+      cacheは削除せず保持する。
+    </p>
+  </section>
+  <section id="observed-state">
+    <h2>初期調査時に確認した状態と測定の範囲</h2>
+    <dl>
+      <dt>確認日とsource revision</dt>
+      <dd>
+        2026-11-12 JST、<code>ad375c68dffeeedcded438debfccab90d7fbc00a</code>。
+        checkoutにはAudio8などの既存未コミット変更がある。既存変更を維持し、本調査は文書のみを追加する。
+      </dd>
+      <dt>daemonの配備済みrelease</dt>
+      <dd>
+        <code>f860294ba28d7e45990732fe343fbe230f1a973f</code>。 loopback 9810のhealthとcurrent
+        symlinkで確認した。
+      </dd>
+      <dt>有効catalog revision</dt>
+      <dd>
+        <code>73bfa004e4f37de8a989a756b5464a99b3d8143f13d907fb6e9364a2de74debf</code>。 healthと公開v3
+        catalogを保存した。<code>tts-default</code>、<code>contextstill-background</code>などの
+        ttsはAudio8、明示選択の<code>tts-voicevox</code>は<code>voicevox-core</code>である。
+      </dd>
+      <dt>要求からbackendまでの経路</dt>
+      <dd>
+        sourceの<code>tts-default</code>または<code>contextstill-background</code>のtts
+        → <code>tts-audio8</code> route →
+        <code>audio8-tts-realistic</code> runtime → systemd user
+        scopeの<code>audio8-tts.service</code>。
+        公開catalogは同じAudio8モデルを案内している。ただし利用者の現在のConnection・選択voiceと
+        画面からスピーカーまでの遅延は今回取得していない。
+      </dd>
+      <dt>実際のProviderプロセス</dt>
+      <dd>
+        PID 244944、2026-11-07から稼働。物理的なcwdは
+        <code>/srv/ai/apps/larm-releases/a5635951958f/apps/audio8-tts</code>。 current symlinkが指すdaemon
+        releaseとは別に記録する。
+        実プロセスのcwdにあるadapterとoptimizerのSHA-256は作業sourceと一致した。
+        この差だけをモデルのdriftとは判定しない。
+      </dd>
+      <dt>モデル・声・実行環境</dt>
+      <dd>
+        healthのモデルはAudio8 Realistic 0.6B、revision
+        <code>1e857568bfd4f02931aca3988ee773a44d2d26d3</code>。
+        既定voiceは<code>audio8-ja-butler-v1</code>、生成後に1.43倍のtempoとEQを適用する。
+        <code>native_streaming=false</code>。gnosis、Radeon 8060S / gfx1151、 PyTorch
+        <code>2.11.0+rocm7.13.0</code>、HIP
+        <code>7.13.99004</code>。
+      </dd>
+    </dl>
+    <p>
+      前回実装したFast / Slow ARのcompileと定数の事前計算は既に配備コードにある。
+      今回の合成測定は開始前のhealthでbusyを検知したため、音声生成要求を送らず見送った。
+      新たな速度実測値はなく、以下の時間は日付を明記した過去の測定である。
+      SAAA実装への依存調査、モデル起動、サービス再起動、重み取得は行っていない。
+    </p>
+  </section>
+  <section id="baseline">
+    <h2>既存測定から分かる遅さ</h2>
+    <table>
+      <caption>
+        日付・声・文章の異なる測定。同条件の最新比較や倍率の根拠にはしない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">構成と測定日</th>
+          <th scope="col">生成完了までの時間</th>
+          <th scope="col">意味と限界</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Audio8高速版・既定の執事声、2026-11-07</th>
+          <td>7文字0.950秒、28文字4.502秒、63文字9.116秒</td>
+          <td>明示的な実Connectionのwarm測定。28文字・63文字は各形状の準備後。全文完成待ち。</td>
+        </tr>
+        <tr>
+          <th scope="row">VOICEVOX CPU・春日部つむぎ／黒鳶武宏、2026-11-01</th>
+          <td>比較用3文・2話者で0.517〜1.128秒</td>
+          <td>
+            音声長7.6〜13.2秒、CPU 16 threads。各条件1回、別文章・別声。今回の再測定ではない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Supertonic 3 CPU、2026-11-01</th>
+          <td>同一会話文の4話者で0.649〜0.829秒</td>
+          <td>音声長8.7〜9.1秒、4 threads。独立実験で、LARMの常用Providerではない。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      Audio8の以前の通常実装は28文字約8秒・63文字約17秒だった。
+      その改善済みの値が現在の約4.5秒・約9.1秒であり、同じcompile導入を新しい追加効果として数えない。
+      APIは生成完了後にWAVまたはPCMを返すため、これが最初の音声を受け取るまでの待ちにもなる。
+      tempoを速める処理は生成後なので、生成するframe数や計算時間の削減にはならない。
+    </p>
+  </section>
+  <section id="amd-attention">
+    <h2>優先候補1：AMD向けmemory-efficient Attentionの適用</h2>
+    <p>
+      実サービスの起動時ログに、gfx1151のmemory-efficient Attentionは実験扱いであり、
+      <code>TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1</code>で有効化できるという警告がある。
+      unitの有効Environmentにはこの変数がない。実行環境にはAOTriton
+      <code>libaotriton_v2.so.0.11.2</code
+      >と<code>amd-gfx11xx</code>用のimage群があり、 PyTorchのFlash
+      Attentionビルド有無はtrueだった。 ビルド有無だけではモデルの実際のkernel選択を証明しない。
+    </p>
+    <p>
+      別プロセスから同じPython環境で、Slow AR decodeを模したBF16の
+      Q=[1,14,1,64]、K/V=[1,14,2048,64]とboolean maskを用意し、
+      PyTorchの適用条件判定だけを行った。モデルはロードせず、Attention演算も実行していない。
+    </p>
+    <table>
+      <caption>
+        実機のSDPA適用条件チェック。速度・精度・compile互換性の試験ではない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">別プロセスの設定</th>
+          <th scope="col">Flash Attention</th>
+          <th scope="col">memory-efficient Attention</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">experimental=0</th>
+          <td>false</td>
+          <td>false</td>
+        </tr>
+        <tr>
+          <th scope="row">experimental=1</th>
+          <td>false</td>
+          <td>true</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      この構成のFlash Attentionはnon-null maskを受け付けず、変数を有効にしてもfalseだった。
+      一方、memory-efficient側は適用可能へ変わった。
+      これは「高速化に必要な条件の一つを通せる」という確認であり、実際の合成が速くなる証明ではない。
+      eager／compiled、prefill／decode、codecそれぞれで選択されるkernelと処理時間を測り、
+      現在の声・読み・語尾、NaN、graphとの互換性を独立プロセスで確認するのが次の小さな検証になる。
+    </p>
+    <p>
+      PyTorch公式のROCm文書はgfx1151でAttention入力を連続配置にする改善例も紹介しているが、
+      長いsequenceの例であり、コピー費用を含め実際の形状で測るよう求めている。 本モデルの1 token
+      decodeや短いFast ARに同じ効果があるとは推定しない。
+      AOTriton単体の最新版導入より、まず現在の固定環境での適用確認を優先する。
+    </p>
+  </section>
+  <section id="semantic-projection">
+    <h2>不採用の候補2：不要な語彙への出力射影を省く</h2>
+    <p>以下は初期調査の記録である。利用者の指示で不採用とし、実装・配備は行わない。</p>
+    <p>
+      Audio8公式のSGLang最適化報告では、音声のsemantic token 4096個とEOSだけにlogitsを計算する。
+      元の実装は155,776語すべてへ射影した後、候補外を除外する。
+      現在の固定モデルの<code>_slow_step</code>は
+      <code>F.linear(normalized, self.embeddings.weight)</code
+      >を使っており、LARMのoptimizerもこれを置換していない。
+      よって、この射影部分には削減余地が残っている。
+    </p>
+    <p>
+      前回試した4097候補へのsort限定は、フル語彙への射影と元の乱数消費を維持した試作で、
+      大きな追加改善は出なかった。今回候補にするのは、その前段の行列演算も減らす改修である。
+      候補数は約38分の1になるが、Fast ARなどの残る処理もあるためTTS全体の38倍高速化を意味しない。
+      samplingの候補index・乱数列やBF16の演算順序が変わり得るため、
+      重みと参照声を維持しても出力WAVのbyte一致は保証しない。声質・読みを再評価する。
+    </p>
+    <p>
+      公式報告にはFast decoderのRMSNorm融合、gate/up射影の結合もある。
+      現行compileと重複する効果を二重計上せず、段階別に測る。 公表されたwarm p50 0.691秒・RTF
+      0.116は、NVIDIA H20、BF16、greedy、128 frames、 5.85〜5.94秒WAVという既存ベンチマークである。
+      採用中Realisticのsampling設定・カスタム声・1.43倍tempo・AMD機の数値ではない。
+    </p>
+  </section>
+  <section id="streaming">
+    <h2>話し始めを早めるストリーミングと文分割</h2>
+    <p>
+      公式SGLang adapterはserver側の<code>AUDIO8_TTS_STREAM_ENABLED=1</code>と要求の
+      <code>stream=true</code>によるSSE音声配信を提供する。 標準chunkは12 codec
+      framesで、原速では約0.56秒分である。これは最初の音声の到着時間を表さない。
+      Realistic-Airの公式互換確認はH20の非streaming・compile/graph無効であり、
+      Realisticのstreaming性能が実証済みという意味ではない。
+    </p>
+    <p>
+      現在のLARM adapterは<code>stream=true</code>を拒否する。
+      SSE内のBase64音声を既存のraw
+      PCM契約へそのまま渡せないため、Provider・gateway・consumerの対応が必要になる。
+      全文のRMS/peak正規化、FFmpegのtempoとEQ、chunk境界、取消とbufferも再検証する。
+      文単位の先行生成は初動を短くできる可能性があるが、韻律・つながりと利用側の文切り方は今回未確認。
+    </p>
+    <p>
+      現在の執事声の全生成RTFは過去測定で約1.1であり、再生より生成が遅い。
+      streamingだけでは途中で音声bufferが尽きる可能性が残る。
+      最初の音を早くする対策と、再生に追いつく生成速度の改善を組み合わせて評価する。
+    </p>
+  </section>
+  <section id="other-backends">
+    <h2>別backend・小型版を使う場合の条件</h2>
+    <table>
+      <caption>
+        公開情報を現在の構成へ適用できる範囲
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">候補</th>
+          <th scope="col">確認した内容</th>
+          <th scope="col">今回の判断</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">SGLang Omniへ移行</th>
+          <td>公式adapterはpaged attention、batching、固定cache、streamingを備える。</td>
+          <td>
+            検証済み環境はCUDA。SGLang本体のAMD対応と、このadapterのgfx1151対応は別問題。
+            既定FA3／FlashInfer経路の移植費用があるため、まず個別最適化を既存ROCm経路へ試す。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">audio.cpp / GGUF</th>
+          <td>
+            Audio8 Previewの0.6B／0.1B、voice
+            cloning、streamingとHIP／Vulkanの一般対応を公開している。
+          </td>
+          <td>
+            現行Realistic固定revision・参照声・gfx1151の性能は未確認。
+            独立評価候補であり、同じ声の高速化が保証された置換とは扱わない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">公式ONNX INT4</th>
+          <td>Preview 0.6B用。公式guideはRealistic-AirのONNX exportなしと明記する。</td>
+          <td>現在のRealisticを設定一つでINT4へ変えられる選択肢ではない。</td>
+        </tr>
+        <tr>
+          <th scope="row">Audio8 Preview 0.1B / ONNX INT8</th>
+          <td>
+            小型版とCPU向けstreaming runtimeがある。主言語は中国語・英語、日本語は実験的評価の範囲。
+          </td>
+          <td>モデルと品質が変わるため、日本語会話の第一候補にはせず、同一声の改修とは分ける。</td>
+        </tr>
+        <tr>
+          <th scope="row">Realistic-Airの最新版へ更新</th>
+          <td>現行公開modeling_arktts.pyはローカルの固定モデルの同名コードとbyte一致した。</td>
+          <td>コード更新だけで速くなる根拠はない。重み全体の同一性は今回検証していない。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+  <section id="decision">
+    <h2>検証の優先順と復帰判断</h2>
+    <ol>
+      <li>
+        現在の重み・声を固定し、独立プロセスでAMD memory-efficient
+        Attentionの実動作と合成時間を測る。追記のとおり候補1だけを検証・適用し、semantic出力射影の削減は不採用とした。
+      </li>
+      <li>
+        7／28／63／150文字、執事声と女性声、連続要求、LLM同時生成を含め、
+        初回準備・最初の再生可能音声・全文完了・音声長を分けて記録する。
+        検証用の仮目標は初動0.5〜1秒、最終tempo適用後の全生成RTF 0.7以下。
+        本調査で達成した値ではない。
+      </li>
+      <li>
+        生成速度に余裕ができたらstreamingまたは文単位の先行生成を評価する。
+        単純な同時生成数の増加、生成後のtempo増加、最大token数の削減を単一要求の根本対策にしない。
+      </li>
+      <li>
+        現在の声の維持より即応性を優先する場合、または上記が会話の目標に届かなければVOICEVOXへ戻す判断が妥当。
+        公開catalogには明示選択の<code>tts-voicevox</code>が残っている。
+        戻す際はTTSのProfile／Connectionとdescriptor一式を選び直し、LLM・ASRのモデルを理由なく変えない。
+        今回はVOICEVOXの起動・切替を行っていない。
+      </li>
+    </ol>
+    <p>
+      公開capability・API・モデル対応・lifecycleは変更していないため、canonical
+      Pagesの変更を要する構成変更はない。
+      将来の採用時にはsource、配備release、catalogと実合成の受入れを別々に確認する。
+    </p>
+  </section>
+  <section id="sources">
+    <h2>一次資料と証跡</h2>
+    <p>
+      Web検索で候補を探し、結論は公式資料と実際の配備sourceで照合した。
+      Audio8上流revisionは<code>1d64afcc2da56222b41ddcf53de7b8bc54be1fb6</code>、
+      Realistic-Air公開revisionは<code>23c305cc013fde378edb459f538317043c993a74</code>、
+      audio.cpp上流revisionは<code>be2cc80ae9f5a1432d15aa53107133e495b46aa8</code>。
+      以下は2026-11-12取得先で、性能値の測定日は取得日と区別する。
+    </p>
+    <ul>
+      <li>Audio8公式最適化報告：<code>https://github.com/Edge0-AI/Audio8_TTS/blob/master/sglang_omni/OPTIMIZATION_REPORT.md</code></li>
+      <li>Audio8公式配備guide：<code>https://github.com/Edge0-AI/Audio8_TTS/blob/master/guides/deployment.md</code></li>
+      <li>Realistic-Air公式model card：<code>https://huggingface.co/Edge0/Audio8-TTS-Realistic-Air</code></li>
+      <li>PyTorch公式ROCm文書：<code>https://docs.pytorch.org/docs/main/notes/hip.html</code></li>
+      <li>PyTorch公式SDPA機種判定：<code>https://github.com/pytorch/pytorch/blob/main/torch/testing/_internal/common_cuda.py</code></li>
+      <li>AOTriton公式互換情報：<code>https://github.com/ROCm/aotriton</code></li>
+      <li>SGLang公式AMD文書：<code>https://docs.sglang.io/docs/hardware-platforms/amd_gpu</code></li>
+      <li>audio.cpp実装元のAudio8 guide：<code>https://github.com/0xShug0/audio.cpp/blob/main/docs/models/audio8_tts.md</code></li>
+      <li>Audio8公式0.1B guide：<code>https://github.com/Edge0-AI/Audio8_TTS/blob/master/guides/models/preview-0.1b.md</code></li>
+    </ul>
+    <p>
+      今回取得した公式資料、上流revision情報、health、公開catalog、SDPA条件判定はrepository外の
+      <code>/srv/ai/results/larm/tts/2026-11-12-audio8-web-research</code>へ保存した。
+      <code>sdpa-eligibility.json</code
+      >が今回の適用条件チェックであり、合成benchmarkではない。
+      既存のVOICEVOX値は<code>/srv/ai/results/larm/tts/2026-11-01-audio8-voicevox-provider/comparison.json</code>に基づく。
+    </p>
+    <ul>
+      <li>
+        <a href="./audio8-tts-latency-investigation-2026-11-07.html"
+          >前回の生成遅延調査と高速化の本番受入れ</a
+        >
+      </li>
+      <li><a href="./audio8-feminine-voice-2026-11-07.html">既存の女性声と声選択</a></li>
+      <li>
+        <a href="./tts-multilingual-speed-benchmark-2026-10-12.html"
+          >VOICEVOX・Kokoroなどの過去測定</a
+        >
+      </li>
+      <li>
+        <a href="./supertonic3-japanese-cpu-samples-2026-11-01.html">Supertonic 3のCPU音声実測</a>
+      </li>
+    </ul>
+  </section>
+</article>

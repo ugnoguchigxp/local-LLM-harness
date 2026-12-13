@@ -6,6 +6,18 @@ routes:
     candidates:
       - runtime: unlimited-svg
         purpose: primary
+  image-vectorization-photo:
+    capabilities: [image.vectorize]
+    explicitOnly: true
+    candidates:
+      - runtime: unlimited-svg-photo
+        purpose: primary
+  image-vectorization-trace:
+    capabilities: [image.vectorize]
+    explicitOnly: true
+    candidates:
+      - runtime: vtracer
+        purpose: primary
   llm-lfm3-vl:
     capabilities:
       - llm.general
@@ -22,34 +34,6 @@ routes:
       - llm.vision
     candidates:
       - runtime: ornith15-strix-conversation
-        purpose: primary
-  llm-lfm25:
-    capabilities:
-      - llm.general
-      - llm.reasoning
-      - llm.coding
-      - llm.vision
-    explicitOnly: true
-    candidates:
-      - runtime: ornith15-strix-conversation
-        purpose: primary
-  llm-contextstill-lfm25:
-    capabilities:
-      - llm.general
-      - llm.reasoning
-      - llm.coding
-      - llm.vision
-    explicitOnly: true
-    candidates:
-      - runtime: ornith15-strix-conversation
-        purpose: primary
-  llm-lfm3:
-    capabilities:
-      - llm.general
-      - llm.reasoning
-    explicitOnly: true
-    candidates:
-      - runtime: lfm3-conversation
         purpose: primary
   llm-saaa-qwen38:
     capabilities:
@@ -243,7 +227,23 @@ routes:
     capabilities:
       - speech.tts
     candidates:
+      - runtime: miyabi-tts
+        purpose: primary
       - runtime: voicevox-tts
+        purpose: fallback
+  tts-miyabi:
+    capabilities:
+      - speech.tts
+    explicitOnly: true
+    candidates:
+      - runtime: miyabi-tts
+        purpose: primary
+  tts-audio8:
+    capabilities:
+      - speech.tts
+    explicitOnly: true
+    candidates:
+      - runtime: audio8-tts-realistic
         purpose: primary
   tts-voicevox:
     capabilities:
@@ -265,6 +265,13 @@ routes:
     explicitOnly: true
     candidates:
       - runtime: qwen-tts
+        purpose: primary
+  embedding-ruri-v3-130m:
+    capabilities:
+      - embedding.ruri-v3-130m
+    explicitOnly: true
+    candidates:
+      - runtime: ruri-v3-130m
         purpose: primary
   embedding-multilingual-e5-small:
     capabilities:
@@ -301,6 +308,48 @@ routes:
     candidates:
       - runtime: d1-system-one
         purpose: primary
+  general-decision-d1:
+    capabilities:
+      - decision.general
+    explicitOnly: true
+    candidates:
+      - runtime: d1-system-one
+        purpose: primary
+  vision-lfm3-vl:
+    capabilities:
+      - vision.perception
+    explicitOnly: true
+    candidates:
+      - runtime: lfm3-vl-perception
+        purpose: primary
+  llm-lfm25:
+    capabilities:
+      - llm.general
+      - llm.reasoning
+      - llm.coding
+      - llm.vision
+    explicitOnly: true
+    candidates:
+      - runtime: ornith15-strix-conversation
+        purpose: primary
+  llm-lfm3:
+    capabilities:
+      - llm.general
+      - llm.reasoning
+    explicitOnly: true
+    candidates:
+      - runtime: lfm3-conversation
+        purpose: primary
+  llm-contextstill-lfm25:
+    capabilities:
+      - llm.general
+      - llm.reasoning
+      - llm.coding
+      - llm.vision
+    explicitOnly: true
+    candidates:
+      - runtime: ornith15-strix-conversation
+        purpose: primary
   llm-qwen38-rocmfp4-fast:
     capabilities:
       - llm.general
@@ -309,4 +358,18 @@ routes:
     explicitOnly: true
     candidates:
       - runtime: qwen38-rocmfp4-fast-conversation
+        purpose: primary
+  system-one-router:
+    capabilities:
+      - decision.system-one
+    explicitOnly: true
+    candidates:
+      - runtime: router-system-one
+        purpose: primary
+  system-one-ruri-context:
+    capabilities:
+      - decision.context
+    explicitOnly: true
+    candidates:
+      - runtime: ruri-context
         purpose: primary

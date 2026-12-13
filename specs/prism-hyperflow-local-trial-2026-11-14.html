@@ -1,0 +1,464 @@
+<article lang="ja">
+  <h1>Prism Q6のAMD実機確認とHyperFlow H3 Flashの5秒動画比較</h1>
+  <p>
+    最終結果：HyperFlow H3 Flash Q4_K_Mで480×480・120 frames・24fps・音声付き5秒の動画を生成した。
+    4-step本体計算350.40秒、復元とMP4包装を含む実行時間528.77秒、約8分49秒。
+    歩行と顔向けが成立し、Prismで目立った色にじみもない。Pikaより毛並みは柔らかく見えるが、
+    今回の生成時間はPika成功例の約3分の1だった。利用者は「まあまあ良い」と評価したが、
+    Pikaのアメリカンショートヘアらしい体型から、脚の短いマンチカンのような体型になった点を問題として指摘した。
+    Prism Q6は全50
+    stepsを約2時間2分で完走したが、色にじみ・体型変化・極小音量があり、利用者が品質不足と判断した。
+  </p>
+  <p>
+    検証日：2026-11-14 JST。Ryzen AI Max+ 395／Radeon 8060S gfx1151／128GB。
+    利用者はPikaの修正後の映像品質を承認したが、5秒の本体計算約24分と復元約3分では採用しにくいと判断し、Prismなど他モデルの試験を依頼した。
+    利用者は完成したPrismを品質不足と判断し、「動画の質はPikaの方が断然良い」と明示した。
+    次候補のHyperFlowもPika成功例の画質を比較基準とし、本記録は速度と品質の両方を採用条件とする。
+    モデル登録、Provider起動、デプロイは行わない。
+  </p>
+  <p>
+    前提と部品比較は<a href="./h3-pika-prism-video-on-ai-max395-2026-11-13.html">初回調査</a>、
+    正常なPika動画の条件は<a href="./pika-h3-q6-corrected-trial-2026-11-14.html">Pika再生成記録</a
+    >を参照する。 LARM source revisionは80d1bbddc44d7369259f6c818668c84ac750c352。deployed
+    releaseとcatalog revisionは今回未確認である。
+    公開能力、Profile、runtime対応、API、lifecycleを変更しない実験なので、正本Pageの能力一覧は更新しない。
+  </p>
+  <section id="prism-result">
+    <h2>PrismはGPUで計算できるが、標準50ステップは速度面で厳しい</h2>
+    <p>
+      独自Q6の実重みを全52 shard取得し、配布manifestのSHA-256と全tensorの名前・形状・型を照合した。
+      1,340個のLinearをQ6として保持し、5,075 tensorsをstrict loadした。
+      高ノイズexpertと低ノイズexpertの各1回のforwardを、映像・音声の両方を含む構成で完走し、両出力が全てfiniteだった。
+      AMDだからGPUを使えない、という制限ではなかった。
+    </p>
+    <table>
+      <caption>
+        Prism Q6、480×480・121フレーム・24fps相当の計算試験
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">実測・条件</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">高ノイズexpert forward</th>
+          <td>85.295秒。映像・音声ともfinite。</td>
+        </tr>
+        <tr>
+          <th scope="row">低ノイズexpert forward</th>
+          <td>78.592秒。映像・音声ともfinite。</td>
+        </tr>
+        <tr>
+          <th scope="row">Q6 load</th>
+          <td>19.258秒。ディスクcacheの状態は制御していない。</td>
+        </tr>
+        <tr>
+          <th scope="row">試験process全体</th>
+          <td>186.470秒。loadと2 forwardを含む。</td>
+        </tr>
+        <tr>
+          <th scope="row">GPU側memory</th>
+          <td>
+            DRM resident GTT peak 8.190GiB。PyTorch allocated peak 6.672GiB、reserved peak
+            7.797GiB。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">process RSS</th>
+          <td>peak 28.474GiB。mmapされたCPU側Q6重みを含む。</td>
+        </tr>
+        <tr>
+          <th scope="row">host空き</th>
+          <td>MemAvailableの最小50.853GiB。既存Providerの停止・再起動なし。</td>
+        </tr>
+        <tr>
+          <th scope="row">host全体のswap out差分</th>
+          <td>111.773MiB。試験processへの帰属は未分離で、無影響とは主張しない。</td>
+        </tr>
+      </tbody>
+    </table>
+    <aside>
+      <p>
+        入力latentとtext embeddingは合成入力である。text
+        encoder、VAEのencode/decode、完成動画の出力はこの速度試験に含まない。
+        このメモリ値を、動画生成一式のpeakやオンデマンド起動全体の測定値として扱わない。 RSSとGPU
+        GTTは共有メモリの異なる指標であり、単純加算しない。完成動画の実測は後述の本生成結果を参照する。
+      </p>
+    </aside>
+    <p>
+      標準50ステップ・CFG 5ではpositiveとnegativeの2 forwardを各stepで実行する。
+      今回の78.592〜85.295秒を100回へ単純に延長すると、本体計算だけで約2時間11分〜2時間22分となる。
+      実際にはprompt内容、step、expert、attentionの選択量で変わる概算であり、完成動画の実測時間ではない。
+      Pikaの約26分を問題とした用途では速度候補として厳しいため、当初は軽量候補の準備へ進んだ。
+      その後、利用者は時間がかかってもPrismの完成を優先すると明示し、HyperFlowは次の候補と指定した。
+      この指示に従ってHyperFlowの自分の試験processを停止し、Prismの標準50-step生成を開始した。
+    </p>
+  </section>
+  <section id="prism-runtime">
+    <h2>Prismの実行経路と予備確認</h2>
+    <p>
+      公式Prism
+      sourceはeb943ff6079a8ea261247e965f9556703109c1c0、Q6配布revisionは2dbdbe53abc82fb1aeded8c7d9a5b952b9c8c4a4。
+      元のcheckpointはpreview alpha。27.1GBのQ6はGGUFではなく、group 64、6bit packed LinearとFP32
+      scaleを持つ独自形式である。
+      重みはCPU側でQ6のまま保持し、block単位でGPUへ送り、LinearごとにBF16へ展開して演算する。
+      永続的なdense weight cacheは保持しない。
+      補助部品はFrancisRing/Prismのb44b7eb26e9bfb0925a746f748431404f2cb3e51から取得したが、
+      Q6が前提とするa4ea8f5f6a5d3b71df04a048ed05c4e916f8595eと全取得補助部品のblob ID・LFS
+      hashが一致することを確認した。
+    </p>
+    <p>
+      隔離環境で既存のROCm PyTorch
+      2.11.0+rocm7.13.0を読み取り専用で参照し、足りないPython依存だけ別環境へ追加した。
+      CUDA専用kernelの自動取得を除き、dense attentionはPyTorch SDPAへ接続した。 Prismの公式Triton
+      BSAは置き換えず、両expertでsparsity 0.75、CDF threshold 0.20、4×4×4 blockを使った。 dense
+      SDPAにはTORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1を指定した。
+    </p>
+    <p>
+      512 tokens・2 heads・head dim 128の全選択BSAとFP32 full
+      attentionの比較は、staticとdynamicの双方でRMSE 0.0001594、最大差0.001140だった。 32×32×32
+      padded tokens・40 headsのdynamic BSAもfiniteで完了した。
+      実Q6の映像block単独試験は初回4.274秒、2回目1.584秒で、いずれもfiniteだった。
+      これらはkernelと計算経路の確認であり、動画の意味や動作の品質検査ではない。
+    </p>
+    <p>
+      初期の自動compile経路は初回compile待ちが長かったため、自分の診断processだけ停止し、TORCH_COMPILE_DISABLE=1でeager実行へ切り替えた。
+      外側のautocastはLayerNormのFP32出力とQ6Linearの入力型追従を介して計算精度を変えるため、全体のforward試験では追加せず、公式forwardの型指定を使った。
+      未完了のcompile診断や型の予備試験をPrismの生成時間に数えていない。
+    </p>
+  </section>
+  <section id="sizes">
+    <h2>取得容量とオンデマンド利用の区別</h2>
+    <table>
+      <caption>
+        ファイル容量は10進GB、実行メモリは2進GiB
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">構成</th>
+          <th scope="col">ファイル容量</th>
+          <th scope="col">備考</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Prism Q6本体</th>
+          <td>27,133,612,000 bytes、27.134GB</td>
+          <td>52 shard、SHA-256全数照合済み。</td>
+        </tr>
+        <tr>
+          <th scope="row">Prismの取得一式</th>
+          <td>39,510,812,218 bytes、39.511GB</td>
+          <td>
+            UMT5 encoder、映像VAE、音声VAE、tokenizer、config、Q6 manifestを含む。BF16
+            DiTとbridgeの重複部品は取得しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">HyperFlow FL2VA Q4_K_M本体</th>
+          <td>9,053,456,480 bytes、9.053GB</td>
+          <td>13.7B。公式配布SHA-256と照合済み。</td>
+        </tr>
+        <tr>
+          <th scope="row">HyperFlowで再利用する部品</th>
+          <td>24.031GB</td>
+          <td>
+            H3 Qwen3-VL Q4_K_M
+            encoder、F16映像VAE、F32音声VAE。Pika試験で取得済みのものを参照する。本体を含む4部品の合計は33.085GB。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      オンデマンド化でmodelの待機中メモリは解放できるが、推論中の計算時間は短縮しない。
+      Prismの19秒のloadはQ6本体のみのcache未制御測定であり、全コンポーネントのcold
+      start時間ではない。 既存Providerのrequested
+      Profile、route、runtimeは変更せず、隔離CLIと試験専用processを使った。
+    </p>
+  </section>
+  <section id="hyperflow">
+    <h2>HyperFlowの比較条件</h2>
+    <p>
+      Prismの完成動画を優先するか軽量候補を先に試すか利用者へ質問し、これまでの速度重視の条件に沿ってHyperFlowの準備を進めた。
+      HyperFlow H3 Flash FL2VAのQ4_K_M、480×480、native 124フレーム、24fps、seed 42、CFG 1、Euler 4
+      steps。 Pika正常例と同じ猫の歩行・顔向け・室内の足音を記述したpromptを使い、LoRAは付けない。
+    </p>
+    <p>
+      公式4-step raw sigmaは1、0.681872、0.205019、0.036496、0。 video shift
+      12を適用した入力は1、0.962575783、0.755781887、0.312497859、0。audio shiftは3。 two-time
+      checkpointを検出し、各stepの次のsigmaをendpointとして渡す経路を実装で確認した。
+      映像VAEは既存F16重みをFP32演算へ展開し、GPU graph再利用を無効化する。
+      LCMに加えてEulerにもstepごとのfinite検査を追加し、最終latentもVAEの前に保存する。
+    </p>
+    <p>
+      当初のHyperFlow試験は1/4 stepを88.13秒で完了し、832,500/832,500値がfiniteだった。
+      利用者がPrismの完成を優先したため171.80秒で自分のprocessだけ停止し、完成動画はない。
+      本体Q4をGPUで保持したまま計算できた予備結果であり、4
+      stepsの完走時間や映像品質の評価には使わない。
+      Prism完成後、利用者が次候補への移行を指示したため、新しい出力directoryで同じ4-step
+      planを実行し直した。
+    </p>
+  </section>
+  <section id="prism-generation">
+    <h2>利用者指定のPrism標準50ステップ生成</h2>
+    <p>
+      480×480、121 native frames、24fps、50 steps、CFG 5、video shift 9、audio shift 7、seed 42。
+      Prismはimage-to-video方式なので、Pikaの正常動画の3.0秒位置から抽出した猫の静止画を参照画像とする。
+      猫が右へゆっくり2歩進んで止まり、cameraへ顔を向ける場面と足音を指定した。 最終動画は120
+      framesへ切り出して正確な5秒とする。Pikaのtext-to-videoと方式の違いを区別する。
+    </p>
+    <p>
+      生成前に実際のWan映像VAEで参照画像をencode/decodeし、PSNR 32.204dBで正常な復元を確認した。
+      音声DACのdecodeもfiniteで完了した。映像と音声の本体計算前に復元経路を確認した試験である。 全50
+      stepsの前後でlatentを保存し、全stepでfinite検査を行う。
+      最終VAE入力も別に保存し、復元だけ失敗しても本体計算を繰り返さずに回復できるようにする。
+    </p>
+    <table>
+      <caption>
+        Prismの標準50-step本生成：ダウンロードと事前診断を除く実測
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">結果</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">process全体</th>
+          <td>7,320.585秒、約2時間2分。正常終了。</td>
+        </tr>
+        <tr>
+          <th scope="row">本体計算</th>
+          <td>
+            6,980.027秒、約1時間56分20秒。high 52回、low 48回、全100 forwardと全50
+            stepの映像・音声がfinite。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">復元</th>
+          <td>映像88.525秒、音声88.583秒。最終VAE入力を別保存済み。</td>
+        </tr>
+        <tr>
+          <th scope="row">前処理</th>
+          <td>
+            Q6 load 15.828秒、補助部品load 2.117秒、text encoding合計2.184秒、参照映像のVAE encode
+            128.361秒。cache状態は未制御。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">GPU側メモリ</th>
+          <td>
+            全工程DRM resident GTT peak 11.141GiB。本体計算中は約8.25GiB。text
+            encoderなどを含む全工程peakと区別する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">process RSS・host空き</th>
+          <td>
+            RSS peak 41.550GiB、MemAvailableの最小35.863GiB。共有メモリのためGPU値と単純加算しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">既存process・swap</th>
+          <td>
+            既存11 processのPIDと開始時刻は維持。host全体のswap
+            out差分53.379MiBは試験への帰属未分離。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">出力</th>
+          <td>
+            480×480、120 frames、24fps、5.000秒、H.264＋AAC mono 48kHz、1,197,246
+            bytes。全frameのdecode合格。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">音声</th>
+          <td>
+            RMS
+            -70.79dBFS、peak約-43.58dBFS、clip率0。無音ではないが非常に小さい。聴感の採点はしていない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      全4,000回の映像BSA kernelが公式static BSAを実行した。途中stateはstep 0〜50の51件を保存した。
+      完成MP4は<code>/srv/ai/data/benchmarks/prism-trial-20261114/cat-480-square-q6-50step/prism-q6-5s.mp4</code>。
+      SHA-256は<code>b5a5c0a8354112bafb4509f7b4996a1fc7a036e5251bc4e26e78d181d8355543</code>。
+      同じdirectoryにcontact-sheet.jpg、quality-review.json、final-probe.json、execution.json、telemetry.jsonを保存した。
+    </p>
+    <p>
+      黒画像や色帯へ崩壊する出力ではなく、歩行と顔向けを確認できた。一方で毛・ひげの色にじみと体型・模様の変化が目立つ。
+      この例では、利用者が映像品質を承認したPika成功例より品質が落ち、時間も約26分から約122分へ増えた。
+      単一seed、480角、image-to-video方式での結果であり、元BF16や別解像度とのA/Bは未実施。
+      不具合をQ6だけの原因とは断定しない。正常終了、finite、音声の存在だけで品質合格にはしない。
+    </p>
+  </section>
+  <section id="hyperflow-generation">
+    <h2>HyperFlow Q4_K_Mの5秒完成動画</h2>
+    <p>
+      FL2VA 13.7BのQ4_K_Mをnative量子化のままGPUで計算し、LoRAは使わない。
+      配布revisionはc8f74e481b9f7743cd91d2d3c4bf108eeb723748、重みSHA-256は
+      <code>ee251661dffdebfa4a8c2555d2967b642f0efe9f2e350830a6e5c691935e23c3</code>。 Euler有限値検査を追加した隔離engineのSHA-256は
+      <code>289c76aa12e327e9d61b9d100b372be10f93256bf891929a06915a49afb6b58d</code>。
+      two_time=1を検出し、endpoint省略の警告なし。前述の4-step sigmaを使った。
+      映像VAEはF16保存値からFP32へ展開した。Pika成功例の本体BF16展開とは計算条件が異なる。
+    </p>
+    <table>
+      <caption>
+        2026-11-14、480×480・native 124 framesから120 framesを保存した実測
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">結果</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">生成process</th>
+          <td>527.649秒、正常終了。MP4包装と検査は別に1.121秒、合計528.770秒。</td>
+        </tr>
+        <tr>
+          <th scope="row">本体計算</th>
+          <td>350.40秒。4/4 steps、各832,500/832,500値がfinite。</td>
+        </tr>
+        <tr>
+          <th scope="row">復元・文章処理</th>
+          <td>映像168.73秒、音声3.19秒、text condition 2.22秒。</td>
+        </tr>
+        <tr>
+          <th scope="row">保存latent</th>
+          <td>30×30×37×25×1、832,500値、非有限値0、最大絶対値3.91863。</td>
+        </tr>
+        <tr>
+          <th scope="row">GPU側メモリ</th>
+          <td>
+            DRM resident GTT peak 16.081GiB。本体計算中は約12.15GiB。全工程peakにはtext
+            encoderを含む。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">process RSS・host空き</th>
+          <td>
+            RSS peak 39.426GiB、MemAvailableの最小61.530GiB。共有メモリのためGPU値と加算しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">ファイル容量</th>
+          <td>本体9.053GB、補助3部品を含む合計33.085GB。新たな重み取得なし。</td>
+        </tr>
+        <tr>
+          <th scope="row">完成動画</th>
+          <td>480×480、120 frames、24fps、5.000秒、H.264＋AAC stereo 32kHz。1,388,896 bytes。</td>
+        </tr>
+        <tr>
+          <th scope="row">音声</th>
+          <td>RMS -55.63dBFS、peak -31.82dBFS、clip率0。音量は小さく、聴感の採点は未実施。</td>
+        </tr>
+        <tr>
+          <th scope="row">host全体のswap out差分</th>
+          <td>66.859MiB。試験processへの帰属は未分離。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      全frameのdecode検査に合格し、blackdetectでも黒画像区間は検出しなかった。 2fps・10枚のcontact
+      sheetで、銀色の縞猫が左から右手前へ進み、終盤にcameraへ顔を向けることを確認した。
+      Prismのような目立つ色の縁取りはないが、脚が短く胴が低い。頭の比率も大きく見え、
+      Pika成功例のアメリカンショートヘアらしい体型を再現できていない。 初回のcontact
+      sheet評価で「体型はおおむね安定」としただけでは、この形状再現の欠点を見落としていた。
+      Pika成功例より毛並みが柔らかく、終盤は近い構図になり全身が切れるため、fixed
+      camera・常に全身が入るという指示は完全には満たさない。
+      利用者の「まあまあ良い」という全体評価と、品種・体型の再現不足という指摘を併記する。 両方のT2V
+      promptは「silver tabby cat」で、品種や脚の比率は明示しておらず、
+      HyperFlowへPikaの参照画像も渡していない。同じ猫を再現できる条件ではなく、Q4単独の劣化とは断定しない。
+    </p>
+    <p>
+      試験前に実行binaryとモデル各fileをhash照合した。計測区間はその後の新規process起動から終了までで、
+      disk cacheの状態は制御していない。これはdisk cold startの測定ではない。
+      終了後は試験processのGPU割当を解放しており、常駐modelとして登録していない。
+      オンデマンド利用で待機中の割当は減らせるが、再要求の生成時間まで短縮することは示していない。
+    </p>
+    <p>
+      開始時11件の既存residentのうち10件はPID・開始時刻が維持され、llama-server
+      1件は別PIDへ変わった。 試験runnerは他のprocessやserviceを停止・再起動していない。
+      そのrequestのProfile・route・runtimeは調査しておらず、この変化を設定driftや障害とは判定しない。
+      競合workloadの推論待ち時間も未計測なので、他処理へ無影響だったとは主張しない。
+    </p>
+    <p>
+      出力は<code>/srv/ai/data/benchmarks/hyperflow-trial-20261114/cat-480-square-q4-4step-trial2/hyperflow-q4-5s.mp4</code>。
+      SHA-256は<code>93f3f96d6a9ac7c0daa03e247d2fa4c5c72fa013ea3d390e9792f31152ad47dd</code>。
+      同じdirectoryにenvironment.json、result.json、samples.jsonl、engine.log、保存latent、
+      latent-validation.json、packaging-result.json、final-probe.json、contact-sheet.jpg、media-result.json、quality-review.jsonを保存した。
+    </p>
+    <table>
+      <caption>
+        同じ猫の場面を5秒・480角で比較。研究・取得・失敗試行の待ち時間は除く。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">構成</th>
+          <th scope="col">生成時間</th>
+          <th scope="col">今回の品質判断</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Pika Q6_K値をBF16演算、6 steps</th>
+          <td>計算・分離復元・包装の合計約26分47秒</td>
+          <td>利用者が画質を承認。速度が採用の課題。</td>
+        </tr>
+        <tr>
+          <th scope="row">Prism独自Q6、50 steps</th>
+          <td>生成process約2時間2分</td>
+          <td>利用者が品質不足と判断。Pikaが明確に優れるという評価。</td>
+        </tr>
+        <tr>
+          <th scope="row">HyperFlow Flash Q4_K_M、4 steps</th>
+          <td>生成・包装約8分49秒</td>
+          <td>
+            利用者は「まあまあ良い」と評価。一方、Pikaより脚が短いマンチカンのような体型になる点を指摘。品種・体型の再現が課題。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <aside>
+      <p>
+        単一prompt・seed 42での実例で、モデル容量、量子化、演算精度、sampler、step数が異なる。
+        PrismはPikaのframeを参照したI2V、PikaとHyperFlowはT2Vである。
+        HyperFlowの6/8-step、Q8、別seedのA/Bは行っていない。
+        約3倍という速度差は今回の実行構成の比較であり、量子化単独の効果やモデル全般の品質順位とは解釈しない。
+      </p>
+    </aside>
+  </section>
+  <section id="evidence">
+    <h2>再現情報と証跡</h2>
+    <ul>
+      <li>Prismのsource、隔離環境、worker：<code>/srv/ai/apps/prism-trial-20261114/</code>。</li>
+      <li>
+        Prismの測定・取得記録：<code>/srv/ai/data/benchmarks/prism-trial-20261114/</code>。metadata-sources.json、downloads-verified.json、attention-probe、block-benchmark-eager、forward-probeを参照する。
+      </li>
+      <li>
+        HyperFlowの隔離binary・build
+        manifest：<code>/srv/ai/apps/hyperflow-trial-20261114/diagnostic-build-finite/</code>。元のengine
+        sourceとbinaryは変更しない。
+      </li>
+      <li>HyperFlowの取得・plan・測定：<code>/srv/ai/data/benchmarks/hyperflow-trial-20261114/</code>。</li>
+      <li>
+        重みは全て<code>/srv/ai/models/</code>配下。ログ、cache、生成メディア、build出力はsource-only
+        repository外に保存する。
+      </li>
+    </ul>
+    <p>
+      一次資料：<a href="https://github.com/Tencent-Hunyuan/Prism">Prism公式コード</a>、
+      <a href="https://huggingface.co/atomtanstudio/Prism-Q6">Prism Q6の形式と配布者の実測</a>、
+      <a href="https://huggingface.co/VideoRebirthAI/hyperflow-h3-flash"
+        >HyperFlowのサイズ・step grid・実行条件</a
+      >。 各モデルの他GPUの公開時間を当機の実測へ混ぜない。
+    </p>
+  </section>
+</article>

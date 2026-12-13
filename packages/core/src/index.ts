@@ -1,6 +1,6 @@
 export { LARM_VERSION } from "./version";
-export { reasoningEffortSchema, reasoningPolicySchema, type ReasoningPolicy } from "./reasoning";
 export { runtimeSetsConflict } from "./allocation-resource-conflict";
+export { isMemoryPressure, memoryReclamationCandidates, type MemoryPressure } from "./memory-reclamation";
 export {
   compileProviderRevision,
   managedWarmPolicy,
@@ -64,6 +64,9 @@ export {
 export * from "./protocol";
 export * from "./embedding";
 export * from "./system-one";
+export * from "./system-one-router";
+export * from "./ruri-context";
+export * from "./visual-perception";
 export * from "./image-vectorization";
 export * from "./speech-segmentation";
 export * from "./openai-audio";
@@ -72,10 +75,13 @@ export * from "./service-harness";
 export * from "./service-activity";
 export * from "./agent-connection";
 export * from "./music";
+export * from "./music-routing";
 export * from "./music-library";
 export { paginateMusicFavorites } from "./music-pagination";
 export * from "./music-tags";
 export * from "./image-artifact";
+export * from "./image-model-config";
+export * from "./image-generation-history";
 export {
   API_OPERATIONS,
   apiOperationGovernance,
@@ -177,6 +183,7 @@ export {
 } from "./allocation";
 export {
   admitRuntimes,
+  validateRuntimeSelection,
   type AdmissionResult,
   type NodeAdmission,
 } from "./admission";
@@ -325,21 +332,39 @@ export {
   type RecoverablePausedJob,
 } from "./provider-recovery";
 
-export { mediaPolicySchema } from "./media-policy";
+export { mediaPolicySchema, validateMediaPolicyPorts } from "./media-policy";
+export { admitLiveMemory, admitRuntimeStartupMemory } from "./live-memory";
 export * from "./local-service";
-export { ServiceResourceLedger } from "./service-resource-ledger";
+export { ServiceResourceLedger, ServiceMemoryAdmissionError, type ServiceAdmissionInput } from "./service-resource-ledger";
 
 export { LocalServiceManager, LocalServiceError } from "./local-service-manager";
 
 export * from "./chat-input";
 
 export { inferenceStatistics, type InferenceStatistics } from "./inference-statistics";
+export { promptRetentionPolicySchema, promptRetentionContextSchema, promptRetentionMemoryGB, runtimeMemoryGB, type PromptRetentionPolicy, type PromptRetentionContext } from "./prompt-retention";
 
 export { UsageProtection } from "./usage-protection";
 
 
 export { agentConnectionIdleDeadline } from "./agent-connection-idle";
+export * from "./mesh";
+export * from "./mesh-library";
+export * from "./mesh-glb";
+
+export { controlCatalogServices } from "./control-service-catalog";
+export * from "./image-import";
+
+export * from "./decision-general";
+export * from "./decision-head";
+export * from "./compute";
+
+export * from "./reasoning";
+export { memoryResourceError, resourceErrorFields, nodeAdmissionSchema } from "./resource-errors";
+export * from "./docling-documents";
+
+export { speechControlsSchema, inspectSpeechControls, type SpeechControls } from "./speech-controls";
+export * from "./video";
+export * from "./on-demand-execution";
 export * from "./monitoring";
 export * from "./monitoring-events";
-export { promptRetentionPolicySchema, promptRetentionContextSchema, promptRetentionMemoryGB, runtimeMemoryGB,
-  type PromptRetentionPolicy, type PromptRetentionContext } from "./prompt-retention";

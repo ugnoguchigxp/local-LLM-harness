@@ -149,6 +149,14 @@ publish_provider_config() {
     || fail "verified release has no safe llama-swap provider config"
   [[ "$(stat -c '%s' -- "${source}")" -le 1048576 ]] \
     || fail "llama-swap provider config is too large"
+  # Replacing an identical watched file restarts resident model processes.
+  # Keep its inode when both content and the managed permissions already match.
+  if [[ -f "${provider_config_root}/llama-swap.yaml" && ! -L "${provider_config_root}/llama-swap.yaml" \
+      && "$(stat -c '%h:%a' -- "${provider_config_root}/llama-swap.yaml")" == "1:644" ]] \
+    && { [[ "${test_mode}" == "1" ]] || [[ "$(stat -c '%u' -- "${provider_config_root}/llama-swap.yaml")" == "0" ]]; } \
+    && cmp -s -- "${source}" "${provider_config_root}/llama-swap.yaml"; then
+    return 0
+  fi
   tmp="$(mktemp "${provider_config_root}/.llama-swap.XXXXXX")"
   cp -- "${source}" "${tmp}"
   chmod 0644 "${tmp}"

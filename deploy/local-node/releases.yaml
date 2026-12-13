@@ -4,7 +4,16 @@ runtimeReleases:
     artifacts:
       - unlimited-svg-q8
       - unlimited-svg-projector-bf16
-    providerConfigRevision: unlimited-svg-ce94c09-rocm-global2048-split-fa-v1
+    providerConfigRevision: unlimited-svg-ce94c09-rocm-global2048-source-circle-v2
+    estimatedMemoryGB: 12
+    healthPath: /health
+    default: true
+  unlimited-svg-photo-current:
+    runtime: unlimited-svg-photo
+    artifacts:
+      - unlimited-svg-q8
+      - unlimited-svg-projector-bf16
+    providerConfigRevision: unlimited-svg-ce94c09-rocm-global2048-photo-source-circle-v2
     estimatedMemoryGB: 12
     healthPath: /health
     default: true
@@ -15,22 +24,6 @@ runtimeReleases:
       - lfm3-vl-2b-vision-f16
     providerConfigRevision: llama-lfm3-vl-qad-q4-0-cpu-8k-p1-v1
     estimatedMemoryGB: 4
-    healthPath: /health
-    default: true
-  lfm3-conversation-current:
-    runtime: lfm3-conversation
-    artifacts:
-      - lfm3-1.7b-qad-q4-0
-    providerConfigRevision: llama-lfm3-qad-q4-0-32k-p4-reasoning-effort-v1-scoped-cache-v2
-    estimatedMemoryGB: 12
-    healthPath: /health
-    default: true
-  lfm25-conversation-current:
-    runtime: lfm25-conversation
-    artifacts:
-      - lfm25-24b-a2b-qad-q4-0
-    providerConfigRevision: llama-lfm25-qad-q4-0-128k-p4-reasoning-effort-v1-scoped-cache-v2
-    estimatedMemoryGB: 40
     healthPath: /health
     default: true
   kittentts-nano-fp32-current:
@@ -57,6 +50,14 @@ runtimeReleases:
       - laya-multilingual
     providerConfigRevision: laya-0.3.20-cpu-multilingual-v1
     estimatedMemoryGB: 2
+    healthPath: /health
+    default: true
+  ruri-v3-130m-current:
+    runtime: ruri-v3-130m
+    artifacts:
+      - ruri-v3-130m
+    providerConfigRevision: ruri-v3-130m-e3114c6e-onnx-fp32-opset18-v2
+    estimatedMemoryGB: 16
     healthPath: /health
     default: true
   multilingual-e5-small-current:
@@ -271,6 +272,24 @@ runtimeReleases:
     estimatedMemoryGB: 54
     healthPath: /health
     default: false
+  ornith15-strix-conversation-p4-v4:
+    runtime: ornith15-strix-conversation
+    artifacts:
+      - ornith15-35b-strix-lean
+      - ornith15-vision-bf16
+    providerConfigRevision: q38rocm-0fc9568-strix-1m-p4-q4-cp8-prefix-v1-engine-3c25c5a9861e
+    estimatedMemoryGB: 56
+    healthPath: /health
+    default: false
+  ornith15-strix-conversation-p4-v5:
+    runtime: ornith15-strix-conversation
+    artifacts:
+      - ornith15-35b-strix-lean
+      - ornith15-vision-bf16
+    providerConfigRevision: q38rocm-0fc9568-strix-1m-p4-q4-cp8-retention-v2-engine-c994e85f69f2-instructions-d5bd31a440a5
+    estimatedMemoryGB: 56
+    healthPath: /health
+    default: false
   granite-asr-current:
     runtime: granite-asr
     artifacts:
@@ -282,20 +301,36 @@ runtimeReleases:
   d1-game-current:
     runtime: d1-system-one
     artifacts:
-      - d1-2b
-    providerConfigRevision: d1-97c57047d585-native-bf16-rocm-gfx1151-v2
+      - d1-3b
+    providerConfigRevision: d1-051bcc464b01-native-bf16-rocm-gfx1151-v1
     estimatedMemoryGB: 10
     healthPath: /health
     default: true
-  ornith15-strix-conversation-p4-cache-v4:
-    runtime: ornith15-strix-conversation
+  lfm3-vl-perception-current:
+    runtime: lfm3-vl-perception
     artifacts:
-      - ornith15-35b-strix-lean
-      - ornith15-vision-bf16
-    providerConfigRevision: q38rocm-0fc9568-strix-lean-1m-p4-partitioned-q4-prompt-retention-v2
-    estimatedMemoryGB: 56
+      - lfm3-vl-2b-qad-q4-0
+      - lfm3-vl-2b-vision-f16
+    providerConfigRevision: lfm3-vl-qad-q4-cpu-perception-v1
+    estimatedMemoryGB: 4
     healthPath: /health
-    default: false
+    default: true
+  lfm25-conversation-current:
+    runtime: lfm25-conversation
+    artifacts:
+      - lfm25-24b-a2b-qad-q4-0
+    providerConfigRevision: llama-lfm25-qad-q4-0-128k-p4-reasoning-effort-v1-scoped-cache-v2
+    estimatedMemoryGB: 40
+    healthPath: /health
+    default: true
+  lfm3-conversation-current:
+    runtime: lfm3-conversation
+    artifacts:
+      - lfm3-1.7b-qad-q4-0
+    providerConfigRevision: llama-lfm3-qad-q4-0-32k-p4-reasoning-effort-v1-scoped-cache-v2
+    estimatedMemoryGB: 12
+    healthPath: /health
+    default: true
   qwen38-rocmfp4-fast-conversation-mtp-retained-p4-v1:
     runtime: qwen38-rocmfp4-fast-conversation
     artifacts:
@@ -319,5 +354,47 @@ runtimeReleases:
       - ornith15-vision-bf16
     providerConfigRevision: ornith-strix-800k-p4-q4-cp8-retention24g-v6
     estimatedMemoryGB: 56
+    healthPath: /health
+    default: false
+  ornith15-strix-conversation-mixed-p3-retention-v7:
+    runtime: ornith15-strix-conversation
+    artifacts:
+      - ornith15-35b-strix-lean
+      - ornith15-vision-bf16
+    providerConfigRevision: ornith-strix-main200k-sub128k-p3-retention6g-v7
+    estimatedMemoryGB: 56
+    healthPath: /health
+    default: false
+  ornith15-strix-conversation-mixed-p3-ondemand-v8:
+    runtime: ornith15-strix-conversation
+    artifacts:
+      - ornith15-35b-strix-lean
+      - ornith15-vision-bf16
+    providerConfigRevision: ornith-strix-main200k-sub128k-p3-ondemandkv-v8
+    estimatedMemoryGB: 56
+    healthPath: /health
+    default: true
+  audio8-tts-realistic-current:
+    runtime: audio8-tts-realistic
+    artifacts:
+      - audio8-tts-realistic-snapshot
+    providerConfigRevision: audio8-realistic-bf16-butler-chest-speed143-v2-pcm24k-temporary
+    estimatedMemoryGB: 8
+    healthPath: /health
+    default: true
+  router-xsmall-v1:
+    runtime: router-system-one
+    artifacts:
+      - router-xsmall-v2-int8
+    providerConfigRevision: router-xsmall-int8-cpu4-unfitted-v1
+    estimatedMemoryGB: 2
+    healthPath: /health
+    default: true
+  ruri-context-fp32-v1:
+    runtime: ruri-context
+    artifacts:
+      - ruri-context-conv20-structure-v1-s0-fp32-v1
+    providerConfigRevision: conv20-structure-v1-s0-167add95d136c921-fp32-api1
+    estimatedMemoryGB: 4
     healthPath: /health
     default: true

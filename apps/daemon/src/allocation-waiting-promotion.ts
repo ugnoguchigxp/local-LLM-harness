@@ -2,7 +2,7 @@ import { getRuntime, type Allocation, type Registry } from "@larm/core";
 import type { Operation } from "./controller";
 
 export type WaitingPromotionDecision =
-  | { kind: "admit" }
+  | { kind: "admit"; victims?: readonly Allocation[] }
   | { kind: "wait"; retryDelayMs?: number };
 
 export type WaitingPromotionQueuePort = {
@@ -21,7 +21,9 @@ export type WaitingPromotionAdmissionPort = {
   providerSwitchHoldUntil: (runtimeIds: string[], priority: number) => number | undefined;
   isRuntimeBusy: (runtimeId: string) => boolean;
   hasHigherPriorityConflict: (allocation: Allocation, runtimeIds: string[]) => boolean;
-  evaluateAdmission: (allocation: Allocation) => { ok: boolean };
+  evaluateAdmission: (allocation: Allocation) => { ok: boolean; victims?: readonly Allocation[] };
+  preempt?: (victims: readonly Allocation[], priority: number) => void;
+  reclaimMemory?: (allocation: Allocation) => Promise<void>;
   hasAdmittedResourceConflict: (runtimeIds: string[]) => boolean;
 };
 
@@ -30,6 +32,7 @@ export type WaitingPromotionLifecyclePort = {
   getOperation: (allocation: Allocation) => Operation | undefined;
   isoNow: () => string;
   startupDeadline: (allocation: Allocation) => number;
+  retainProviders?: (allocation: Allocation) => boolean;
   onAdmitted: (allocation: Allocation) => void;
   onReady: (allocation: Allocation) => void;
   failMissingOperation: (allocation: Allocation) => void;
@@ -62,7 +65,7 @@ export async function promoteWaitingAllocationBatch(input: {
   for (const allocation of prioritizeWaitingAllocations(queue.allocations())) {
     if (allocation.status !== "waiting" || Date.parse(allocation.expiresAt) <= queue.now()) continue;
     const runtimeIds = [...new Set(allocation.bindings.map((binding) => binding.runtime))];
-    const promotionDecision = evaluateWaitingPromotion({
+    const evaluate = () => evaluateWaitingPromotion({
       registry: admission.registry,
       runtimeIds,
       providerSwitchHoldUntil: admission.providerSwitchHoldUntil(runtimeIds, allocation.priority ?? 0),
@@ -73,16 +76,29 @@ export async function promoteWaitingAllocationBatch(input: {
       evaluateAdmission: () => admission.evaluateAdmission(allocation),
       hasAdmittedResourceConflict: () => admission.hasAdmittedResourceConflict(runtimeIds),
     });
+    let promotionDecision = evaluate();
+    if (promotionDecision.kind === "wait" && admission.reclaimMemory) {
+      try { await admission.reclaimMemory(allocation); }
+      catch {
+        // Cancellation or a failed observation must not strand the rest of the queue.
+        if (allocation.status === "waiting") requestRetry();
+        continue;
+      }
+      if (allocation.status !== "waiting" || Date.parse(allocation.expiresAt) <= queue.now()) continue;
+      promotionDecision = evaluate();
+    }
     if (promotionDecision.kind === "wait") {
       if (promotionDecision.retryDelayMs !== undefined) requestRetry(promotionDecision.retryDelayMs);
       continue;
     }
+    admission.preempt?.(promotionDecision.victims ?? [], allocation.priority ?? 0);
     await commitWaitingAllocationPromotion({
       allocation,
       runtimeStatuses: lifecycle.runtimeStatuses(),
       operation: lifecycle.getOperation(allocation),
       now: lifecycle.isoNow,
       startupDeadline: () => lifecycle.startupDeadline(allocation),
+      retainProviders: lifecycle.retainProviders,
       onAdmitted: lifecycle.onAdmitted,
       onReady: lifecycle.onReady,
       failMissingOperation: lifecycle.failMissingOperation,
@@ -112,7 +128,7 @@ export function evaluateWaitingPromotion(input: {
   pollIntervalMs: number;
   isRuntimeBusy: (runtimeId: string) => boolean;
   hasHigherPriorityConflict: () => boolean;
-  evaluateAdmission: () => { ok: boolean };
+  evaluateAdmission: () => { ok: boolean; victims?: readonly Allocation[] };
   hasAdmittedResourceConflict: () => boolean;
 }): WaitingPromotionDecision {
   if (input.providerSwitchHoldUntil !== undefined) {
@@ -143,7 +159,7 @@ export function evaluateWaitingPromotion(input: {
       ? { kind: "wait" }
       : { kind: "wait", retryDelayMs: input.pollIntervalMs };
   }
-  return { kind: "admit" };
+  return { kind: "admit", ...(admission.victims?.length ? { victims: admission.victims } : {}) };
 }
 
 export async function commitWaitingAllocationPromotion(input: {
@@ -152,6 +168,7 @@ export async function commitWaitingAllocationPromotion(input: {
   operation?: Operation;
   now: () => string;
   startupDeadline: () => number;
+  retainProviders?: (allocation: Allocation) => boolean;
   onAdmitted: (allocation: Allocation) => void;
   onReady: (allocation: Allocation) => void;
   failMissingOperation: (allocation: Allocation) => void;
@@ -162,7 +179,8 @@ export async function commitWaitingAllocationPromotion(input: {
     if (status) binding.status = status;
   }
   const ready = input.allocation.deploymentPolicy === "existing-only"
-    && input.allocation.bindings.every((binding) => binding.status === "HOT" || binding.status === "BUSY");
+    && input.allocation.bindings.every((binding) => binding.status === "HOT" || binding.status === "BUSY")
+    && (input.retainProviders?.(input.allocation) ?? true);
   input.allocation.status = ready ? "ready" : "pending";
   input.onAdmitted(input.allocation);
   if (ready) {

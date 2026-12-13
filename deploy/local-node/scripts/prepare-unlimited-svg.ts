@@ -70,13 +70,18 @@ assets.push(await digest(engine));
 const libraries = new Set<string>();
 for (const name of await readdir(`${root}/build-hip/bin`)) if (/^lib.+\.so(?:\.|$)/.test(name)) libraries.add(await realpath(`${root}/build-hip/bin/${name}`));
 for (const path of [...libraries].sort()) assets.push(await digest(path));
-const pythonRoot = "/srv/ai/runtimes/larm-unlimited-svg-python-v1";
-if (!await Bun.file(`${pythonRoot}/bin/python`).exists()) await command(["uv", "venv", "--python", "3.14", pythonRoot]);
+const dependencyHash = sha(await readFile(`${source}/apps/unlimited-svg/requirements.lock`)).slice(0,16);
+const pythonRoot = `/srv/ai/runtimes/larm-svg-python-${dependencyHash}`;
+if (!await Bun.file(`${pythonRoot}/bin/python`).exists()) await command(["uv", "venv", "--python", "3.13", pythonRoot]);
 await command(["uv", "pip", "install", "--python", `${pythonRoot}/bin/python`, "--requirement", `${source}/apps/unlimited-svg/requirements.lock`]);
-const config = { port: 8104, enginePort: 18104, engine, model: models["unlimited-svg-q8"].path,
+if (await command(["git","status","--porcelain=v1","--untracked-files=normal"],source)) throw new Error("prepare SVG workers from a clean committed source");
+const sourceRevision = await command(["git", "rev-parse", "HEAD"], source);
+const config = { sourceRevision, auditDirectory:"/srv/ai/state/svg-diagnostics/generative", port: 8104, enginePort: 18104, engine, model: models["unlimited-svg-q8"].path,
   projector: models["unlimited-svg-projector-bf16"].path, assets };
 const files: Record<string, string> = { "config.json": JSON.stringify(config, null, 2) + "\n" };
-for (const file of ["server.py", "contract.py", "requirements.lock"]) files[file] = await readFile(`${source}/apps/unlimited-svg/${file}`, "utf8");
+for (const file of ["server.py", "contract.py", "quality.py", "prune_diagnostics.py", "requirements.lock"]) files[file] = await readFile(`${source}/apps/unlimited-svg/${file}`, "utf8");
+files["trace.json"] = JSON.stringify({sourceRevision,method:"trace",port:8105,auditDirectory:"/srv/ai/state/svg-diagnostics/trace"},null,2)+"\n";
+files["photo.json"] = JSON.stringify({...config,port:8106,enginePort:18106,auditDirectory:"/srv/ai/state/svg-diagnostics/photo"},null,2)+"\n";
 const releaseId = sha(JSON.stringify(Object.entries(files))).slice(0, 16);
 const release = `/srv/ai/apps/unlimited-svg-host/${releaseId}`;
 await mkdir(release, { recursive: true });
@@ -87,18 +92,31 @@ for (const [file, text] of Object.entries(files)) {
 }
 const unit = (await readFile(`${source}/deploy/local-node/systemd/user/larm-unlimited-svg.service.in`, "utf8"))
   .replaceAll("@RELEASE@", release).replaceAll("@PYTHON@", `${pythonRoot}/bin/python`);
-await writeFile(`${release}/larm-unlimited-svg.service`, unit, { mode: 0o600 });
+const units: Record<string,string> = {
+  "larm-svg-diagnostics-prune.service":(await readFile(`${source}/deploy/local-node/systemd/user/larm-svg-diagnostics-prune.service.in`,"utf8")).replaceAll("@RELEASE@",release).replaceAll("@PYTHON@",`${pythonRoot}/bin/python`),
+  "larm-svg-diagnostics-prune.timer":await readFile(`${source}/deploy/local-node/systemd/user/larm-svg-diagnostics-prune.timer`,"utf8"),
+  "larm-unlimited-svg.service":unit,
+  "larm-unlimited-svg-photo.service":unit.replaceAll("/config.json","/photo.json").replace("Description=Unlimited-SVG", "Description=Photo Unlimited-SVG"),
+  "larm-vtracer.service":unit.replaceAll("/config.json","/trace.json").replace("Description=Unlimited-SVG on-demand image vectorization (ROCm)","Description=VTracer on-demand image vectorization (CPU)")
+    .replace("MemoryMax=20G","MemoryMax=2G").replace("CPUQuota=800%","CPUQuota=200%"),
+};
+for (const [name,text] of Object.entries(units)) await writeFile(`${release}/${name}`,text,{mode:0o600});
+await mkdir("/srv/ai/state/svg-diagnostics",{recursive:true,mode:0o700});
 if (values.install) {
   const home = process.env.HOME;
   if (!home || process.getuid?.() !== 1000) throw new Error("install as the LARM user ugnoguchi");
-  const active = Bun.spawn(["systemctl", "--user", "is-active", "larm-unlimited-svg.service"], { stdout: "ignore", stderr: "ignore" });
-  if (await active.exited === 0) throw new Error("release the active SVG connection before changing its user unit");
   const directory = `${process.env.XDG_CONFIG_HOME ?? `${home}/.config`}/systemd/user`;
   await mkdir(directory, { recursive: true });
-  const target = `${directory}/larm-unlimited-svg.service`;
-  try { if ((await lstat(target)).isSymbolicLink()) throw new Error("unsafe unit path"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  await copyFile(`${release}/larm-unlimited-svg.service`, target);
+  // Validate every target before installing any unit.
+  for (const name of Object.keys(units)) {
+    const active = Bun.spawn(["systemctl","--user","is-active",name],{stdout:"ignore",stderr:"ignore"});
+    if (await active.exited === 0 && name !== "larm-svg-diagnostics-prune.timer") throw new Error(`release active SVG connections before changing ${name}`);
+    try { if ((await lstat(`${directory}/${name}`)).isSymbolicLink()) throw new Error("unsafe unit path"); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
+  for (const name of Object.keys(units)) await copyFile(`${release}/${name}`,`${directory}/${name}`);
   await command(["systemctl", "--user", "daemon-reload"]);
+  await command(["systemctl","--user","enable","--now","larm-svg-diagnostics-prune.timer"]);
 }
 const receipt = { releaseId, release, engineRevision: revision, enginePatchDigest: expectedDiff, modelRevision: models["unlimited-svg-q8"].revision,
   preparedAt: new Date().toISOString(), userUnitInstalled: values.install, activatedInLarm: false, files: Object.fromEntries(Object.entries(files).map(([key, value]) => [key, sha(value)])) };

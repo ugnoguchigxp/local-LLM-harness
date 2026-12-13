@@ -157,8 +157,15 @@ test("OpenAPI is generated from the public contract schemas", () => {
       minLength: 1,
       maxLength: 128,
       pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]*$",
-      enum: ["ruri-user-intent", "lfm2.5", "lfm3.1.7b", "lfm3-vl-2b", "qwen3.8-fast", "contextStill", "SAAA-gemma4-26b", "SAAA-gemma4-26b-64k", "ornith1.5Strix", "ornith1.5Strix-vision", "ornith1.5Strix-game", "SAAA-w-Image", "SAAA-w-music", "embeddingCanary", "backchannelQwen35", "imageVectorization"],
+      enum: ["eumenes-router", "ruri-user-intent", "ruri-context", "lfm2.5", "lfm3.1.7b", "lfm3-vl-2b", "qwen3.8-fast", "contextStill", "SAAA-gemma4-26b", "SAAA-gemma4-26b-64k", "ornith1.5Strix", "ornith1.5Strix-vision", "ornith1.5Strix-game", "SAAA-w-Image", "SAAA-w-music",
+        "SAAA-w-video", "embeddingCanary", "backchannelQwen35", "decisionGeneral", "decisionTraining", "visualPerception", "imageVectorization", "imageVectorizationPhoto", "imageVectorizationTrace"],
     },
+  }, {
+    name: "contextCapacity",
+    in: "query",
+    required: false,
+    description: "Include default and selectable context sizes. Choices may require fallback.",
+    schema: { type: "string", enum: ["true"] },
   }]);
   expect(paths["/v1/images/vectorize"]?.post?.security).toEqual([{ providerBearer: [] }]);
   expect(paths["/v1/embed"]?.post?.security).toEqual([{ providerBearer: [] }]);

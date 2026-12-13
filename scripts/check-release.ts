@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { lstat, readlink } from "node:fs/promises";
+import type { EnvironmentCheck } from "./check-environment";
 
 export const RELEASE_CHECKS = [
   { id: "install", args: ["install", "--frozen-lockfile"] },
@@ -23,6 +24,7 @@ export type ReleaseGateReceipt = {
   recordedAt: string;
   checks: CheckResult[];
   productionAudit?: Omit<CheckResult, "id">;
+  environmentChecks?: EnvironmentCheck[];
   error?: string;
 };
 
@@ -36,6 +38,7 @@ export async function checkRelease(options: {
   readInputs: () => Promise<string>;
   run: (args: readonly string[]) => Promise<{ exitCode: number; stdout?: string }>;
   now?: () => Date;
+  checkEnvironment?: () => Promise<EnvironmentCheck[]>;
 }): Promise<ReleaseGateReceipt> {
   const receipt: ReleaseGateReceipt = {
     schemaVersion: 1, kind: "larm-release-gate", passed: false,
@@ -62,6 +65,11 @@ export async function checkRelease(options: {
         receipt.checks.push({ id: check.id, status: result.exitCode === 0 ? "passed" : "failed" });
         if (result.exitCode !== 0) return receipt;
       }
+      if (await options.readInputs() !== receipt.inputDigest) throw new Error("release_inputs_changed");
+    }
+    if (options.checkEnvironment) {
+      receipt.environmentChecks = await options.checkEnvironment();
+      if (receipt.environmentChecks.some(result => result.status === "failed")) return receipt;
       if (await options.readInputs() !== receipt.inputDigest) throw new Error("release_inputs_changed");
     }
     receipt.passed = true;
@@ -117,6 +125,7 @@ export async function releaseInputDigest(root: string): Promise<string> {
 }
 
 if (import.meta.main) {
+  const { checkEnvironment } = await import("./check-environment");
   const root = resolve(import.meta.dir, "..");
   const manager = (await Bun.file(resolve(root, "package.json")).json()).packageManager;
   const expectedBunVersion = typeof manager === "string" && /^bun@\d+\.\d+\.\d+$/.test(manager)
@@ -133,6 +142,7 @@ if (import.meta.main) {
     sourceCommit, sourceDirty, bunVersion: Bun.version, expectedBunVersion,
     lockfileSha256: createHash("sha256").update(new Uint8Array(await Bun.file(resolve(root, "bun.lock")).arrayBuffer())).digest("hex"),
     readInputs: () => releaseInputDigest(root),
+    checkEnvironment: () => checkEnvironment(),
     run: async args => {
       console.error(`release gate: ${args[0] === "run" ? args[1] : args[0]}`);
       const audit = args[0] === "audit";

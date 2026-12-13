@@ -1,0 +1,65 @@
+{
+  "files": [
+    {
+      "path": "config.json",
+      "bytes": 1324,
+      "sha256": "d1dd6fc1235582f38e4d6820d4ca5b4e8e7a118320a9e346dffec162c2793284"
+    },
+    {
+      "path": "export.json",
+      "bytes": 1638,
+      "sha256": "013bf41f4c0f9cc861fa3ad953b800f7ded906de739887ac7a7849299a9858e3"
+    },
+    {
+      "path": "model.onnx",
+      "bytes": 529063034,
+      "sha256": "b1072b3984e75490cc87190bb547efc4be8ade35bb5ac74e954eec106d79a39b"
+    },
+    {
+      "path": "special_tokens_map.json",
+      "bytes": 968,
+      "sha256": "30bf8256f9a1eb3287af2a9b7940465e29a38aad4a459a3e773bb3a14bd34c0f"
+    },
+    {
+      "path": "tokenizer.json",
+      "bytes": 6724873,
+      "sha256": "0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062"
+    },
+    {
+      "path": "tokenizer.model",
+      "bytes": 1831879,
+      "sha256": "008293028e1a9d9a1038d9b63d989a2319797dfeaa03f171093a57b33a3a8277"
+    },
+    {
+      "path": "tokenizer_config.json",
+      "bytes": 3779,
+      "sha256": "34004511993472f15c7202074284c57788c161fb6567de164b8e0c0266f155e4"
+    }
+  ],
+  "embeddingSpace": {
+    "contractVersion": "larm-embedding.v1",
+    "workload": "embedding",
+    "model": {
+      "id": "cl-nagoya/ruri-v3-130m",
+      "revision": "e3114c6ee10dbab8b4b235fbc6dcf9dd4d5ac1a6",
+      "artifactDigest": "d54a6f15699221b4683b5c121c8fc9ab54982fc8cbacb363d0f2b6aa1ebfdffb"
+    },
+    "dimension": 512,
+    "inputTypes": [
+      "query",
+      "passage"
+    ],
+    "prefixes": {
+      "query": "検索クエリ: ",
+      "passage": "検索文書: "
+    },
+    "normalization": "l2",
+    "tokenization": {
+      "kind": "sentencepiece-unigram",
+      "tokenizerDigest": "0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062",
+      "maxTokens": 8192,
+      "truncation": "end",
+      "pooling": "mean"
+    }
+  }
+}

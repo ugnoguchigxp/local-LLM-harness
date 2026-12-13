@@ -12,10 +12,19 @@ Eumenes backendは既存の `LARM_API_TOKEN` を `Authorization: Bearer …` に
 
 計測定義、応答例、保持上限、未対応項目、検証・配備状況は[Spatial監視API引き渡し仕様](../../specs/eumenes-spatial-monitoring-api-handoff-2026-10-18.html)を参照してください。
 
-## ACE-Step music generation
+## CPU compute
 
-`LARM_MUSIC_PROVIDER_ENDPOINT` に ACE-Step 1.5 API の base URL を設定すると、非同期 Music API が有効になります。出力形式の既定は MP3 です。成果物の合計上限50 GiBは通常20 GiBとお気に入り30 GiBに分けます。通常成果物は既定で24時間、WAVだけは1時間保持し、各枠を超えると古いものから削除します。お気に入りはTTLの対象外です。掃除は起動時、生成完了後、5分ごとに実行されます。
-APIが有効でもACE-Step Providerが停止中なら生成できません。SAAAのAgent ConnectionがreadyになっただけではProviderは起動せず、local-nodeでは明示的なmedia Variant起動が必要です。
+CPU計算は独立したドメインで、`/v1/compute` に環境確認・投入・状態・取消・削除・成果物取得の6操作を提供します。Control Bearer必須、同時1件、最大60秒、CPU 1コアです。Dockerは使わず、bubblewrap・seccomp・address space上限で実行を制限します。NumPy・SciPy・SymPy・pandas・matplotlib・scikit-learn・statsmodelsを使えます。GPU・子process・利用者threadは使用できません。
+
+既定では無効です。`bash deploy/local-node/scripts/prepare-compute-cpu.sh` でrepository外にPython環境を用意し、配備時に `LARM_COMPUTE_ENABLED=true`、`LARM_COMPUTE_PUBLIC_ORIGIN`、専用の `LARM_COMPUTE_ROOT` と `LARM_COMPUTE_RUNTIME_ROOT` を設定します。準備scriptはサービスを操作しません。API・上限・Eumenes clientの例と配備状況は[CPU計算API契約](../../specs/eumenes-cpu-compute-api-2026-10-20.html)を参照してください。
+
+## Music and sound effect generation
+
+local-nodeはPOST時に要求内容からモデルを選び、音声保存後にワーカーを停止します。`instrumental: true` はStable Audio 3 Small Music、`instrumental: false`（既存互換の既定）や歌詞付きはACE-Step 1.5 Turbo Normalです。`task: "sound-effect"` または `model: "stable-audio-3-small-sfx"` はStable Audio 3 Small SFXを選びます。効果音では歌詞を指定できません。XLは対象外です。`model: "auto"` を推奨し、既存のACE-Stepモデル名も自動選択の互換名として受け付けます。音楽では歌なしにする場合に `instrumental: true` を明示してください。
+
+音楽と効果音は共通のジョブ・試聴・ライブラリAPIを使います。`durationSeconds` はStable Music・SFXでは1〜120秒、ACE-Stepでは1〜600秒で、小数を受け付けます。省略時は歌なし120秒、効果音5秒、ボーカル180秒です。Stable Musicのモデルだけを明示した場合は歌なしとして扱います。上限超過は受付時に400で拒否します。`GET /v1/music/providers` の `models` に用途・既定の長さ・モデル別上限を返します。出力形式の既定はOpus（128 kbps VBR、48 kHz）、WAV・FLAC・MP3も指定できます。Stable Audioはnative serverのWAV16をメモリで受け取り、ACE-StepのOpusはWAV32から変換します。Stable Audioの `bpm`・`key`・`timeSignature` はプロンプトへのヒントです。
+
+完成音声は既定で期限なしに保存し、容量上限では既存音声を自動削除せず保存を拒否します。通常枠とお気に入り枠を含めて既定50 GiBです。画像・Stable Audio・ACE-Stepは同時に起動しません。`deploy/local-node/scripts/install-media-services.sh` で3種類のオンデマンドサービスを導入し、検証済みリリースを反映してください。モデルとaudio.cppの実体はソースリポジトリの外に置きます。
 
 ```bash
 curl -sS -X POST http://127.0.0.1:9810/v1/music/generations \
@@ -33,8 +42,6 @@ SAAA は生成完了後に `PUT /v1/music/generations/{id}/favorite` を呼ぶ�
 ## Generated image artifacts
 
 生成画像は既定で `/srv/ai/data/generated/images` の専用poolへ保存します。上限は20,000,000,000 bytes、超過時は古いartifactから18,000,000,000 bytes以下になるまで画像とmetadataを一括削除します。掃除は起動時と5分ごとに実行します。`GET /v1/image-artifacts` で一覧、`GET /v1/image-artifacts/{id}` でmetadata、末尾の `/content` で画像binary、`DELETE /v1/image-artifacts/{id}` で削除できます。filesystem pathはAPIへ公開しません。
-
-本番の画像取り込みは配備済みrevision `111af3557904` の既存機構を使用します。`POST /v1/image-artifacts/imports` はControl Bearer（`LARM_API_TOKEN`）とUUIDの`Idempotency-Key`を使い、multipartの`file`を1個受け付けます。各軸2000px・400万画素・画像16 MiB以内、本文全体は16 MiB＋64 KiB以内です。初回201、再送200、処理中202でreceiptを返し、`GET /v1/image-imports/{requestId}`で受付から7日間照会できます。WebPは圧縮payloadを維持し、JPEG/PNGは向きを補正してmetadataなしPNGへ保存します。削除済みの期限内再送は`deleted:true`で画像を再作成せず、期限切れキーは410です。取込単独でProviderを起動しません。このworktreeにある別試作の無期限照会契約は本番未採用です。[本番契約と実HTTP検証](../../specs/image-artifact-import-api-2026-10-18.html)を参照してください。
 
 実装済みAPI contractの正本は[`../../specs/api.html`](../../specs/api.html)です。LLM、STT、通常TTS、表現TTSをprotocol-awareな共通Gatewayで提供し、通常clientは個別Provider portではなくGatewayを使用します。repositoryのProvider unitはloopback desired stateです。2026年8月29日のlive hostには移行用wildcard listenerが残り、network levelの閉鎖は[`../../specs/production-completion-plan.html`](../../specs/production-completion-plan.html)のMilestone 27で行います。
 

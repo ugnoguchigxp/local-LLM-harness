@@ -1,0 +1,4 @@
+-r requirements.txt
+av==19.0.2
+numpy==2.4.3
+websockets==15.0.1

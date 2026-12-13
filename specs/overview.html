@@ -22,6 +22,222 @@
         </tr>
       </thead>
       <tbody>
+        <tr data-kind="plan" data-state="proposed" data-domain="eumenes-streaming-speech-handoff">
+          <th scope="row">
+            <a href="./eumenes-streaming-speech-handoff.html"
+              >Eumenesでみやびの音声を逐次再生するための実装依頼</a
+            >
+          </th>
+          <td>
+            Eumenes向けの実装プロンプト。音声接続、逐次配信、ブラウザー再生と割り込み時の受入条件。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>eumenes-streaming-speech-handoff</code></small
+            >
+          </td>
+          <td>2026-12-13。LARMは配備済み。Eumenesの実装と実機器での検証は別途行う。</td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="miyabi-tts-api">
+          <th scope="row"><a href="./miyabi-tts-api.html">みやびの音声合成API</a></th>
+          <td>
+            REST、双方向WebSocket、24 kHz出力と音声の選び方。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-tts-api</code></small
+            >
+          </td>
+          <td>2026-12-13。日本語の優先モデルを一時的にみやびに変更。VOICEVOXの明示選択を維持。</td>
+        </tr>
+        <tr data-kind="plan" data-state="implemented" data-domain="larm-stability-improvements">
+          <th scope="row">
+            <a href="./larm-stability-implementation-plan-2026-12-13.html"
+              >LARM 安定性改善の実装計画</a
+            >
+          </th>
+          <td>
+            評価55件を19の作業に分け、変更先、依存関係、受入条件、切り戻し方法を示す。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>implemented</code> · 正本領域:
+              <code>larm-stability-improvements</code></small
+            >
+          </td>
+          <td>2026-12-13 作業ツリーに実装。基準版 e7772f1。配備は未適用。</td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="larm-review-20261212"
+          data-audit="point-in-time"
+          data-observed-on="2026-12-12"
+          data-target-revision="e7772f1"
+        >
+          <th scope="row"><a href="./larm-review-2026-12-12.html">LARM の改善点と再現条件</a></th>
+          <td>
+            割り当て、接続、状態確認、保存と復旧の評価。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>larm-review-20261212</code></small
+            >
+          </td>
+          <td>
+            55 件の指摘と修正順。<small data-audit-summary="true"
+              >2026-12-12、対象版 e7772f1。ソースと模擬試験による評価。</small
+            >
+          </td>
+        </tr>
+        <tr data-kind="plan" data-state="proposed" data-domain="miyabi-tts-provider">
+          <th scope="row">
+            <a href="./miyabi-tts-provider-plan-2026-12-13.html"
+              >みやび（Miyabi）を常駐TTS Providerとして提供する設計案</a
+            >
+          </th>
+          <td>
+            VOICEVOXと共通のHTTP合成と、文字入力・音声出力を並行するWebSocketの境界を示す。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>miyabi-tts-provider</code></small
+            >
+          </td>
+          <td>2026-12-13。初期の設計案と評価記録。現行の仕様は「みやびの音声合成API」に記載。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-chunkwise-trial">
+          <th scope="row">
+            <a href="./miyabi-chunkwise-trial-2026-12-13.html"
+              >みやび（Miyabi）の2ステップ蒸留と区間生成の比較試験</a
+            >
+          </th>
+          <td>
+            保存した1,000更新版から3通りに追加学習し、条件のKV共有、分割復号、Q8_0をVulkanで比較。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-chunkwise-trial</code></small
+            >
+          </td>
+          <td>2026-12-13。試聴でladyとdandyを選び、開発用の両声を1.4倍速に固定。配備変更なし。</td>
+        </tr>
+        <tr data-kind="research" data-state="proposed" data-domain="miyabi-dual-streaming">
+          <th scope="row">
+            <a href="./miyabi-dual-streaming-2026-12-13.html"
+              >みやびの文字・音声ストリーミングと25 Hzコーデック</a
+            >
+          </th>
+          <td>
+            読みの確定と区間ごとの音声生成・復号で発声までの待ち時間を短縮する設計案。条件の再利用など追加8技術の適用範囲を整理した。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>miyabi-dual-streaming</code></small
+            >
+          </td>
+          <td>
+            2026-12-13。CPUで依存関係を検証し、VulkanでF16とQ8_0を比較。追加学習の結果は区間生成の比較試験を参照。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-daytrial-20261212">
+          <th scope="row">
+            <a href="./miyabi-daytrial-2026-12-12.html"
+              >日本語TTS「みやび」の低遅延化に向けた1日試行</a
+            >
+          </th>
+          <td>
+            GPU事前確認、Qwen教師生成、RF追加学習、MF適応、文字・音声ストリーミングと実行上限。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-daytrial-20261212</code></small
+            >
+          </td>
+          <td>
+            2026-12-13。改訂RFの検査で1日試行を終了。別実験でMFを1000更新し、500更新版を選抜。自動試験を通過し、聴取評価は未集計。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="proposed" data-domain="miyabi-streaming-tts-training">
+          <th scope="row">
+            <a href="./miyabi-streaming-tts-training-research-2026-12-12.html"
+              >みやびの追加学習とストリーミングの初期調査</a
+            >
+          </th>
+          <td>
+            学習データの公開状況、Qwen合成教師、Small-MF蒸留、文字・音声ストリーミング、GPU評価案。<small
+              >分類: <code>research</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>miyabi-streaming-tts-training</code></small
+            >
+          </td>
+          <td>2026-12-12。公開資料とホストのハードウェアを確認。学習・推論・配備は未実施。</td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="image-vectorization-quality">
+          <th scope="row">
+            <a href="./image-vectorization-quality-plan-2026-12-07.html"
+              >画像ベクトル化の形状精度と写真再現性の改善設計</a
+            >
+          </th>
+          <td>
+            円の入力輪郭による補正、写真の生成条件、CPUトレース比較と受入基準。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>image-vectorization-quality</code></small
+            >
+          </td>
+          <td>
+            2026-12-07。円補正・描画比較・写真向けProfile・CPUトレース・v2・診断を実装・配備し、公開APIで受入。元の円PNG・大仏PNGとconsumer画面の受入は未完了。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="hyperflow-video-on-demand">
+          <th scope="row">
+            <a href="./hyperflow-video-on-demand-2026-11-14.html"
+              >HyperFlowの動画APIとオンデマンド排他実行</a
+            >
+          </th>
+          <td>
+            主動画生成の非同期job、冪等性、保存、取消、起動停止と他のオンデマンド処理の受付制御。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>hyperflow-video-on-demand</code></small
+            >
+          </td>
+          <td>
+            2026-11-14、source実装・全体チェック完了。既存の実測メモリ判定を再利用し、動画にはnode単位の実行排他を追加する。管理者登録と本番反映・公開API実生成は未確認。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="implemented" data-domain="docling-library-api">
+          <th scope="row"><a href="./docling-library-api.html">Docling文書ライブラリAPI拡張</a></th>
+          <td>
+            条件付き削除、名前変更・移動・コピー、空フォルダー、一括操作と障害回復。<small
+              >分類: <code>contract</code> · 状態:
+              <code>implemented</code> · 正本領域:
+              <code>docling-library-api</code></small
+            >
+          </td>
+          <td>
+            2026-11-07。検証専用領域で実装・試験。本番はGET/PUTを維持し、呼出側対応を先行する。
+          </td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="image-vectorization-circle-distortion"
+        >
+          <th scope="row">
+            <a href="./image-vectorization-circle-distortion-2026-12-06.html"
+              >画像ベクトル化で真円が縦長になる出力の調査</a
+            >
+          </th>
+          <td>
+            円弧の幾何、前後処理、補助推論と回帰試験。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>image-vectorization-circle-distortion</code></small
+            >
+          </td>
+          <td>
+            2026-12-06の調査。提示パスの変形を再現。12-07の補正・配備結果は品質改善設計へ記録。元PNGによる推論再現は入力未取得のため未完了。
+          </td>
+        </tr>
         <tr data-kind="contract" data-state="current" data-domain="eumenes-image-vectorization">
           <th scope="row">
             <a href="./eumenes-unlimited-svg-domain-handoff-2026-12-06.html"
@@ -37,6 +253,24 @@
           </td>
           <td>
             2026-12-06。配備済みAPIを使うEumenes側への実装依頼。Eumenes実装・画面受入は依頼先の対象。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="higgs3-q4-vulkan-trial">
+          <th scope="row">
+            <a href="./higgs3-q4-vulkan-trial-2026-12-06.html"
+              >Higgs TTS 3のAMD実機試験・音割れ修正と不採用判断</a
+            >
+          </th>
+          <td>
+            日本語生成速度、音割れ調査、公式codecとの照合、試聴後の不採用判断と試用資産の削除記録。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>higgs3-q4-vulkan-trial</code></small
+            >
+          </td>
+          <td>
+            2026-12-06、修正版も試聴で不採用。取得モデルと試用エンジンを削除し、検証記録を保持。正式登録・既定TTS変更なし。
           </td>
         </tr>
         <tr data-kind="evidence" data-state="current" data-domain="unlimited-svg-on-demand">
@@ -64,14 +298,664 @@
             >
           </th>
           <td>
-            Q8_0資産とCPU画像エンコーダによる初回試験。<small
+            Q8_0と対応projector、固定revisionの推論エンジン、CPU・HIPによる3画像のSVG生成と再現手順。
+            <small
               >分類: <code>evidence</code> · 状態:
               <code>current</code> · 正本領域:
               <code>unlimited-svg-local-trial</code></small
             >
           </td>
           <td>
-            2026-12-06初回試験。3/3有効SVG。GPU画像エンコーダによる高速化とサービス化は別の専用文書へ記録。
+            2026-12-06試験。図形・数値入りグラフ・日本語図解の3/3が有効なSVG。HIP構成で約39〜40秒。正式サービス登録なし。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="larm-mac-connectivity-health">
+          <th scope="row">
+            <a href="./larm-mac-connectivity-health-2026-12-01.html"
+              >Mac接続不調時のLARM API健康調査</a
+            >
+          </th>
+          <td>
+            入口・制御API、LAN通信、定期監視失敗とMac側の未確認事項。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>larm-mac-connectivity-health</code></small
+            >
+          </td>
+          <td>
+            2026-12-01調査。APIとEumenes名義のLLM・TTS要求の成功を確認。監視のmodel指定が古く、Mac側の原因・復旧は未確認。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="lingsante-pulse-on-demand-trial">
+          <th scope="row">
+            <a href="./lingsante-pulse-on-demand-trial-2026-11-29.html"
+              >LingSante-PulseのCPU・GPU実機試験</a
+            >
+          </th>
+          <td>
+            固定モデルの取得、参照値一致、CPU／ROCm性能、cold起動、終了時のメモリ解放と採用判断。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>lingsante-pulse-on-demand-trial</code></small
+            >
+          </td>
+          <td>
+            2026-11-29、上流テスト35件と測定50プロセス成功。資産を保持。波形GPUが有望、小規模CGMはCPU推奨。需要発生までAPI実装・登録は保留。
+          </td>
+        </tr>
+        <tr
+          data-kind="research"
+          data-state="current"
+          data-domain="lingsante-pulse-on-demand-assessment"
+        >
+          <th scope="row">
+            <a href="./lingsante-pulse-on-demand-assessment-2026-11-29.html"
+              >LingSante-Pulseのオンデマンド導入検討</a
+            >
+          </th>
+          <td>
+            生体時系列の特徴抽出、GPU／CPU比較、専用APIと要求終了時停止の設計。<small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>lingsante-pulse-on-demand-assessment</code></small
+            >
+          </td>
+          <td>
+            2026-11-29初回ソース調査。同日追加の実機試験でCPU／GPU推論成功。需要発生までAPI実装・登録は保留。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="ruri-embedding-standardization">
+          <th scope="row">
+            <a href="./ruri-embedding-standardization-2026-11-21.html"
+              >Ruri v3 130m Embedding APIとツールチェーンの統一</a
+            >
+          </th>
+          <td>
+            512次元の意味空間、ONNX変換、再取得・固定化、ProfileとAPI受入。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-embedding-standardization</code></small
+            >
+          </td>
+          <td>2026-11-21本番配備・公開API受入済み。全7 Profileを統一、旧E5は停止。</td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="ace-step15-adoption-assessment">
+          <th scope="row">
+            <a href="./ace-step15-adoption-assessment-2026-11-15.html"
+              >ACE-Step 1.5の導入状況と追加導入の検討</a
+            >
+          </th>
+          <td>
+            通常版の配備・実効catalog、ROCm生成実績、XL・補助LM・音源編集の追加範囲。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ace-step15-adoption-assessment</code></small
+            >
+          </td>
+          <td>
+            2026-11-15読み取り調査。通常版は導入・過去生成済み。今回の起動・生成・配備変更なし。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="sophon-realtime-amd-trial">
+          <th scope="row">
+            <a href="./sophon-realtime-amd-trial-2026-11-15.html"
+              >Sophon-RealtimeのAMD試用と日本語会話品質</a
+            >
+          </th>
+          <td>
+            ROCmでの起動、Mac接続、実測、利用者評価とforkでの改善範囲。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>sophon-realtime-amd-trial</code></small
+            >
+          </td>
+          <td>
+            2026-11-15、音声入出力は成功。モデル能力を理由に採用見送り。試用リソースは削除済み。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="sophon-realtime-amd-feasibility">
+          <th scope="row">
+            <a href="./sophon-realtime-amd-feasibility-2026-11-15.html"
+              >Sophon-RealtimeのAMD実行可能性</a
+            >
+          </th>
+          <td>
+            Flash-4bit、gfx1151対応、メモリ予算、日本語ターン制御と段階的な試験方針。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>sophon-realtime-amd-feasibility</code></small
+            >
+          </td>
+          <td>2026-11-15の初回調査。同日の試用後に採用見送り・リソース削除済み。LARM統合なし。</td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="haru4b-amd-local-trial">
+          <th scope="row">
+            <a href="./haru4b-amd-local-trial-2026-11-15.html">Haru-4BのAMD音声対話試用</a>
+          </th>
+          <td>
+            公式構成、BF16取得、Ryzen AI MAX+ 395での音声生成と処理速度。<small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>haru4b-amd-local-trial</code></small
+            >
+          </td>
+          <td>
+            2026-11-15、標準PyTorchで日本語音声入出力に成功。定常中央値115.36ms、GPU peak
+            10.293GiB。利用者試用後に終了し、リソースを削除。調査記録を保持。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="llama-cpp-upgrade-assessment">
+          <th scope="row">
+            <a href="./llama-cpp-upgrade-assessment-2026-11-14.html"
+              >Ryzen AI MAX+ 395でのllama.cpp更新候補</a
+            >
+          </th>
+          <td>
+            実機の配備版、公式最新版、Vulkan高速化、量子化とLARM拡張の互換性。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>llama-cpp-upgrade-assessment</code></small
+            >
+          </td>
+          <td>
+            2026-11-14調査。全20起動定義のうち7件がv1.0.0の引数解析で失敗。
+            ROCmFPX重み3種は非対応。通常Ornith
+            Q5版は別プロセスで短いテキスト・画像入力に成功。本番切替は未実施。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="hyperflow-h3-flash-action-trial">
+          <th scope="row">
+            <a href="./hyperflow-h3-flash-action-trial-2026-11-14.html"
+              >HyperFlow Q4のFlash高速走行・5秒試験</a
+            >
+          </th>
+          <td>
+            高速移動の表現、走行姿勢、身体比率の実機確認。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>hyperflow-h3-flash-action-trial</code></small
+            >
+          </td>
+          <td>
+            2026-11-14、480×480・Q4_K_M・4-step・音声付き5秒を約8分58秒で生成。走行、背景の流れ、稲妻、終盤の加速を確認。GPU
+            peak 16.12GiB、RSS 39.21GiB。細部の揺れは残り、利用者判断待ち。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="prism-hyperflow-local-trial">
+          <th scope="row">
+            <a href="./prism-hyperflow-local-trial-2026-11-14.html"
+              >Prism Q6のAMD実機確認とHyperFlowの動画比較</a
+            >
+          </th>
+          <td>
+            GPU互換性、実重みでの計算時間、容量・使用メモリ、速度重視の比較。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>prism-hyperflow-local-trial</code></small
+            >
+          </td>
+          <td>
+            2026-11-14、HyperFlow Flash Q4_K_Mの480×480・音声付き5秒が約8分49秒で完了。 GPU peak
+            16.08GiB、RSS peak 39.43GiB。Prismは約2時間2分で完成したが利用者が品質不足と判断。
+            Pikaを画質基準とし、HyperFlowは利用者が「まあまあ良い」と評価したが、猫の脚が短く体型が違う点を指摘。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="pika-h3-q6-corrected-trial">
+          <th scope="row">
+            <a href="./pika-h3-q6-corrected-trial-2026-11-14.html"
+              >Pika Q6_Kの復元診断と5秒再生成</a
+            >
+          </th>
+          <td>
+            VAE単独診断、GPU graph再利用の問題、公式最小480角、latent保存。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>pika-h3-q6-corrected-trial</code></small
+            >
+          </td>
+          <td>
+            2026-11-14、Q6_KをBF16で計算し、別processで復元して480×480・音声付き5秒を確認。 全6
+            stepsのfinite検査合格。本体計算約24分、復元約3分。GPU peakは計算46.93GiB・復元9.49GiB。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="pika-h3-q6-local-trial">
+          <th scope="row">
+            <a href="./pika-h3-q6-local-trial-2026-11-13.html"
+              >Pika H3 Flex＋Q6_Kの5秒動画実機試験</a
+            >
+          </th>
+          <td>
+            395向け隔離CLI、Pika専用6ステップ、部品取得・共存保護・時間とメモリ計測。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>pika-h3-q6-local-trial</code></small
+            >
+          </td>
+          <td>
+            2026-11-13、対応bucket外の224×128・5秒はファイル保存まで約3分12秒だが映像として失敗。
+            解像度・数値精度・基準出力の見落としを追記。量子化の品質評価には使わず、Provider登録なし。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="h3-pika-prism-video-395">
+          <th scope="row">
+            <a href="./h3-pika-prism-video-on-ai-max395-2026-11-13.html"
+              >H3・Pika・Prismの動画生成とAI Max+ 395向け量子化比較</a
+            >
+          </th>
+          <td>
+            H3／Pika／PrismとHyperFlowの実行条件、GGUF内部形式、部品容量、実生成比較案。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>h3-pika-prism-video-395</code></small
+            >
+          </td>
+          <td>
+            2026-11-13調査。6ファイルのヘッダーを照合。HyperFlow
+            Q8とQ5を第一比較候補とし、動画生成は未実施。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="h3-image-quality-production">
+          <th scope="row">
+            <a href="./h3-image-quality-production-2026-11-15.html"
+              >H3画像生成の入力整形と内部高解像度化</a
+            >
+          </th>
+          <td>
+            CPUによる英語化、引用文字の保持、内部最大2048px、出力上限2048pxと生成履歴。
+            <small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>h3-image-quality-production</code></small
+            >
+          </td>
+          <td>
+            2026-11-15 19:27
+            JST、本番0b89a00331f2へ反映。日本語512角・詳細UI2048×1536・Qwenの3件を受入。常駐7
+            process保持。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="h3-image-quality-audit">
+          <th scope="row">
+            <a href="./image-quality-audit-2026-11-15.html"
+              >悟空とセルの画像生成不良とH3生成条件の調査</a
+            >
+          </th>
+          <td>
+            元画像の再現、英語caption・生成解像度の比較、重みとエンジンの更新確認。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>h3-image-quality-audit</code></small
+            >
+          </td>
+          <td>
+            2026-11-15確認。入力整備で場面と不要文字は改善。顔・動作の品質は未解決で、静止・戦闘の追加4件を比較。本番変更なし。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="h3-primary-image-service">
+          <th scope="row">
+            <a href="./h3-primary-qwen-secondary-image-service-2026-11-13.html"
+              >H3プライマリ・QwenセカンダリとFLUX廃止</a
+            >
+          </th>
+          <td>
+            既存APIを共用し、FLUXの新規選択を外すための変更点と互換性。
+            <small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>h3-primary-image-service</code></small
+            >
+          </td>
+          <td>
+            2026-11-13、f38d716d369cへ本番反映。H3/Qwenの生成・履歴・停止を受入。配備時の会話モデル1件再起動と再発防止を記録。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="image-generation-history">
+          <th scope="row">
+            <a href="./image-generation-history.html">画像生成promptのSQLite保存と取得</a>
+          </th>
+          <td>
+            画像IDと元request・実効prompt・生成条件を結び、旧画像の記録なしと区別する。
+            <small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>image-generation-history</code></small
+            >
+          </td>
+          <td>実装・対象試験済み。稼働反映は未実施。</td>
+        </tr>
+        <tr
+          data-kind="research"
+          data-state="current"
+          data-domain="minimax-h3-image-qwen21-comparison"
+        >
+          <th scope="row">
+            <a href="./minimax-h3-image-vs-qwen21-turbo-2026-11-12.html"
+              >MiniMax-H3-ImageとQwen Turboの量子化・画質・メモリ・速度比較</a
+            >
+          </th>
+          <td>
+            GGUF、W4A8、NVFP4、FP8のcomponent別容量、AMD HIP対応、公開速度と8060S過去実測の条件。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>minimax-h3-image-qwen21-comparison</code></small
+            >
+          </td>
+          <td>
+            2026-11-12調査・実機追試。H3 Q8＋専用encoder Q4で1024角27.88秒、2048角110.33秒。
+            保存promptによる512角10件は中央値12.23秒。常駐PIDを保持し、Qwenの過去画像と比較。配備は行っていない。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="proposed" data-domain="eumenes-router-provider">
+          <th scope="row">
+            <a href="./eumenes-router-provider-evaluation-2026-11-02.html"
+              >Eumenes Routerの実装候補と実機測定</a
+            >
+          </th>
+          <td>
+            128候補のSystem One契約、独立CPU CrossEncoder、測定と中断、校正・配備前の残件。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>eumenes-router-provider</code></small
+            >
+          </td>
+          <td>CPU第一候補の単体100回測定済み。校正・精度・会話生成影響・配備は未完了。</td>
+        </tr>
+        <tr data-kind="research" data-state="proposed" data-domain="matanyone2-integration">
+          <th scope="row">
+            <a href="./matanyone2-integration-evaluation-2026-11-01.html"
+              >MatAnyone 2の人物動画マッティング導入検討</a
+            >
+          </th>
+          <td>
+            Radeon
+            8060SとROCmの適合性、動画I/O互換性、全フレーム保持の制約、ライセンス、短尺試験とProvider化の条件。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>matanyone2-integration</code></small
+            >
+          </td>
+          <td>
+            2026-11-01調査。既存環境からGPU認識と動画読込APIの欠落を確認。モデル導入・推論は未実施。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="proposed" data-domain="unlimited-ocr-comparison">
+          <th scope="row">
+            <a href="./unlimited-ocr-comparison-2026-11-01.html">Unlimited-OCR 2と現行OCRの比較</a>
+          </th>
+          <td>
+            現行配備の特定、長文書解析との用途差、AMD環境の制約、日本語の比較条件。<small
+              >分類: <code>research</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>unlimited-ocr-comparison</code></small
+            >
+          </td>
+          <td>
+            2026-11-01調査。現行OCR維持と別サービス候補の評価を提案。同条件の推論比較・配備は未実施。
+          </td>
+        </tr>
+        <tr
+          data-kind="research"
+          data-state="proposed"
+          data-domain="apex-35b-tool-use-json-evaluation"
+        >
+          <th scope="row">
+            <a href="./apex-35b-tool-use-json-evaluation-2026-11-01.html"
+              >Apex-35Bの単一タスク・ツール利用・JSON生成調査</a
+            >
+          </th>
+          <td>公開ベンチマークの条件、JSON特化の未確認事項、ローカル比較手順</td>
+          <td>
+            2026-11-01の公開資料調査。推論・重み取得・配備は未実施。
+            <small>
+              分類: <code>research</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>apex-35b-tool-use-json-evaluation</code>
+            </small>
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="proposed" data-domain="real-esrgan-integration">
+          <th scope="row">
+            <a href="./real-esrgan-integration-evaluation-2026-11-01.html"
+              >Real-ESRGANの画像拡大・補修機能の導入検討</a
+            >
+          </th>
+          <td>
+            Radeon
+            8060SのVulkan列挙、静止画4倍拡大の候補、専用API・artifact保存・実測資源管理への接続と受入条件。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>real-esrgan-integration</code></small
+            >
+          </td>
+          <td>2026-11-01調査。導入可能性と構成案を整理。推論・性能測定・配備は未実施。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="on-demand-live-memory-admission">
+          <th scope="row">
+            <a href="./on-demand-live-memory-admission-repair-2026-11-01.html"
+              >オンデマンド起動の実測メモリー判定と実機受入</a
+            >
+          </th>
+          <td>
+            固定予約を除去し、実測空き・ホスト安全余裕・bytesを持たない起動順序制御へ統一。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>on-demand-live-memory-admission</code></small
+            >
+          </td>
+          <td>
+            2026-11-01に実装し935ea04を配備。公開画像APIとOrnith 3セッションの同時実行で検証。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="image-memory-reservation">
+          <th scope="row">
+            <a href="./image-memory-reservation-investigation-2026-11-01.html"
+              >画像生成の予約不足と再試行</a
+            >
+          </th>
+          <td>
+            物理空き89 GiB、旧構成から継承した56
+            GiBと実測を反映しない固定判定、画像起動前503の導入履歴。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>image-memory-reservation</code></small
+            >
+          </td>
+          <td>
+            2026-11-01 18:37までにOS値・DRM・native状態・git履歴を照合。調査のみ、設定変更なし。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="auxiliary-kv-idle-release">
+          <th scope="row">
+            <a href="./auxiliary-kv-five-minute-idle-release.html">補助KVの推論終了後5分解放</a>
+          </th>
+          <td>
+            主200kを維持した補助128kの物理解放、独立した終了時計、認証済みprobe除外と実時間受入。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>auxiliary-kv-idle-release</code></small
+            >
+          </td>
+          <td>
+            本番v8反映・監視稼働。5分解放、主200k＋補助128k×2の71秒保持、JSON/SSE計12要求の受入成功。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="eumenes-provider-capacity-wait">
+          <th scope="row">
+            <a href="./eumenes-provider-capacity-wait-investigation-2026-11-01.html"
+              >EumenesのProvider準備待ちと保持枠</a
+            >
+          </th>
+          <td>
+            runtime_capacityの直接原因、旧接続の300秒idle解放と08:29復旧、生成枠との分離、消費側対応と受入。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>eumenes-provider-capacity-wait</code></small
+            >
+          </td>
+          <td>2026-11-01本番ログ照合。LARMの現行動作を維持、回帰試験追加。</td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="eumenes-context-claim-investigation"
+        >
+          <th scope="row">
+            <a href="./eumenes-context-claim-investigation-2026-11-01.html"
+              >Eumenes接続とcontext契約の不一致</a
+            >
+          </th>
+          <td>
+            本番到達性、catalog 200000とclaim 131072の実機再現、消費側完全一致検証との関係。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>eumenes-context-claim-investigation</code></small
+            >
+          </td>
+          <td>08:05時点の調査。Eumenes側で修正・受入済みとの利用者報告あり。</td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="memory-resource-errors">
+          <th scope="row">
+            <a href="./memory-resource-error-contract.html">メモリー資源不足エラーの共通契約</a>
+          </th>
+          <td>
+            経路ごとの不統一のレビュー、503と共通code・reason、容量変化後の再試行、job保存形式と互換性。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>memory-resource-errors</code></small
+            >
+          </td>
+          <td>2026-11-01本番配備。メモリー不足の503と通常の会話・音声を実機確認。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="mesh-resource-wait">
+          <th scope="row">
+            <a href="./mesh-resource-wait-investigation-2026-10-31.html">3D生成の資源待機調査</a>
+          </th>
+          <td>
+            Ornithの保存枠を含む22.0625
+            GiBの予約不足、解放経路と再開条件、OpenAI互換を維持する主200k・補助128kの条件。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>mesh-resource-wait</code></small
+            >
+          </td>
+          <td>2026-10-31観測。修正は作業tree、常駐変更・実配備・3D完了は未実施。</td>
+        </tr>
+        <tr
+          data-kind="contract"
+          data-state="historical"
+          data-domain="image-model-selection"
+          data-successor="h3-primary-qwen-secondary-image-service-2026-11-13.html"
+          data-audit="point-in-time"
+          data-observed-on="2026-11-13"
+          data-target-revision="ad375c68dffeeedcded438debfccab90d7fbc00a"
+        >
+          <th scope="row">
+            <a href="./image-model-selection-flux3-2026-10-31.html"
+              >画像APIのモデル選択とFLUX 3起動</a
+            >
+          </th>
+          <td>
+            model指定、専用schedule、補完LLM、重量級排他、未設定応答と配置条件。
+            <small
+              >分類: <code>contract</code> · 状態:
+              <code>historical</code> · 正本領域:
+              <code>image-model-selection</code></small
+            >
+          </td>
+          <td>
+            2026-10-31の旧構成。後継:
+            <a href="./h3-primary-qwen-secondary-image-service-2026-11-13.html" rel="successor"
+              >H3/Qwen構成とFLUX廃止</a
+            >。
+            <small data-audit-summary="true"
+              >2026-11-13、対象revision
+              ad375c68dffeeedcded438debfccab90d7fbc00aの旧構成を確認。</small
+            >
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="flux3-qwen21-comparison">
+          <th scope="row">
+            <a href="./flux3-klein-vs-qwen-image21-turbo-research-2026-10-31.html"
+              >FLUX 3 Image KleinとQwen 2.1 Turboの比較調査</a
+            >
+          </th>
+          <td>
+            公式仕様、Turbo直接比較、日本語、補完LLM、AMD経路、ライセンスの整理。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>flux3-qwen21-comparison</code></small
+            >
+          </td>
+          <td>2026-10-31公開資料調査。Kleinの実機測定・配備は未実施。</td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="image-api-startup-failure-investigation"
+        >
+          <th scope="row">
+            <a href="./image-api-startup-failure-investigation-2026-10-31.html"
+              >画像生成APIの起動失敗・無応答調査と修正</a
+            >
+          </th>
+          <td>
+            起動終了の検知、内部port、独立サービス契約の照合。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>image-api-startup-failure-investigation</code></small
+            >
+          </td>
+          <td>2026-10-31。起動失敗の応答遅延を修正。実生成による受入は未実施。</td>
+        </tr>
+        <tr
+          data-kind="research"
+          data-state="current"
+          data-domain="notification-sfx-quality-investigation"
+        >
+          <th scope="row">
+            <a href="./notification-sfx-investigation-2026-10-31.html"
+              >Eumenes通知効果音の品質不良調査</a
+            >
+          </th>
+          <td>
+            原音10件、実モデル・推論設定、CPU比較6件による切り分け。<small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>notification-sfx-quality-investigation</code></small
+            >
+          </td>
+          <td>
+            2026-10-31調査。短時間生成と原音の飽和を確認。根本原因・試聴合格は未確定、本番変更なし。
+          </td>
+        </tr>
+        <tr
+          data-kind="contract"
+          data-state="current"
+          data-domain="visual-perception-execution-contract"
+        >
+          <th scope="row">
+            <a href="./vision-api-contract-repair-2026-10-31.html"
+              >視覚解析応答契約・物体検出LAN入口の修正</a
+            >
+          </th>
+          <td>必須execution metadata、decoder非搭載のnull、通常検出LAN公開の契約と検証。</td>
+          <td>
+            分類: <code>contract</code> · 状態:
+            <code>current</code> · 正本領域:
+            <code>visual-perception-execution-contract</code>
           </td>
         </tr>
         <tr
@@ -93,21 +977,6 @@
           </td>
           <td>2026-10-30 配備・受入</td>
         </tr>
-        <tr data-kind="plan" data-state="proposed" data-domain="ruri-tool-routing-data">
-          <th scope="row">
-            <a href="./ruri-tool-routing-data-plan-2026-10-29.html"
-              >LLM入力前のTool探索要否と追加データ方針</a
-            >
-          </th>
-          <td>
-            LLMの回答可能性に依存しないラベル基準と、Tool探索用二値headの追加学習案。<small
-              >分類: <code>plan</code> · 状態:
-              <code>proposed</code> · 正本領域:
-              <code>ruri-tool-routing-data</code></small
-            >
-          </td>
-          <td>2026-10-29 判定目的を確認。新基準での再学習は未実施。</td>
-        </tr>
         <tr data-kind="contract" data-state="current" data-domain="ruri-user-intent-api">
           <th scope="row">
             <a href="./ruri-user-intent-api-deployment-2026-10-29.html"
@@ -121,23 +990,7 @@
               <code>ruri-user-intent-api</code></small
             >
           </td>
-          <td>2026-10-29 in・emを配備。共有session、実接続、認可、renew・releaseを確認済み。</td>
-        </tr>
-        <tr data-kind="evidence" data-state="current" data-domain="ruri-user-intent-training">
-          <th scope="row">
-            <a href="./ruri-user-intent-training-2026-10-29.html"
-              >Ruri会話・依頼意図5分類の学習結果</a
-            >
-          </th>
-          <td>
-            Git管理外の提供データによる固定Encoder分類器の学習、評価、保存と再読込み検証。
-            <small
-              >分類: <code>evidence</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>ruri-user-intent-training</code></small
-            >
-          </td>
-          <td>2026-10-29 学習完了。評価69.6%、実発話52.6%。本番・Warm組込みは未実施。</td>
+          <td>2026-10-29 API実装・配備準備</td>
         </tr>
         <tr data-kind="plan" data-state="proposed" data-domain="ruri-user-intent-shared-runtime">
           <th scope="row">
@@ -154,6 +1007,142 @@
             >
           </td>
           <td>2026-10-29 現状確認・設計案。学習とAPI追加は未実施。</td>
+        </tr>
+        <tr data-kind="decision" data-state="current" data-domain="ruri-rocm-training-environment">
+          <th scope="row">
+            <a href="./ruri-rocm-training-environment-2026-11-03.html"
+              >Ruri ROCm追加学習環境と受領キットの分離</a
+            >
+          </th>
+          <td>
+            専用環境、受領キット、外部データと出力の配置、固定依存と実機検証。<small
+              >分類: <code>decision</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-rocm-training-environment</code></small
+            >
+          </td>
+          <td>2026-11-03 環境準備・実モデル検証完了。追加学習は別の実験記録で管理。</td>
+        </tr>
+        <tr
+          data-kind="plan"
+          data-state="proposed"
+          data-domain="eumenes-ruri-context-api-integration"
+        >
+          <th scope="row">
+            <a href="./eumenes-ruri-context-api-handoff-2026-11-03.html"
+              >Eumenes向けプロンプト：通常ProfileのRuri文脈判定API</a
+            >
+          </th>
+          <td>
+            通常Profileのcontext-judgmentと表情system-oneを取得し、接続・認証・入力例・スコア解釈を実装担当へ渡す。<small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>eumenes-ruri-context-api-integration</code></small
+            >
+          </td>
+          <td>2026-11-03 配備済み契約と実機検証に基づく依頼文。Eumenes側の変更・送信は未実施。</td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="ruri-context-provider-api">
+          <th scope="row">
+            <a href="./ruri-context-provider-deployment-2026-11-03.html"
+              >FP32 Ruri文脈判定ProviderとEumenes向けAPIの配備</a
+            >
+          </th>
+          <td>
+            追加学習済みFP32
+            Ruriを常駐させ、Eumenesのdiscovery・接続・claimへAPI情報を付ける。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-context-provider-api</code></small
+            >
+          </td>
+          <td>
+            2026-11-03 通常Profile
+            lfm2.5へ追加済み。ornith1.5Strix経由も文脈・表情判定の実呼出しを確認。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="ruri-provider-resident-memory">
+          <th scope="row">
+            <a href="./ruri-provider-resident-memory-2026-11-03.html"
+              >Ruriの文脈判定・表情判定を常駐させる場合のメモリ実測</a
+            >
+          </th>
+          <td>
+            GPU RerankerとCPU表情判定を同時にロードし、常駐予算と再ロードの遅延を測定。<small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-provider-resident-memory</code></small
+            >
+          </td>
+          <td>
+            2026-11-03 FP32/FP16比較済み。全体の削減は概算0.3〜0.4
+            GB、最上位394件一致。接続変更は未実施。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="ruri-structure-retraining">
+          <th scope="row">
+            <a href="./ruri-structure-retraining-2026-11-03.html"
+              >Ruri 文脈判定モデルの依頼・参照構造データによる再学習</a
+            >
+          </th>
+          <td>
+            受領した63文・290組を既存811組へ追加し、FP32・seed 0の1本を別バージョンで学習する。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-structure-retraining</code></small
+            >
+          </td>
+          <td>
+            2026-11-03
+            再学習・差分ZIP復元検査と通常ProfileのProvider切替完了。学習文52/63、会話0/8。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="ruri-reranker-conversation20">
+          <th scope="row">
+            <a href="./ruri-reranker-conversation20-2026-11-03.html"
+              >Ruri Reranker 会話発話を10種類から20種類に増やす追加学習</a
+            >
+          </th>
+          <td>
+            会話発話だけを既存の学習用データから倍増し、元モデルから3 seedを比較学習する。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-reranker-conversation20</code></small
+            >
+          </td>
+          <td>2026-11-03 会話10→20種類、3 seedの学習・スコア検証完了。前回の結果は保持。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="ruri-reranker-k10-finetune">
+          <th scope="row">
+            <a href="./ruri-reranker-k10-finetune-2026-11-03.html"
+              >Ruri Reranker 各ツール最大10件の追加学習</a
+            >
+          </th>
+          <td>
+            k10-real、seed 0・1・2の条件、スコアと学習済みモデルのZIP返却。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-reranker-k10-finetune</code></small
+            >
+          </td>
+          <td>2026-11-03 3 seedの学習・スコア生成完了。精度は正解ラベル未受領のため未算出。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="ruri-user-intent-training">
+          <th scope="row">
+            <a href="./ruri-user-intent-training-2026-10-29.html"
+              >Ruri会話・依頼意図5分類の学習結果</a
+            >
+          </th>
+          <td>
+            Git管理外の提供データによる固定Encoder分類器の学習、評価、保存と再読込み検証。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-user-intent-training</code></small
+            >
+          </td>
+          <td>2026-10-29 学習完了。評価69.6%、実発話52.6%。本番・Warm組込みは未実施。</td>
         </tr>
         <tr data-kind="decision" data-state="current" data-domain="lfm25-restore-preserve-qwen">
           <th scope="row">
@@ -190,151 +1179,70 @@
             >
           </th>
           <td>
-            STRIX重みと作業用copyを削除し、FASTの200k×4枠・MTP・拡張KV保存へ復帰する。<small
+            STRIX重みと作業用copyを削除し、FASTの200k×4枠と拡張KV保存を反映する。<small
               >分類: <code>plan</code> · 状態:
               <code>current</code> · 正本領域:
               <code>qwen38-fast-200k-retire-strix</code></small
             >
           </td>
-          <td>
-            2026-10-29。STRIX重み・copy削除済み。FASTの各200k×4枠、24
-            GiB保持とMTP・none対応を反映し起動確認済み。
-          </td>
-        </tr>
-        <tr
-          data-kind="research"
-          data-state="current"
-          data-domain="qwen38-host-reboot-investigation"
-        >
-          <th scope="row">
-            <a href="./qwen38-host-reboot-investigation-2026-10-29.html"
-              >Qwen3.8 STRIX切替後のホスト異常再起動調査</a
-            >
-          </th>
-          <td>
-            時系列・メモリ統計・未完了推論・kernel記録を照合し、確認事実と因果関係の限界を整理する。<small
-              >分類: <code>research</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>qwen38-host-reboot-investigation</code></small
-            >
-          </td>
-          <td>
-            2026-10-29。ホストの異常終了は確認。STRIXとの因果は未確定。再現試験・設定変更なし。
-          </td>
+          <td>2026-10-29。利用者の削除・FAST復帰・容量拡張指示。ベンチマークは省略。</td>
         </tr>
         <tr data-kind="plan" data-state="current" data-domain="qwen38-strix-api-switch">
           <th scope="row">
             <a href="./qwen38-strix-api-switch-2026-10-29.html">Qwen3.8 STRIXへのAPI切替</a>
           </th>
           <td>
-            none対応・MTP・32K×4・KV保持を引き継いだSTRIXへの署名付き切替。<small
+            FAST none対応を維持し、MTP・32K×4・KV保持のSTRIXへ既存会話APIを切り替える。<small
               >分類: <code>plan</code> · 状態:
               <code>current</code> · 正本領域:
               <code>qwen38-strix-api-switch</code></small
             >
           </td>
-          <td>2026-10-29。STRIX稼働・FAST停止を確認。追加の推論試験・ベンチマークは省略。</td>
+          <td>2026-10-29。利用者の切替指示に基づく配備。推論試験・ベンチマークは省略。</td>
         </tr>
-        <tr data-kind="plan" data-state="current" data-domain="qwen38-fast-reasoning-none">
+        <tr data-kind="plan" data-state="current" data-domain="lfm3-vl-provider">
           <th scope="row">
-            <a href="./qwen38-fast-reasoning-none-2026-10-29.html"
-              >Qwen3.8 FASTの非思考モード対応</a
-            >
+            <a href="./lfm3-vl-provider-2026-10-29.html">LFM3-VLオンデマンド画像Chat Provider</a>
           </th>
           <td>
-            公式仕様・取得済みテンプレートの非思考対応、noneのopt-in変換、FAST用の配備構成。<small
+            画像付きChat APIとオンデマンド実行の準備と検証。<small
               >分類: <code>plan</code> · 状態:
               <code>current</code> · 正本領域:
-              <code>qwen38-fast-reasoning-none</code></small
+              <code>lfm3-vl-provider</code></small
             >
           </td>
-          <td>
-            2026-10-29。署名付きreleaseを反映しAPI再起動済み。FASTのnoneでHTTP
-            200・本文OK・思考出力0文字を確認。
-          </td>
-        </tr>
-        <tr data-kind="plan" data-state="current" data-domain="qwen38-strix-switch-readiness">
-          <th scope="row">
-            <a href="./qwen38-strix-switch-readiness-2026-10-29.html"
-              >Qwen3.8 STRIX MTPの切替準備</a
-            >
-          </th>
-          <td>
-            MTP・32K×4並列・会話KV保持と、既存APIの一時切替・FASTへの復旧。<small
-              >分類: <code>plan</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>qwen38-strix-switch-readiness</code></small
-            >
-          </td>
-          <td>2026-10-29。切替待ち。利用者のベンチマークを優先し、起動・推論検証は省略。</td>
+          <td>2026-10-29隔離検証。</td>
         </tr>
         <tr data-kind="plan" data-state="current" data-domain="qwen38-fast-mtp-api-trial">
           <th scope="row">
             <a href="./qwen38-fast-mtp-api-trial-2026-10-29.html">Qwen3.8 FAST MTPの一時API試用</a>
           </th>
           <td>
-            32K×4並列・MTP境界状態を含む会話KV復元と、既存APIでの一時切替。<small
+            既存接続入口を維持する、32K×4並列・会話KV保持・MTP有効の一時候補。<small
               >分類: <code>plan</code> · 状態:
               <code>current</code> · 正本領域:
               <code>qwen38-fast-mtp-api-trial</code></small
             >
           </td>
-          <td>2026-10-29 06:07 JST。MTP・32K×4・保持復元で一時API切替済み。旧LFM停止。</td>
+          <td>2026-10-29。通常release gateと実機確認を行ってから切替。</td>
         </tr>
 
-        <tr data-kind="plan" data-state="current" data-domain="qwen38-rocmfp4-host-preparation">
+        <tr data-kind="plan" data-state="current" data-domain="lfm25-main-provider-reasoning-api">
           <th scope="row">
-            <a href="./qwen38-rocmfp4-host-preparation-2026-10-28.html"
-              >Qwen3.8 ROCmFP4 FAST・STRIX 会話Providerのホスト準備</a
+            <a href="./lfm25-main-provider-reasoning-api-preparation-2026-10-28.html"
+              >LFM2.5切替準備と一時比較</a
             >
           </th>
           <td>
-            専用Vulkanエンジン、明示Profile、32K×4枠、LFM共通の会話KV保持・復元とReasoning API。
-            <small
+            Reasoning・入力保持の準備と比較記録。<small
               >分類: <code>plan</code> · 状態:
               <code>current</code> · 正本領域:
-              <code>qwen38-rocmfp4-host-preparation</code></small
+              <code>lfm25-main-provider-reasoning-api</code></small
             >
           </td>
-          <td>
-            2026-10-29。初期target-only保持を両方で確認済み。FAST MTPは一時APIへ適用済み、STRIX
-            MTPは推論確認を省略して切替待ち。
-          </td>
+          <td>2026-10-28。一時試行と復旧の検証を記録。</td>
         </tr>
-        <tr data-kind="research" data-state="current" data-domain="qwen38-strix-generation-speed">
-          <th scope="row">
-            <a href="./qwen38-27b-strix-speed-research-2026-10-28.html"
-              >Qwen3.8 27B Dense派生モデルのStrix Halo生成速度調査</a
-            >
-          </th>
-          <td>
-            このPCの過去実測とDFlash2・ROCmFP4・GSQ-RCOの公開測定を照合する。
-            <small
-              >分類: <code>research</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>qwen38-strix-generation-speed</code></small
-            >
-          </td>
-          <td>2026-10-28。UD-Q4_K_XL＋Gufo DFlash2を優先検証候補とする。実機最速は未確定。</td>
-        </tr>
-        <tr data-kind="evidence" data-state="current" data-domain="ming3-tts-japanese-evaluation">
-          <th scope="row">
-            <a href="./ming3-tts-japanese-evaluation-2026-10-28.html"
-              >Ming 3.0 TTSの日本語発声・生成速度の実機評価</a
-            >
-          </th>
-          <td>
-            公式重み取得、ROCm隔離実行、日本語の読みと生成速度、VOICEVOX対照と二つのASRによる照合。
-            <small
-              >分類: <code>evidence</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>ming3-tts-japanese-evaluation</code></small
-            >
-          </td>
-          <td>
-            2026-10-28。通常TTSは自然との試聴評価。軽量抑揚版は中国語のアクセント・韻律が強いとの評価。最大割当6.83GiBまで削減したが、速度・読込時CPUメモリ・日本語の自然さに課題。正式採用は未実施。
-          </td>
-        </tr>
+
         <tr data-kind="contract" data-state="current" data-domain="lfm25-default-model-card">
           <th scope="row">
             <a href="./lfm25-default-model-card.html">LFM2.5 標準LLMモデルカード</a>
@@ -349,44 +1257,6 @@
           <td>2026-10-28。標準LLMとして採用する正式なLFM2.5の契約。</td>
         </tr>
 
-        <tr data-kind="plan" data-state="current" data-domain="lfm25-main-provider-reasoning-api">
-          <th scope="row">
-            <a href="./lfm25-main-provider-reasoning-api-preparation-2026-10-28.html"
-              >LFM2.5メインProvider切替準備とReasoning API</a
-            >
-          </th>
-          <td>
-            公開effortと非公開予算の変換、専用エンジン、既定Profile切替設定とAPI実機検証。
-            <small
-              >分類: <code>plan</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>lfm25-main-provider-reasoning-api</code></small
-            >
-          </td>
-          <td>
-            2026-10-28。Reasoningと入力KV保持の実機確認、一時比較と復旧を記録。正式配備の現行契約は標準LLMモデルカードに集約。
-          </td>
-        </tr>
-
-        <tr
-          data-kind="plan"
-          data-state="current"
-          data-domain="eumenes-independent-audio-integration-request"
-        >
-          <th scope="row">
-            <a href="./eumenes-independent-audio-integration-request-2026-10-25.html"
-              >Eumenes音声開始の独立化・実装依頼</a
-            >
-          </th>
-          <td>
-            Provider別ready待機、部分claim、個別期限と取消、KV保持、実接続の受入条件。<small
-              >分類: <code>plan</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>eumenes-independent-audio-integration-request</code></small
-            >
-          </td>
-          <td>LARM本番反映済み仕様に対応するconsumer側の変更依頼。Eumenesは本タスクでは未変更。</td>
-        </tr>
         <tr data-kind="contract" data-state="current" data-domain="tts-readiness-without-synthesis">
           <th scope="row">
             <a href="./tts-readiness-without-synthesis-2026-10-25.html"
@@ -400,9 +1270,27 @@
               <code>tts-readiness-without-synthesis</code></small
             >
           </td>
+          <td>反映候補。GET /healthで確認し、health-checkと表示。二重再生との因果関係は未確定。</td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="eumenes-voice-readiness-investigation"
+        >
+          <th scope="row">
+            <a href="./eumenes-voice-readiness-investigation-2026-10-25.html"
+              >Eumenes音声接続の容量待ち・期限・Provider別進捗</a
+            >
+          </th>
           <td>
-            本番反映済み。GET /healthで確認し、health-checkと表示。23:10
-            JSTに日本語・英語の接続を合成なしで検証。二重再生との因果関係は未確定。
+            配備済み実装・journalによる調査と未配備の期限・観測修正。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>eumenes-voice-readiness-investigation</code></small
+            >
+          </td>
+          <td>
+            2026-10-25。21:22はLLMの4接続枠不足。20時台の全遅延帰属と実接続受入れは未確定・未実施。配備承認待ち。
           </td>
         </tr>
         <tr
@@ -423,189 +1311,271 @@
             >
           </td>
           <td>
-            本番反映・4条件の実接続を確認済み。POST/GET応答形を維持。EumenesのProvider別待機・claimが必要。
+            ローカル実装。POST/GET応答形を維持。EumenesのProvider別待機・claimが必要。本番反映・実接続速度検証は承認後。
           </td>
         </tr>
-
+        <tr data-kind="evidence" data-state="current" data-domain="wevisone-eumenes-lifecycle">
+          <th scope="row">
+            <a href="./wevisone-eumenes-lifecycle-investigation-2026-10-25.html"
+              >Eumenes視覚解析の停止観測・取消直後の再取得</a
+            >
+          </th>
+          <td>
+            公開state
+            APIと権限、20:21〜20:29の時系列、停止中の旧世代再利用の再現と修正、claim条件。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>wevisone-eumenes-lifecycle</code></small
+            >
+          </td>
+          <td>2026-10-25調査・修正検証</td>
+        </tr>
+        <tr data-kind="plan" data-state="current" data-domain="eumenes-wevisone-integration">
+          <th scope="row">
+            <a href="./eumenes-wevisone-integration-prompt-2026-10-25.html"
+              >Eumenes向けWeVisOne利用プロンプト</a
+            >
+          </th>
+          <td>
+            新設の推論API、接続・資格・画像・応答・寿命と利用側受入条件。<small
+              >分類: <code>plan</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>eumenes-wevisone-integration</code></small
+            >
+          </td>
+          <td>利用側の実装担当向け。Eumenes側は未実装・未検証。</td>
+        </tr>
+        <tr data-kind="decision" data-state="current" data-domain="wevisone-on-demand">
+          <th scope="row">
+            <a href="./wevisone-vl-on-demand-deployment-2026-10-25.html"
+              >WeVisOne オンデマンド配備</a
+            >
+          </th>
+          <td>
+            BF16専用Provider、実画像の起動・推論・解放・再起動と処理時間。<small
+              >分類: <code>decision</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>wevisone-on-demand</code></small
+            >
+          </td>
+          <td>2026-10-25</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="wevisone-semantic-trial">
+          <th scope="row">
+            <a href="./wevisone-vl-semantic-trial-2026-10-25.html">WeVisOne 意味理解・性能試験</a>
+          </th>
+          <td>
+            生成画像を使った関係・行動・色の検索、OCRとマスクの実測。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>wevisone-semantic-trial</code></small
+            >
+          </td>
+          <td>2026-10-25</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="wevisone-investigation">
+          <th scope="row">
+            <a href="./wevisone-vl-investigation-2026-10-25.html">WeVisOne 調査・モデル取得</a>
+          </th>
+          <td>
+            公式ソースと全重みの固定版、検証した取得記録。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>wevisone-investigation</code></small
+            >
+          </td>
+          <td>2026-10-25</td>
+        </tr>
         <tr
           data-kind="evidence"
           data-state="current"
-          data-domain="eumenes-voice-readiness-investigation"
+          data-domain="chat-integrity-cache-stream-20261024"
         >
           <th scope="row">
-            <a href="./eumenes-voice-readiness-investigation-2026-10-25.html"
-              >Eumenes音声接続の容量待ち・期限・Provider別進捗</a
+            <a href="./chat-integrity-cache-stream-investigation-2026-10-24.html"
+              >後方system欠落・補助cache・SSE終端・旧接続410</a
             >
           </th>
           <td>
-            配備済み実装・journalによる調査と未配備の期限・観測修正。<small
+            合成5配置と約14k
+            tokenの隔離E2E、template修正と欠落拒否、空の正常stream終了の修正。<small
               >分類: <code>evidence</code> · 状態:
               <code>current</code> · 正本領域:
-              <code>eumenes-voice-readiness-investigation</code></small
+              <code>chat-integrity-cache-stream-20261024</code></small
             >
           </td>
-          <td>
-            2026-10-25。本番反映済み。4条件の実接続を検証。20時台の全遅延帰属は未確定。標準canaryの固定文検査は未合格。
-          </td>
+          <td>2026-10-24隔離候補で合格。本番未配備。提示された失敗1件の原因は未確定。</td>
         </tr>
-
-        <tr
-          data-kind="evidence"
-          data-state="current"
-          data-domain="docling-desk-candidate-activation"
-        >
+        <tr data-kind="decision" data-state="current" data-domain="prompt-cache-retention">
           <th scope="row">
-            <a href="./docling-desk-candidate-activation-2026-10-25.html"
-              >Docling Desk修正候補の切替・実環境受入</a
+            <a href="./prompt-cache-retention-design-2026-10-23.html"
+              >会話キャッシュ保持：OpenAI互換キー・256k×4・実モデルE2E</a
             >
           </th>
           <td>
-            配備定義の整合、実ブラウザ取得hash、認証・文書状態、gateway連動再起動の逸脱と影響確認。<small
+            4件の補助要求後のcold再現、既存checkpoint退避の評価、scope・TTL・予算・検証契約。<small
+              >分類: <code>decision</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>prompt-cache-retention</code></small
+            >
+          </td>
+          <td>2026-10-24本番反映・実Connection E2E合格。中継header認証も修正。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="strix-prompt-cache">
+          <th scope="row">
+            <a href="./prompt-cache-remediation-2026-10-22.html"
+              >STRIX ProviderのKV prefix再利用：原因・修正・実機検証</a
+            >
+          </th>
+          <td>
+            起動引数、recurrent
+            rollbackの境界修正、本番v4反映、実Connectionの受入れと音声併行の実測。<small
               >分類: <code>evidence</code> · 状態:
               <code>current</code> · 正本領域:
-              <code>docling-desk-candidate-activation</code></small
+              <code>strix-prompt-cache</code></small
             >
           </td>
           <td>
-            2026-10-25。候補反映とready確認済み。OCR・物体認識gateway連動再起動あり。Eumenes入口と保存版解説の受入は未実施。
+            2026-10-22本番反映済み。主1＋補助3のprefix再利用を確認。追加メモリと音声遅延差も記録。
           </td>
         </tr>
-        <tr data-kind="evidence" data-state="current" data-domain="wevisone-vl-semantic-trial">
+        <tr data-kind="contract" data-state="current" data-domain="compute-api">
           <th scope="row">
-            <a href="./wevisone-vl-semantic-trial-2026-10-25.html"
-              >WeVisOne実機試験：画像の意味・対象指定・後処理時間</a
+            <a href="./eumenes-cpu-compute-api-2026-10-20.html"
+              >Eumenes向けCPU計算API v1：実装契約と検証状況</a
             >
           </th>
           <td>
-            生成画像・色入替の25条件、33回のGPU推論、BF16マスク、OCR脱落、前処理・生成・描画・保存の内訳。<small
+            CPU専用ドメイン、HTTP 6操作、Eumenes client、Dockerなしの実行制限、取消・保持。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>compute-api</code></small
+            >
+          </td>
+          <td>
+            2026-10-21本番配備・有効化・実HTTP検証済み。既存122操作を維持して計算6操作を追加。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="ltx-video-2b-local-trial">
+          <th scope="row">
+            <a href="./ltx-video-2b-local-trial-2026-10-20.html"
+              >LTX-Video 2B distilled：20秒・250フレーム以内の実機試験</a
+            >
+          </th>
+          <td>
+            専用runtime、静と動の4シナリオ、可変FPS、資源・画質・生成結果の記録。<small
               >分類: <code>evidence</code> · 状態:
               <code>current</code> · 正本領域:
-              <code>wevisone-vl-semantic-trial</code></small
+              <code>ltx-video-2b-local-trial</code></small
             >
           </td>
           <td>
-            2026-10-25。意味による位置特定を確認。専用OCR・YOLOの全面置換は保留。結果viewer・JSON・CSV保存済み。
+            2026-10-20試験完了・不採用。4本とも利用者の品質要求に届かず、参考動画用途とProvider化を見送り。実測・生成物は比較資料として保持。
           </td>
         </tr>
-        <tr data-kind="research" data-state="current" data-domain="wevisone-vl-investigation">
+        <tr data-kind="research" data-state="current" data-domain="video-generation-local-node">
           <th scope="row">
-            <a href="./wevisone-vl-investigation-2026-10-25.html"
-              >WeVisOne-VL-4B：YOLO・OCR代替候補の調査と公式モデル取得</a
+            <a href="./video-generation-local-node-research-2026-10-20.html"
+              >Radeon 8060S搭載PCでの動画生成モデル適用調査</a
             >
           </th>
           <td>
-            公式source・ROCm互換性・既存YOLO26n／PP-OCRv6との差、19.37GB取得とhash検証、次段階の実証計画。
-            <small
+            実機資源、LTX・Wan・Hunyuanの比較と試験案。後続の利用者評価を反映しLTX-Video
+            2Bは不採用。<small
               >分類: <code>research</code> · 状態:
               <code>current</code> · 正本領域:
-              <code>wevisone-vl-investigation</code></small
+              <code>video-generation-local-node</code></small
             >
           </td>
-          <td>2026-10-25。4B全11ファイル取得済み。GPU推論・Preview・採用判断は未実施。</td>
+          <td>
+            2026-10-20。調査後の2B実機試験は別記録。2B不採用、他候補は採否未定。Provider登録なし。
+          </td>
         </tr>
-        <tr
-          data-kind="evidence"
-          data-state="current"
-          data-domain="lfm25-asr-vs-granite-long-evaluation"
-        >
+        <tr data-kind="plan" data-state="proposed" data-domain="eumenes-python-compute-service">
           <th scope="row">
-            <a href="./lfm25-asr-vs-granite-long-evaluation-2026-10-25.html"
-              >LFM ASRと現行Granite：200文字長文の精度・速度・補正傾向比較</a
+            <a href="./eumenes-python-compute-service-design-2026-10-20.html"
+              >Eumenes向けPython計算サービス：HTTP API・MCP・資源調停の設計案</a
             >
           </th>
           <td>
-            12原稿・通常16音声、雑音・早口8音声、無発話3音声。同一区間と全文入力、文字誤り率、補正傾向、無音対策を実測。
-            <small
-              >分類: <code>evidence</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>lfm25-asr-vs-granite-long-evaluation</code></small
+            非同期Job API、MCP adapter、隔離runner、推論優先の調停と段階導入。<small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>eumenes-python-compute-service</code></small
             >
           </td>
-          <td>
-            2026-10-25。利用者判断でGranite維持、LFMのASRは不採用と確定。精度・中央値速度で優位なし。本番切替なし。
-          </td>
+          <td>2026-10-20設計提案。実装・配備前。実機受入1〜9は未実施。</td>
         </tr>
-        <tr data-kind="evidence" data-state="current" data-domain="lfm25-audio-jp-local-evaluation">
+        <tr data-kind="contract" data-state="current" data-domain="audio-provider-routing">
           <th scope="row">
-            <a href="./lfm25-audio-jp-local-evaluation-2026-10-25.html"
-              >LFM2.5-Audio-1.5B-JPのCPUホスティングとSystem Context・MCP調査</a
+            <a href="./audio-provider-routing-2026-10-20.html"
+              >音楽・ボーカル・効果音のProvider振り分け</a
             >
           </th>
           <td>
-            Ryzen AI MAX+
-            395上のQ8_0音声認識・読み上げ・音声対話、前提差し替え、模擬ツールJSON試験と再試用手順。
-            <small
-              >分類: <code>evidence</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>lfm25-audio-jp-local-evaluation</code></small
-            >
-          </td>
-          <td>
-            2026-10-25利用者試用後、音声対話は不採用。ASR・TTSの精度は利用者評価で悪くない。
-            長文比較後、ASR単独も不採用と確定。試用serverは停止済み、本番ASRはGraniteを維持。
-          </td>
-        </tr>
-        <tr data-kind="contract" data-state="current" data-domain="image-artifact-import-api">
-          <th scope="row">
-            <a href="./image-artifact-import-api-2026-10-18.html"
-              >画像artifact取り込みAPI：Eumenes向け契約と検証状況</a
-            >
-          </th>
-          <td>
-            静止WebP専用受付、完全デコード、非再圧縮保存、UUID永続照会、再送・削除契約。<small
+            Stable Music、ACE-Step Normal、Stable SFXの要求別選択と共通API。<small
               >分類: <code>contract</code> · 状態:
               <code>current</code> · 正本領域:
-              <code>image-artifact-import-api</code></small
+              <code>audio-provider-routing</code></small
             >
           </td>
           <td>
-            本番111af3557904へ反映済み。2026-10-19に実HTTP再検証済み。既存3D連携を維持。Eumenes端末実接続は未検証。
+            実機で3系統の共通API生成・保存・停止を検証。本番656338da8cb9へ反映し、公開APIで3系統の生成・保存・停止を確認。SAAA
+            UIの変更は対象外。
           </td>
-        </tr>
-        <tr data-kind="contract" data-state="current" data-domain="spatial-monitoring-api-contract">
-          <th scope="row">
-            <a href="./eumenes-spatial-monitoring-api-handoff-2026-10-18.html"
-              >LARM Spatial監視API v1：確定仕様と引き渡し</a
-            >
-          </th>
-          <td>
-            読み取り専用snapshot/events、既存API
-            Bearer、計測品質、10分履歴、未対応と検証範囲。<small
-              >分類: <code>contract</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>spatial-monitoring-api-contract</code></small
-            >
-          </td>
-          <td>source実装済み。本番配備とEumenes接続は未実施。再起動を伴う配備は利用者の許可後。</td>
         </tr>
         <tr
           data-kind="research"
-          data-state="current"
-          data-domain="llama-cpp-upgrade-compatibility"
-          data-audit="point-in-time"
-          data-observed-on="2026-10-18"
-          data-target-revision="ecc36bf"
+          data-state="implemented"
+          data-domain="music-sfx-model-comparison-20261020"
         >
           <th scope="row">
-            <a href="./llama-cpp-upgrade-compatibility-2026-10-18.html"
-              >llama.cpp更新評価とLARM互換性確認</a
+            <a href="./music-sfx-model-comparison-2026-10-20.html"
+              >ACE-Step XLとStable Audio 3の楽曲・効果音比較試験</a
             >
           </th>
           <td>
-            v0.7.0とb11718、標準版と独自量子化・入力計数拡張の区別、隔離CPU実機試験と段階更新案。<small
+            実機生成、試聴、起動・生成時間とメモリの比較。<small
               >分類: <code>research</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>llama-cpp-upgrade-compatibility</code></small
+              <code>implemented</code> · 正本領域:
+              <code>music-sfx-model-comparison-20261020</code></small
             >
           </td>
           <td>
-            一括置換不可、標準モデルは条件付き更新候補。<small data-audit-summary="true"
-              >観測日2026-10-18、LARM対象revision
-              ecc36bf。独自型と計数、廃止引数、AMD/Vulkan修正が必要。GPU・長文・MTPの候補実機試験は未実施。</small
-            >
+            2026-10-20実機試験完了。効果音用はStable Audio
+            Music・SFX採用、Normalはボーカル用に維持、XLは不採用。公開APIの振り分けは別契約文書に記録。
           </td>
         </tr>
-        <tr data-kind="plan" data-state="proposed" data-domain="mesh-generation-api-storage">
+        <tr data-kind="contract" data-state="current" data-domain="image-artifact-import">
+          <th scope="row">
+            <a href="./image-artifact-import-api-2026-10-18.html">画像専用の取込APIとEumenes連携</a>
+          </th>
+          <td>
+            multipart取込・永続receipt・WebP圧縮保持・既存画像IDと3D入力。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>image-artifact-import</code></small
+            >
+          </td>
+          <td>2026-10-18。2000px・16 MiB入力、7日照会、削除後の二重保存防止。</td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="mesh-generation-api">
+          <th scope="row">
+            <a href="./mesh-generation-api-2026-10-18.html">3D生成・ライブラリAPIとEumenes連携</a>
+          </th>
+          <td>
+            生成・検索・編集・削除、通常catalogのservices、モデル発見、保存、SDK、worker調停と配備。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>mesh-generation-api</code></small
+            >
+          </td>
+          <td>
+            2026-10-18。API・SDK・保存管理を実装。画像IDとQwen
+            promptの実機生成・HTML表示・削除を確認。899件成功。通常catalogのモデル・URL発見、正式APIへの配備・再起動復元・実処理取消まで確認済み。
+          </td>
+        </tr>
+        <tr data-kind="plan" data-state="implemented" data-domain="mesh-generation-api-storage">
           <th scope="row">
             <a href="./mesh-generation-api-and-storage-plan-2026-10-18.html"
               >3D生成の正式採用：生成・ライブラリAPIと保存先の実装計画</a
@@ -615,28 +1585,12 @@
             非同期生成、一覧・検索・削除・HTML表示、画像・楽曲と同じドライブへの保存、Eumenes連携と受入試験。
             <small
               >分類: <code>plan</code> · 状態:
-              <code>proposed</code> · 正本領域:
+              <code>implemented</code> · 正本領域:
               <code>mesh-generation-api-storage</code></small
             >
           </td>
-          <td>2026-10-18。採用指示を受けた計画。API実装・設定変更・データ移動・配備は未実施。</td>
-        </tr>
-        <tr data-kind="plan" data-state="implemented" data-domain="spatial-monitoring-api">
-          <th scope="row">
-            <a href="./eumenes-spatial-monitoring-api-plan-2026-10-18.html"
-              >Eumenes Spatial向け読み取り専用監視API</a
-            >
-          </th>
           <td>
-            既存API・計測・実行記録の調査、専用認証、値ごとの鮮度、10分イベント履歴、実装と検証の範囲。
-            <small
-              >分類: <code>plan</code> · 状態:
-              <code>implemented</code> · 正本領域:
-              <code>spatial-monitoring-api</code></small
-            >
-          </td>
-          <td>
-            2026-10-18。合意後にsource実装。確定仕様と検証範囲は別の引き渡し仕様へ記録。本番配備・Eumenes接続は未実施。
+            2026-10-18。計画に基づくAPI・保存管理を実装して本番反映済み。現在の結果は確定仕様へ記録。
           </td>
         </tr>
         <tr
@@ -721,127 +1675,6 @@
             267bfccを配備し、LLM・ASR・TTSの実APIで双方向gzipを検証。eumenes本体への適用は別途。
           </td>
         </tr>
-        <tr data-kind="decision" data-state="current" data-domain="visual-analysis-routing">
-          <th scope="row">
-            <a href="./visual-analysis-routing-proposal-2026-10-18.html"
-              >画像認識基盤のコンセプトとドメイン・ツールチェーン構成</a
-            >
-          </th>
-          <td>
-            OCR等の独立契約、用途別ツールチェーン、実行環境の分割基準と共通基盤の役割。
-            <small
-              >分類: <code>decision</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>visual-analysis-routing</code></small
-            >
-          </td>
-          <td>
-            2026-10-18。全体テーマ、独立契約、用途別連携と段階的実証の方針を整理。候補モデルの採否・接続・配備は実証後に判断。
-          </td>
-        </tr>
-        <tr
-          data-kind="evidence"
-          data-state="current"
-          data-domain="visual-recognition-cpu-validation"
-        >
-          <th scope="row">
-            <a href="./visual-recognition-model-validation-results-2026-10-18.html"
-              >画像認識モデルの取得・環境構築とCPU単体実証</a
-            >
-          </th>
-          <td>
-            固定snapshotの照合、専用環境、11資料の初回評価、処理時間・メモリ、失敗例と再実行手順。
-            <small
-              >分類: <code>evidence</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>visual-recognition-cpu-validation</code></small
-            >
-          </td>
-          <td>
-            2026-10-18。4 snapshotを取得。既存基準とFlorence-2・表・Granite
-            Docling・D1をCPU評価。本番接続・配備は未実施。
-          </td>
-        </tr>
-        <tr
-          data-kind="evidence"
-          data-state="current"
-          data-domain="visual-recognition-toolchain-validation"
-        >
-          <th scope="row">
-            <a href="./visual-recognition-toolchain-validation-2026-10-18.html"
-              >画像認識ツールチェーンのテスト基盤拡張と活用判定</a
-            >
-          </th>
-          <td>
-            画像のみのローカル実行口、構造照合、Excel出力、35要求ケース、採点と用途別の活用範囲。
-            <small
-              >分類: <code>evidence</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>visual-recognition-toolchain-validation</code></small
-            >
-          </td>
-          <td>
-            2026-10-18。単純表6/6ケースを復元。自動説明は未達例を保持し、写真指定・OCR単独の利用も確認。本番接続は未実施。
-          </td>
-        </tr>
-        <tr data-kind="plan" data-state="current" data-domain="visual-recognition-validation">
-          <th scope="row">
-            <a href="./visual-recognition-validation-plan-2026-10-18.html"
-              >画像認識基盤の段階的実証計画</a
-            >
-          </th>
-          <td>
-            既存基準、Florence-2、表、式・文書、D1、複合処理の逐次実証。入力、採点、性能、採否と証拠記録。
-            <small
-              >分類: <code>plan</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>visual-recognition-validation</code></small
-            >
-          </td>
-          <td>
-            2026-10-18。P0〜P4の初回CPU単体実証を実施。実際の利用資料、複合処理と運用の受入は継続する。
-          </td>
-        </tr>
-        <tr
-          data-kind="research"
-          data-state="proposed"
-          data-domain="table-transformer-ocr-assessment"
-        >
-          <th scope="row">
-            <a href="./table-transformer-ocr-assessment-2026-10-18.html"
-              >Table TransformerのOCR表構造認識適性</a
-            >
-          </th>
-          <td>
-            RapidOCRとの統合、Granite Doclingとの役割分担、出力形式と評価条件。
-            <small
-              >分類: <code>research</code> · 状態:
-              <code>proposed</code> · 正本領域:
-              <code>table-transformer-ocr-assessment</code></small
-            >
-          </td>
-          <td>
-            2026-10-18。取得前の事前評価。後続CPU実証で単純表の復元と結合セルの見落としを確認。本番配備は未実施。
-          </td>
-        </tr>
-        <tr data-kind="research" data-state="proposed" data-domain="granite-docling-ocr-assessment">
-          <th scope="row">
-            <a href="./granite-docling-ocr-assessment-2026-10-18.html"
-              >Granite Docling 258MのOCR補助適性</a
-            >
-          </th>
-          <td>
-            日本語の実験対応、既存OCRとの役割分担、文書解析経路の追加案と評価条件。
-            <small
-              >分類: <code>research</code> · 状態:
-              <code>proposed</code> · 正本領域:
-              <code>granite-docling-ocr-assessment</code></small
-            >
-          </td>
-          <td>
-            2026-10-18。取得前の事前評価。後続CPU実証で文書・数式の動作と転記誤りを確認。本番配備は未実施。
-          </td>
-        </tr>
         <tr data-kind="contract" data-state="current" data-domain="ocr-gateway-lan-ingress">
           <th scope="row">
             <a href="./ocr-gateway-lan-ingress-2026-10-17.html">Eumenes向けOCR gatewayのLAN入口</a>
@@ -878,6 +1711,21 @@
           <td>
             2026-10-16。実装計画書1.1。W0を記録しW1を実装。共通release
             gate・High解消・coverage補完のrepository受入完了。W2〜W7と実機校正は未着手。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="d1-general-decision-training">
+          <th scope="row">
+            <a href="./d1-general-decision-and-training-2026-10-20.html"
+              >d1 汎用判断・学習と常駐 head</a
+            >
+          </th>
+          <td>単一推論API、出力headの非同期学習・管理、常駐メモリ設計、日英と遅延の実測</td>
+          <td>
+            実装・隔離canary検証済み。本番反映は未実施。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>d1-general-decision-training</code></small
+            >
           </td>
         </tr>
         <tr data-kind="contract" data-state="current" data-domain="d1-game-decision-provider">
@@ -1121,6 +1969,174 @@
         <tr
           data-kind="evidence"
           data-state="current"
+          data-domain="supertonic3-japanese-cpu-samples"
+        >
+          <th scope="row">
+            <a href="./supertonic3-japanese-cpu-samples-2026-11-01.html"
+              >Supertonic 3の日本語CPU音声サンプル実測</a
+            >
+          </th>
+          <td>
+            公式FP32モデルをCPU
+            4スレッドで実行し、4話者・朗読・数字読み・表情タグ・5ステップ・長文の10本を生成。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>supertonic3-japanese-cpu-samples</code></small
+            >
+          </td>
+          <td>
+            2026-11-01 JST。会話文RTF 0.075〜0.092、累積peak RSS 687.1
+            MiB。音声は外部保存。聴覚品質とProvider採用は未判定。
+          </td>
+        </tr>
+        <tr data-kind="decision" data-state="current" data-domain="japanese-primary-tts">
+          <th scope="row">
+            <a href="./voicevox-primary-tts-2026-11-15.html"
+              >日本語TTSのプライマリをVOICEVOXへ切替</a
+            >
+          </th>
+          <td>
+            標準と複合Profileの日本語tts、常駐方針、再接続と実合成の検証。<small
+              >分類: <code>decision</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>japanese-primary-tts</code></small
+            >
+          </td>
+          <td>
+            2026-11-15。VOICEVOXを標準・常駐、Audio8を明示選択・オンデマンドへ変更。英語と表現TTSは維持。
+          </td>
+        </tr>
+        <tr
+          data-kind="plan"
+          data-state="proposed"
+          data-domain="audio8-voicevox-compatible-provider"
+        >
+          <th scope="row">
+            <a href="./audio8-voicevox-compatible-provider-plan-2026-11-01.html"
+              >Audio8／VOICEVOXの共通APIと即時復帰設計</a
+            >
+          </th>
+          <td>
+            一時起動で比較するTTS
+            Provider、共通WAV／PCM契約、話者・調整機能の差、Connection単位の切替を定義する。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>audio8-voicevox-compatible-provider</code></small
+            >
+          </td>
+          <td>
+            2026-11-01
+            JST。承認済み声を標準日本語TTSへ配備。実APIのPCM一致とVOICEVOX停止を確認。consumerは再接続して試用する。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="audio8-feminine-voice">
+          <th scope="row">
+            <a href="./audio8-feminine-voice-2026-11-07.html"
+              >Audio8の追加女性声とeumenesの声選択</a
+            >
+          </th>
+          <td>
+            同じ会話Profileで選べる女性voice、参照bankの検証、presentationを定義する。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>audio8-feminine-voice</code></small
+            >
+          </td>
+          <td>
+            2026-11-07
+            JST。Cの1.35倍速を配備。実Connectionの女性WAV／PCM、旧声の一致とeumenesの一覧契約を検証。利用環境の画面操作は未確認。
+          </td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="tts-conversation-latency-recheck"
+        >
+          <th scope="row">
+            <a href="./tts-conversation-latency-recheck-2026-11-15.html"
+              >会話用TTSの遅延再調査と同文比較</a
+            >
+          </th>
+          <td>
+            実要求の経路、11月12日との同文比較、VOICEVOXの単体比較。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>tts-conversation-latency-recheck</code></small
+            >
+          </td>
+          <td>
+            2026-11-15。Audio8の大幅劣化は同文で再現せず、28文字4.512秒・63文字9.308秒。
+            LLM併走で28文字が4.505秒から6.050秒へ増加。Ruri常駐廃止と明示選択化を759be202へ反映し、通常会話で停止維持を確認。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="audio8-tts-speed-options">
+          <th scope="row">
+            <a href="./audio8-tts-speed-options-2026-11-12.html"
+              >Audio8 TTSの追加高速化候補とVOICEVOXへの復帰判断</a
+            >
+          </th>
+          <td>
+            公式の追加最適化とAMD環境の適用条件を照合し、現在の声を維持する候補と復帰判断を整理する。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>audio8-tts-speed-options</code></small
+            >
+          </td>
+          <td>
+            2026-11-12 JST。AMD
+            Attentionの設定だけを検証・反映。Warm時の大幅な短縮は確認できず、出力射影削減は利用者の指示で不採用。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="audio8-tts-latency">
+          <th scope="row">
+            <a href="./audio8-tts-latency-investigation-2026-11-07.html"
+              >Audio8日本語TTSの生成遅延と高速化余地の実機調査</a
+            >
+          </th>
+          <td>
+            Profileから実Providerを追い、HTTPと段階別時間、同一モデルでの事前計算・GPU
+            graph・候補削減・compileを比較する。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>audio8-tts-latency</code></small
+            >
+          </td>
+          <td>
+            2026-11-07
+            JST。カスタム声の同文試聴後に高速版を本番反映。28文字約4.5秒・63文字約9.1秒と、試聴済みWAVの一致を実Connectionで検証。
+          </td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="audio8-realistic-japanese-prosody"
+        >
+          <th scope="row">
+            <a href="./audio8-realistic-japanese-prosody-2026-11-01.html"
+              >Audio8 Realisticの日本語抑揚とKittenTTS比較</a
+            >
+          </th>
+          <td>
+            Audio8の日本語6本・英語2本と、KittenTTS Rosie／Hugoの同文英語を実機生成。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>audio8-realistic-japanese-prosody</code></small
+            >
+          </td>
+          <td>
+            2026-11-01
+            JST。モデル・音声は外部保存。句読点・感情語による表現と読みを検証。Provider採用判断は未実施。
+          </td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
           data-domain="kittentts-nano-rosie-hugo-evaluation"
         >
           <th scope="row">
@@ -1223,69 +2239,6 @@
           <td>
             2026-10-12
             JST測定完了。Qwen全5版・Kokoro・Fish・VOICEVOX、12構成273件と読み検証。モデル・生成音声はrepository外。
-          </td>
-        </tr>
-        <tr data-kind="evidence" data-state="current" data-domain="lfm3-omni-evaluation">
-          <th scope="row">
-            <a href="./lfm3-omni-evaluation-2026-10-28.html">LFM3-Omni-2Bの音声・画像評価</a>
-          </th>
-          <td>
-            日本語ASR、画像、音声と画像の同時入力の探索的実測。<small
-              >分類: <code>evidence</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>lfm3-omni-evaluation</code></small
-            >
-          </td>
-          <td>2026-10-28実測。既存Providerを停止せず比較。</td>
-        </tr>
-        <tr data-kind="evidence" data-state="current" data-domain="lfm3-vl-evaluation">
-          <th scope="row">
-            <a href="./lfm3-vl-evaluation-2026-10-28.html">LFM3-VL-2Bのlocal-node試験</a>
-          </th>
-          <td>
-            静止画、複数画像、速度と分離バックエンドの試験記録。<small
-              >分類: <code>evidence</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>lfm3-vl-evaluation</code></small
-            >
-          </td>
-          <td>2026-10-28の探索的実測。</td>
-        </tr>
-        <tr data-kind="research" data-state="current" data-domain="lfm3-candidate-review">
-          <th scope="row">
-            <a href="./lfm3-candidate-review-2026-10-28.html">LFM3モデル候補の調査</a>
-          </th>
-          <td>
-            文章、判断、音声、画像モデルの候補とlocal-nodeでの検証課題。<small
-              >分類: <code>research</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>lfm3-candidate-review</code></small
-            >
-          </td>
-          <td>2026-10-28公開情報調査。実機評価は未実施。</td>
-        </tr>
-        <tr
-          data-kind="evidence"
-          data-state="current"
-          data-domain="granite-speech-5-evaluation"
-          data-audit="point-in-time"
-          data-observed-on="2026-10-27"
-          data-target-revision="1dd23f46f6d4e6eae2531982ba2e33220086dd97"
-        >
-          <th scope="row">
-            <a href="./granite-speech-5-evaluation-2026-10-27.html">Granite Speech 5.0の実機評価</a>
-          </th>
-          <td>
-            多言語470MのCPU実行と日本語合成音声の初期評価。<small
-              >分類: <code>evidence</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>granite-speech-5-evaluation</code></small
-            >
-          </td>
-          <td>
-            24音声で処理成功。実音声と同時負荷は未評価。<small data-audit-summary="true"
-              >時点監査: 2026-10-27、対象revision 1dd23f46f6d4e6eae2531982ba2e33220086dd97。</small
-            >
           </td>
         </tr>
         <tr
@@ -1575,40 +2528,6 @@
             署名付きrelease・本番unit反映済み。確保・claimの説明とURL、要求時起動・生成後停止・画像取得を実APIで確認。
           </td>
         </tr>
-        <tr data-kind="plan" data-state="proposed" data-domain="eumenes-docling-integration">
-          <th scope="row">
-            <a href="./eumenes-docling-integration-prompt-2026-10-25.html"
-              >Eumenes向けDocling Desk連携プロンプト</a
-            >
-          </th>
-          <td>
-            接続先、Bearerと一回限りログイン、起動・停止、文書API、prefix中継の制約と受入条件。<small
-              >分類: <code>plan</code> · 状態:
-              <code>proposed</code> · 正本領域:
-              <code>eumenes-docling-integration</code></small
-            >
-          </td>
-          <td>
-            2026-10-25。配備設定とsourceを照合した引き渡し文。Eumenes実装・送信・共有OCRへの切替は未実施。
-          </td>
-        </tr>
-        <tr data-kind="plan" data-state="implemented" data-domain="docling-desk-on-demand-hosting">
-          <th scope="row">
-            <a href="./docling-desk-on-demand-hosting-2026-10-24.html"
-              >Docling Deskのホストプロセス配備とオンデマンド起動</a
-            >
-          </th>
-          <td>
-            固定release、専用UID、要求時起動と処理中の停止抑止、登録手順と検証範囲。<small
-              >分類: <code>plan</code> · 状態:
-              <code>implemented</code> · 正本領域:
-              <code>docling-desk-on-demand-hosting</code></small
-            >
-          </td>
-          <td>
-            2026-10-24。本番配備済み。要求時起動、Word・OCR変換、自動停止、再起動後の文書・ログイン保持を実機確認。
-          </td>
-        </tr>
         <tr
           data-kind="plan"
           data-state="proposed"
@@ -1760,49 +2679,6 @@
                 >2026-10-16、revision f3e50e2148df5212bec5cfcd871a6c17014d9799の記録を確認。</small
               >
             </p>
-          </td>
-        </tr>
-        <tr
-          data-kind="evidence"
-          data-state="current"
-          data-domain="ruri-attitude-expanded-v2-training"
-        >
-          <th scope="row">
-            <a href="./ruri-attitude-expanded-v2-training-2026-10-24.html"
-              >Ruri発話態度15種v2の学習・校正・評価結果</a
-            >
-          </th>
-          <td>
-            修正版1,500件の分割、固定INT8
-            Encoderのhead学習、校正、未使用評価、既存技術説明の回帰診断と保存先。
-            <small
-              >分類: <code>evidence</code> · 状態:
-              <code>current</code> · 正本領域:
-              <code>ruri-attitude-expanded-v2-training</code></small
-            >
-          </td>
-          <td>
-            2026-10-24 学習・校正・隔離API検証・別revision保存を完了。正解率74.7%、Macro F1
-            0.744。技術誤感情6/14件のため本番未切替。
-          </td>
-        </tr>
-        <tr data-kind="plan" data-state="proposed" data-domain="ruri-attitude-expanded-data-review">
-          <th scope="row">
-            <a href="./ruri-attitude-expanded-data-review-2026-10-24.html"
-              >Ruri発話態度の15種データ確認と拡張作業計画</a
-            >
-          </th>
-          <td>
-            添付1,500件の検査、現行6種との差、レビュー済みデータ到着前後の準備・学習・評価・利用側連携・切替作業。
-            <small
-              >分類: <code>plan</code> · 状態:
-              <code>proposed</code> · 正本領域:
-              <code>ruri-attitude-expanded-data-review</code></small
-            >
-          </td>
-          <td>
-            2026-10-24 先行準備を実装し、修正版v2を再確認・900/300/300へ分割。
-            後続依頼による15種v2学習の結果は別文書。本番適用は未実施。
           </td>
         </tr>
         <tr data-kind="plan" data-state="proposed" data-domain="eumenes-ruri-training-data-handoff">
@@ -2039,6 +2915,19 @@
           <td>
             2026-10-07、revision
             7f79874707ba359ced233ff6f355636fa7e20d5eの調査に基づく提案。新backendと実機受入は未実施。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="docling-files-api">
+          <th scope="row"><a href="./docling-files-api.html">Docling停止中の文書ファイルAPI</a></th>
+          <td>
+            WikiFilesと共有ロック、ETag条件付き保存、応答喪失時の照合、旧Wiki API集約。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>docling-files-api</code></small
+            >
+          </td>
+          <td>
+            2026-11-07、本番配備と停止中の保存受入に成功。通常起動時の索引同期も別枠で受入済み。Eumenes画面からの操作は未確認。
           </td>
         </tr>
         <tr
@@ -2330,6 +3219,34 @@
               >観測 2026-09-16 · target revision da0566cc94114efd610186d8d91d6ac356918603</small
             >
             <span data-successor-note="後継文書なし">後継文書なし</span>
+          </td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="historical"
+          data-domain="larm-capability-inventory"
+          data-successor="none"
+          data-audit="point-in-time"
+          data-observed-on="2026-11-03"
+          data-target-revision="bd5db2455d68671acbf46418713eaa0e95cfd7a7"
+        >
+          <th scope="row">
+            <a href="./larm-capability-inventory-2026-11-03.html"
+              >LARMの提供能力とオンデマンドサービス一覧</a
+            >
+          </th>
+          <td>
+            公開Profile、モデル、35 runtime、メディア・計算・Local
+            Serviceの横断棚卸とPage継続保守。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>historical</code> · 正本領域:
+              <code>larm-capability-inventory</code></small
+            >
+          </td>
+          <td>
+            26 Profile、17公開alias、Local Service 4件。<small data-audit-summary="true"
+              >観測 2026-11-03 · target revision bd5db2455d68671acbf46418713eaa0e95cfd7a7</small
+            ><span data-successor-note="後継文書なし">後継文書なし</span>
           </td>
         </tr>
         <tr data-kind="contract" data-state="current" data-domain="public-api">
@@ -3373,20 +4290,22 @@
         <tr
           data-kind="research"
           data-state="implemented"
-          data-domain="irodori-tts-evaluation"
+          data-domain="miyabi-tts-evaluation"
           data-audit="point-in-time"
           data-observed-on="2026-09-18"
           data-target-revision="a92d4ab8a3ad6a120b2b008a8a36013ec3a3195f"
         >
           <th scope="row">
-            <a href="./irodori-tts-evaluation.html">Irodori-TTS v4.1 Anime／MeanFlow 実機評価</a>
+            <a href="./miyabi-tts-evaluation.html"
+              >みやびの基盤候補の実機評価（Irodori-TTS v4.1 Anime／MeanFlow）</a
+            >
           </th>
           <td>
             TTS品質、レイテンシ、CPU・ROCm構成の実機評価
             <small
               >分類: <code>research</code> · 状態:
               <code>implemented</code> · 正本領域:
-              <code>irodori-tts-evaluation</code></small
+              <code>miyabi-tts-evaluation</code></small
             >
           </td>
           <td>
@@ -3394,6 +4313,25 @@
             <small data-audit-summary="true"
               >観測 2026-09-18 · target revision a92d4ab8a3ad6a120b2b008a8a36013ec3a3195f</small
             >
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="miyabi-v41-small-mf-research">
+          <th scope="row">
+            <a href="./miyabi-v41-small-mf-research-2026-12-05.html"
+              >みやびの基盤モデル調査（Irodori-TTS v4.1 Small MF）</a
+            >
+          </th>
+          <td>
+            MeanFlowの仕組み、公式評価、実行環境と過去のLARM実測の整理
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-v41-small-mf-research</code></small
+            >
+          </td>
+          <td>
+            2026-12-05の調査と試用。Bの声でTTS
+            APIを一時的に基盤モデルへ切り替え、公開APIの20連続生成を受入。応答中央値0.507秒。VOICEVOX復元も検証済み。
           </td>
         </tr>
         <tr
@@ -3938,6 +4876,562 @@
             分類: <code>evidence</code> · 状態:
             <code>current</code> · 正本領域:
             <code>media-on-demand-delivery</code>。2026-10-06の配備・検証結果。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="implemented" data-domain="visionpsy2-vlm-comparison">
+          <th scope="row">
+            <a href="./visionpsy2-vlm-comparison-2026-12-06.html"
+              >VisionPsy2と既存LFM3-VLの実機比較</a
+            >
+          </th>
+          <td>
+            固定sampleの認識・日本語画面読み取りとCPU/Vulkan測定
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>implemented</code> · 正本領域:
+              <code>visionpsy2-vlm-comparison</code></small
+            >
+          </td>
+          <td>2026-12-06の探索評価。取得と単体測定の記録。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="implemented" data-domain="mirage-poc-evaluation">
+          <th scope="row">
+            <a href="./mirage-poc-evaluation-2026-11-09.html">Mirage CPU PoCと既存VLM比較</a>
+          </th>
+          <td>
+            公式SDKの独立実装と実機の認識・Decision・遅延評価
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>implemented</code> · 正本領域:
+              <code>mirage-poc-evaluation</code></small
+            >
+          </td>
+          <td>2026-11-09の実測記録。本番統合前の探索評価。</td>
+        </tr>
+        <tr data-kind="plan" data-state="proposed" data-domain="ruri-tool-routing-data">
+          <th scope="row">
+            <a href="./ruri-tool-routing-data-plan-2026-10-29.html"
+              >LLM入力前のTool探索要否と追加データ方針</a
+            >
+          </th>
+          <td>
+            LLMの回答可能性に依存しないラベル基準と、Tool探索用二値headの追加学習案。<small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>ruri-tool-routing-data</code></small
+            >
+          </td>
+          <td>2026-10-29 判定目的を確認。新基準での再学習は未実施。</td>
+        </tr>
+        <tr data-kind="plan" data-state="current" data-domain="qwen38-fast-reasoning-none">
+          <th scope="row">
+            <a href="./qwen38-fast-reasoning-none-2026-10-29.html"
+              >Qwen3.8 FASTの非思考モード対応</a
+            >
+          </th>
+          <td>
+            公式仕様・取得済みテンプレートの非思考対応、noneのopt-in変換、FAST用の配備構成。<small
+              >分類: <code>plan</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>qwen38-fast-reasoning-none</code></small
+            >
+          </td>
+          <td>
+            2026-10-29。署名付きreleaseを反映しAPI再起動済み。FASTのnoneでHTTP
+            200・本文OK・思考出力0文字を確認。
+          </td>
+        </tr>
+        <tr data-kind="plan" data-state="current" data-domain="qwen38-strix-switch-readiness">
+          <th scope="row">
+            <a href="./qwen38-strix-switch-readiness-2026-10-29.html"
+              >Qwen3.8 STRIX MTPの切替準備</a
+            >
+          </th>
+          <td>
+            MTP・32K×4並列・会話KV保持と、既存APIの一時切替・FASTへの復旧。<small
+              >分類: <code>plan</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>qwen38-strix-switch-readiness</code></small
+            >
+          </td>
+          <td>2026-10-29。切替待ち。利用者のベンチマークを優先し、起動・推論検証は省略。</td>
+        </tr>
+        <tr data-kind="plan" data-state="current" data-domain="qwen38-rocmfp4-host-preparation">
+          <th scope="row">
+            <a href="./qwen38-rocmfp4-host-preparation-2026-10-28.html"
+              >Qwen3.8 ROCmFP4 FAST・STRIX 会話Providerのホスト準備</a
+            >
+          </th>
+          <td>
+            専用Vulkanエンジン、明示Profile、32K×4枠、LFM共通の会話KV保持・復元とReasoning API。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>qwen38-rocmfp4-host-preparation</code></small
+            >
+          </td>
+          <td>
+            2026-10-29。初期target-only保持を両方で確認済み。FAST MTPは一時APIへ適用済み、STRIX
+            MTPは推論確認を省略して切替待ち。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="qwen38-strix-generation-speed">
+          <th scope="row">
+            <a href="./qwen38-27b-strix-speed-research-2026-10-28.html"
+              >Qwen3.8 27B Dense派生モデルのStrix Halo生成速度調査</a
+            >
+          </th>
+          <td>
+            このPCの過去実測とDFlash2・ROCmFP4・GSQ-RCOの公開測定を照合する。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>qwen38-strix-generation-speed</code></small
+            >
+          </td>
+          <td>2026-10-28。UD-Q4_K_XL＋Gufo DFlash2を優先検証候補とする。実機最速は未確定。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="ming3-tts-japanese-evaluation">
+          <th scope="row">
+            <a href="./ming3-tts-japanese-evaluation-2026-10-28.html"
+              >Ming 3.0 TTSの日本語発声・生成速度の実機評価</a
+            >
+          </th>
+          <td>
+            公式重み取得、ROCm隔離実行、日本語の読みと生成速度、VOICEVOX対照と二つのASRによる照合。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ming3-tts-japanese-evaluation</code></small
+            >
+          </td>
+          <td>
+            2026-10-28。通常TTSは自然との試聴評価。軽量抑揚版は中国語のアクセント・韻律が強いとの評価。最大割当6.83GiBまで削減したが、速度・読込時CPUメモリ・日本語の自然さに課題。正式採用は未実施。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="lfm25-audio-jp-local-evaluation">
+          <th scope="row">
+            <a href="./lfm25-audio-jp-local-evaluation-2026-10-25.html"
+              >LFM2.5-Audio-1.5B-JPのCPUホスティングとSystem Context・MCP調査</a
+            >
+          </th>
+          <td>
+            Ryzen AI MAX+
+            395上のQ8_0音声認識・読み上げ・音声対話、前提差し替え、模擬ツールJSON試験と再試用手順。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>lfm25-audio-jp-local-evaluation</code></small
+            >
+          </td>
+          <td>
+            2026-10-25利用者試用後、音声対話は不採用。ASR・TTSの精度は利用者評価で悪くない。
+            長文比較後、ASR単独も不採用と確定。試用serverは停止済み、本番ASRはGraniteを維持。
+          </td>
+        </tr>
+        <tr data-kind="contract" data-state="current" data-domain="spatial-monitoring-api-contract">
+          <th scope="row">
+            <a href="./eumenes-spatial-monitoring-api-handoff-2026-10-18.html"
+              >LARM Spatial監視API v1：確定仕様と引き渡し</a
+            >
+          </th>
+          <td>
+            読み取り専用snapshot/events、既存API
+            Bearer、計測品質、10分履歴、未対応と検証範囲。<small
+              >分類: <code>contract</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>spatial-monitoring-api-contract</code></small
+            >
+          </td>
+          <td>source実装済み。本番配備とEumenes接続は未実施。再起動を伴う配備は利用者の許可後。</td>
+        </tr>
+        <tr data-kind="plan" data-state="implemented" data-domain="spatial-monitoring-api">
+          <th scope="row">
+            <a href="./eumenes-spatial-monitoring-api-plan-2026-10-18.html"
+              >Eumenes Spatial向け読み取り専用監視API</a
+            >
+          </th>
+          <td>
+            既存API・計測・実行記録の調査、専用認証、値ごとの鮮度、10分イベント履歴、実装と検証の範囲。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>implemented</code> · 正本領域:
+              <code>spatial-monitoring-api</code></small
+            >
+          </td>
+          <td>
+            2026-10-18。合意後にsource実装。確定仕様と検証範囲は別の引き渡し仕様へ記録。本番配備・Eumenes接続は未実施。
+          </td>
+        </tr>
+        <tr data-kind="decision" data-state="current" data-domain="visual-analysis-routing">
+          <th scope="row">
+            <a href="./visual-analysis-routing-proposal-2026-10-18.html"
+              >画像認識基盤のコンセプトとドメイン・ツールチェーン構成</a
+            >
+          </th>
+          <td>
+            OCR等の独立契約、用途別ツールチェーン、実行環境の分割基準と共通基盤の役割。
+            <small
+              >分類: <code>decision</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>visual-analysis-routing</code></small
+            >
+          </td>
+          <td>
+            2026-10-18。全体テーマ、独立契約、用途別連携と段階的実証の方針を整理。候補モデルの採否・接続・配備は実証後に判断。
+          </td>
+        </tr>
+        <tr data-kind="plan" data-state="current" data-domain="visual-recognition-validation">
+          <th scope="row">
+            <a href="./visual-recognition-validation-plan-2026-10-18.html"
+              >画像認識基盤の段階的実証計画</a
+            >
+          </th>
+          <td>
+            既存基準、Florence-2、表、式・文書、D1、複合処理の逐次実証。入力、採点、性能、採否と証拠記録。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>visual-recognition-validation</code></small
+            >
+          </td>
+          <td>
+            2026-10-18。P0〜P4の初回CPU単体実証を実施。実際の利用資料、複合処理と運用の受入は継続する。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="proposed" data-domain="granite-docling-ocr-assessment">
+          <th scope="row">
+            <a href="./granite-docling-ocr-assessment-2026-10-18.html"
+              >Granite Docling 258MのOCR補助適性</a
+            >
+          </th>
+          <td>
+            日本語の実験対応、既存OCRとの役割分担、文書解析経路の追加案と評価条件。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>granite-docling-ocr-assessment</code></small
+            >
+          </td>
+          <td>
+            2026-10-18。取得前の事前評価。後続CPU実証で文書・数式の動作と転記誤りを確認。本番配備は未実施。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="lfm3-omni-evaluation">
+          <th scope="row">
+            <a href="./lfm3-omni-evaluation-2026-10-28.html">LFM3-Omni-2Bの音声・画像評価</a>
+          </th>
+          <td>
+            日本語ASR、画像、音声と画像の同時入力の探索的実測。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>lfm3-omni-evaluation</code></small
+            >
+          </td>
+          <td>2026-10-28実測。既存Providerを停止せず比較。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="lfm3-vl-evaluation">
+          <th scope="row">
+            <a href="./lfm3-vl-evaluation-2026-10-28.html">LFM3-VL-2Bのlocal-node試験</a>
+          </th>
+          <td>
+            静止画、複数画像、速度と分離バックエンドの試験記録。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>lfm3-vl-evaluation</code></small
+            >
+          </td>
+          <td>2026-10-28の探索的実測。</td>
+        </tr>
+        <tr data-kind="research" data-state="current" data-domain="lfm3-candidate-review">
+          <th scope="row">
+            <a href="./lfm3-candidate-review-2026-10-28.html">LFM3モデル候補の調査</a>
+          </th>
+          <td>
+            文章、判断、音声、画像モデルの候補とlocal-nodeでの検証課題。<small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>lfm3-candidate-review</code></small
+            >
+          </td>
+          <td>2026-10-28公開情報調査。実機評価は未実施。</td>
+        </tr>
+        <tr data-kind="plan" data-state="proposed" data-domain="eumenes-docling-integration">
+          <th scope="row">
+            <a href="./eumenes-docling-integration-prompt-2026-10-25.html"
+              >Eumenes向けDocling Desk連携プロンプト</a
+            >
+          </th>
+          <td>
+            接続先、Bearerと一回限りログイン、起動・停止、文書API、prefix中継の制約と受入条件。<small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>eumenes-docling-integration</code></small
+            >
+          </td>
+          <td>
+            2026-10-25。配備設定とsourceを照合した引き渡し文。Eumenes実装・送信・共有OCRへの切替は未実施。
+          </td>
+        </tr>
+        <tr data-kind="plan" data-state="implemented" data-domain="docling-desk-on-demand-hosting">
+          <th scope="row">
+            <a href="./docling-desk-on-demand-hosting-2026-10-24.html"
+              >Docling Deskのホストプロセス配備とオンデマンド起動</a
+            >
+          </th>
+          <td>
+            固定release、専用UID、要求時起動と処理中の停止抑止、登録手順と検証範囲。<small
+              >分類: <code>plan</code> · 状態:
+              <code>implemented</code> · 正本領域:
+              <code>docling-desk-on-demand-hosting</code></small
+            >
+          </td>
+          <td>
+            2026-10-24。本番配備済み。要求時起動、Word・OCR変換、自動停止、再起動後の文書・ログイン保持を実機確認。
+          </td>
+        </tr>
+        <tr data-kind="plan" data-state="proposed" data-domain="ruri-attitude-expanded-data-review">
+          <th scope="row">
+            <a href="./ruri-attitude-expanded-data-review-2026-10-24.html"
+              >Ruri発話態度の15種データ確認と拡張作業計画</a
+            >
+          </th>
+          <td>
+            添付1,500件の検査、現行6種との差、レビュー済みデータ到着前後の準備・学習・評価・利用側連携・切替作業。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>ruri-attitude-expanded-data-review</code></small
+            >
+          </td>
+          <td>
+            2026-10-24 先行準備を実装し、修正版v2を再確認・900/300/300へ分割。
+            後続依頼による15種v2学習の結果は別文書。本番適用は未実施。
+          </td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="docling-desk-candidate-activation"
+        >
+          <th scope="row">
+            <a href="./docling-desk-candidate-activation-2026-10-25.html"
+              >Docling Desk修正候補の切替・実環境受入</a
+            >
+          </th>
+          <td>
+            配備定義の整合、実ブラウザ取得hash、認証・文書状態、gateway連動再起動の逸脱と影響確認。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>docling-desk-candidate-activation</code></small
+            >
+          </td>
+          <td>
+            2026-10-25。候補反映とready確認済み。OCR・物体認識gateway連動再起動あり。Eumenes入口と保存版解説の受入は未実施。
+          </td>
+        </tr>
+        <tr
+          data-kind="plan"
+          data-state="current"
+          data-domain="eumenes-independent-audio-integration-request"
+        >
+          <th scope="row">
+            <a href="./eumenes-independent-audio-integration-request-2026-10-25.html"
+              >Eumenes音声開始の独立化・実装依頼</a
+            >
+          </th>
+          <td>
+            Provider別ready待機、部分claim、個別期限と取消、KV保持、実接続の受入条件。<small
+              >分類: <code>plan</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>eumenes-independent-audio-integration-request</code></small
+            >
+          </td>
+          <td>LARM本番反映済み仕様に対応するconsumer側の変更依頼。Eumenesは本タスクでは未変更。</td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="granite-speech-5-evaluation"
+          data-audit="point-in-time"
+          data-observed-on="2026-10-27"
+          data-target-revision="1dd23f46f6d4e6eae2531982ba2e33220086dd97"
+        >
+          <th scope="row">
+            <a href="./granite-speech-5-evaluation-2026-10-27.html">Granite Speech 5.0の実機評価</a>
+          </th>
+          <td>
+            多言語470MのCPU実行と日本語合成音声の初期評価。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>granite-speech-5-evaluation</code></small
+            >
+          </td>
+          <td>
+            24音声で処理成功。実音声と同時負荷は未評価。<small data-audit-summary="true"
+              >時点監査: 2026-10-27、対象revision 1dd23f46f6d4e6eae2531982ba2e33220086dd97。</small
+            >
+          </td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="lfm25-asr-vs-granite-long-evaluation"
+        >
+          <th scope="row">
+            <a href="./lfm25-asr-vs-granite-long-evaluation-2026-10-25.html"
+              >LFM ASRと現行Granite：200文字長文の精度・速度・補正傾向比較</a
+            >
+          </th>
+          <td>
+            12原稿・通常16音声、雑音・早口8音声、無発話3音声。同一区間と全文入力、文字誤り率、補正傾向、無音対策を実測。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>lfm25-asr-vs-granite-long-evaluation</code></small
+            >
+          </td>
+          <td>
+            2026-10-25。利用者判断でGranite維持、LFMのASRは不採用と確定。精度・中央値速度で優位なし。本番切替なし。
+          </td>
+        </tr>
+        <tr
+          data-kind="research"
+          data-state="current"
+          data-domain="llama-cpp-upgrade-compatibility"
+          data-audit="point-in-time"
+          data-observed-on="2026-10-18"
+          data-target-revision="ecc36bf"
+        >
+          <th scope="row">
+            <a href="./llama-cpp-upgrade-compatibility-2026-10-18.html"
+              >llama.cpp更新評価とLARM互換性確認</a
+            >
+          </th>
+          <td>
+            v0.7.0とb11718、標準版と独自量子化・入力計数拡張の区別、隔離CPU実機試験と段階更新案。<small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>llama-cpp-upgrade-compatibility</code></small
+            >
+          </td>
+          <td>
+            一括置換不可、標準モデルは条件付き更新候補。<small data-audit-summary="true"
+              >観測日2026-10-18、LARM対象revision
+              ecc36bf。独自型と計数、廃止引数、AMD/Vulkan修正が必要。GPU・長文・MTPの候補実機試験は未実施。</small
+            >
+          </td>
+        </tr>
+        <tr
+          data-kind="research"
+          data-state="current"
+          data-domain="qwen38-host-reboot-investigation"
+        >
+          <th scope="row">
+            <a href="./qwen38-host-reboot-investigation-2026-10-29.html"
+              >Qwen3.8 STRIX切替後のホスト異常再起動調査</a
+            >
+          </th>
+          <td>
+            時系列・メモリ統計・未完了推論・kernel記録を照合し、確認事実と因果関係の限界を整理する。<small
+              >分類: <code>research</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>qwen38-host-reboot-investigation</code></small
+            >
+          </td>
+          <td>
+            2026-10-29。ホストの異常終了は確認。STRIXとの因果は未確定。再現試験・設定変更なし。
+          </td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="ruri-attitude-expanded-v2-training"
+        >
+          <th scope="row">
+            <a href="./ruri-attitude-expanded-v2-training-2026-10-24.html"
+              >Ruri発話態度15種v2の学習・校正・評価結果</a
+            >
+          </th>
+          <td>
+            修正版1,500件の分割、固定INT8
+            Encoderのhead学習、校正、未使用評価、既存技術説明の回帰診断と保存先。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>ruri-attitude-expanded-v2-training</code></small
+            >
+          </td>
+          <td>
+            2026-10-24 学習・校正・隔離API検証・別revision保存を完了。正解率74.7%、Macro F1
+            0.744。技術誤感情6/14件のため本番未切替。
+          </td>
+        </tr>
+        <tr
+          data-kind="research"
+          data-state="proposed"
+          data-domain="table-transformer-ocr-assessment"
+        >
+          <th scope="row">
+            <a href="./table-transformer-ocr-assessment-2026-10-18.html"
+              >Table TransformerのOCR表構造認識適性</a
+            >
+          </th>
+          <td>
+            RapidOCRとの統合、Granite Doclingとの役割分担、出力形式と評価条件。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>table-transformer-ocr-assessment</code></small
+            >
+          </td>
+          <td>
+            2026-10-18。取得前の事前評価。後続CPU実証で単純表の復元と結合セルの見落としを確認。本番配備は未実施。
+          </td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="visual-recognition-cpu-validation"
+        >
+          <th scope="row">
+            <a href="./visual-recognition-model-validation-results-2026-10-18.html"
+              >画像認識モデルの取得・環境構築とCPU単体実証</a
+            >
+          </th>
+          <td>
+            固定snapshotの照合、専用環境、11資料の初回評価、処理時間・メモリ、失敗例と再実行手順。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>visual-recognition-cpu-validation</code></small
+            >
+          </td>
+          <td>
+            2026-10-18。4 snapshotを取得。既存基準とFlorence-2・表・Granite
+            Docling・D1をCPU評価。本番接続・配備は未実施。
+          </td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="visual-recognition-toolchain-validation"
+        >
+          <th scope="row">
+            <a href="./visual-recognition-toolchain-validation-2026-10-18.html"
+              >画像認識ツールチェーンのテスト基盤拡張と活用判定</a
+            >
+          </th>
+          <td>
+            画像のみのローカル実行口、構造照合、Excel出力、35要求ケース、採点と用途別の活用範囲。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>visual-recognition-toolchain-validation</code></small
+            >
+          </td>
+          <td>
+            2026-10-18。単純表6/6ケースを復元。自動説明は未達例を保持し、写真指定・OCR単独の利用も確認。本番接続は未実施。
           </td>
         </tr>
       </tbody>

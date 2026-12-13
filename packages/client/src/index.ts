@@ -1,3 +1,9 @@
+import { ClientImages } from "./client-images";
+import { ClientVideos } from "./client-videos";
+export { ClientVideos } from "./client-videos";
+export { ClientImages } from "./client-images";
+import { ClientMesh } from "./client-mesh";
+export { ClientMesh } from "./client-mesh";
 import {
   controlOperationSchema,
   chatInputTokenCountSchema,
@@ -47,6 +53,8 @@ import {
 import { sendClientRequest } from "./client-transport";
 import { monitoringSnapshotSchema, monitoringEventsSchema, type MonitoringSnapshot, type MonitoringEvents } from "@larm/core";
 import { ClientMedia } from "./client-media";
+import { ClientCompute } from "./client-compute";
+export { ClientCompute } from "./client-compute";
 import { ClientAllocationApi } from "./client-allocation-api";
 import { ClientContextApi } from "./client-context-api";
 import type { ClientRequestOptions as RequestOptions, PersonalStateRequestOptions } from "./client-context-api";
@@ -56,13 +64,15 @@ export type { RefreshedAgentConnection } from "./client-agent-connections";
 import {
   embedWithClaimedProvider,
   systemOneWithClaimedProvider,
+  perceiveWithClaimedProvider,
+  type VisualPerceptionAgentProvider,
   type ImageVectorizationAgentProvider,
   vectorizeWithClaimedProvider,
   type EmbeddingAgentProvider,
   type SystemOneAgentProvider,
 } from "./client-provider-protocols";
 
-export type { EmbeddingAgentProvider, SystemOneAgentProvider, ImageVectorizationAgentProvider } from "./client-provider-protocols";
+export type { EmbeddingAgentProvider, SystemOneAgentProvider, VisualPerceptionAgentProvider, ImageVectorizationAgentProvider } from "./client-provider-protocols";
 export { compressClientRequest as compressLarmMediaRequest } from "./client-compression";
 
 export { LarmApiError, LarmClientConfigurationError, LarmEpochChangedError, LarmStreamProtocolError } from "./errors";
@@ -82,14 +92,19 @@ export type LarmClientOptions = {
 };
 
 export type AgentConnectionRefreshOptions = RequestOptions & {
+  renewalReplay?: "ttl-v1";
   ttlSeconds?: number;
   claimFormat?: AgentConnectionClaimRequest["format"];
 };
 
 export class LarmClient {
+  readonly videos: ClientVideos;
+  readonly compute: ClientCompute;
   private readonly baseUrl: string;
   private readonly fetchImpl: FetchLike;
   private readonly timeoutMs: number;
+  readonly mesh: ClientMesh;
+  readonly images: ClientImages;
   private readonly media: ClientMedia;
   private readonly allocationApi: ClientAllocationApi;
   private readonly contextApi: ClientContextApi;
@@ -111,7 +126,11 @@ export class LarmClient {
     if (!Number.isFinite(this.timeoutMs) || this.timeoutMs <= 0) {
       throw new RangeError("LARM timeoutMs must be a positive finite number");
     }
+    this.images = new ClientImages((path, init) => this.request(path, init ?? {}));
+    this.mesh = new ClientMesh((path, init) => this.request(path, init ?? {}));
+    this.videos = new ClientVideos((path, init, timeoutMs) => this.request(path, init ?? {}, false, timeoutMs));
     this.media = new ClientMedia((path, init) => this.request(path, init));
+    this.compute = new ClientCompute((path, init) => this.request(path, init));
     this.allocationApi = new ClientAllocationApi({
       request: (path, init, management, timeoutMs) => this.request(path, init, management, timeoutMs),
       parseJson: (response, schema) => this.parseJson(response, schema),
@@ -365,9 +384,13 @@ export class LarmClient {
       : this.agentConnections.listAgentProfilesV3(profileOrSignal);
   }
 
+  async listAgentProfileContextCapacity(profile?: AgentProfileSelectorId, signal?: AbortSignal) {
+    return this.agentConnections.listContextCapacity(profile, signal);
+  }
+
   async createAgentConnection(
     request: AgentConnectionRequestInput,
-    options: RequestOptions = {},
+    options: RequestOptions & { demandReplay?: "demand-v1" } = {},
   ): Promise<PublicAgentConnection> {
     return this.agentConnections.create(request, options);
   }
@@ -401,7 +424,7 @@ export class LarmClient {
   async renewAgentConnection(
     id: string,
     ttlSeconds = 300,
-    options: RequestOptions = {},
+    options: RequestOptions & { renewalReplay?: "ttl-v1" } = {},
   ): Promise<PublicAgentConnection> {
     return this.agentConnections.renew(id, ttlSeconds, options);
   }
@@ -537,7 +560,25 @@ export class LarmClient {
   }
 
   async vectorize(claimedProvider: ImageVectorizationAgentProvider, input: import("@larm/core").ImageVectorizationRequest, signal?: AbortSignal): Promise<import("@larm/core").ImageVectorizationResponse> {
-    return await vectorizeWithClaimedProvider({ fetch: this.fetchImpl, claimedProvider, requestInput: input, signal });
+    if (claimedProvider.protocol !== "larm.image-vectorization.v1") throw new LarmApiError(400,"protocol_mismatch","use vectorizeV2 for a v2 Provider");
+    const response = await vectorizeWithClaimedProvider({ fetch: this.fetchImpl, claimedProvider, requestInput: input, signal });
+    if (response.contractVersion !== "larm.image-vectorization.v1") throw new LarmApiError(502,"protocol_mismatch","expected v1 response");
+    return response;
+  }
+
+  async vectorizeV2(claimedProvider: ImageVectorizationAgentProvider, input: import("@larm/core").ImageVectorizationV2Request, signal?: AbortSignal): Promise<import("@larm/core").ImageVectorizationV2Response> {
+    if (claimedProvider.protocol !== "larm.image-vectorization.v2") throw new LarmApiError(400,"protocol_mismatch","v2 requires a v2 Provider");
+    const response = await vectorizeWithClaimedProvider({ fetch:this.fetchImpl,claimedProvider,requestInput:input,signal });
+    if (response.contractVersion !== "larm.image-vectorization.v2") throw new LarmApiError(502,"protocol_mismatch","expected v2 response");
+    return response;
+  }
+
+  async perceive(
+    claimedProvider: VisualPerceptionAgentProvider,
+    input: import("@larm/core").VisualPerceptionRequest,
+    signal?: AbortSignal,
+  ): Promise<import("@larm/core").VisualPerceptionResponse> {
+    return await perceiveWithClaimedProvider({ fetch: this.fetchImpl, claimedProvider, requestInput: input, signal });
   }
 
   async systemOne(

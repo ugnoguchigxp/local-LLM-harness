@@ -1,8 +1,9 @@
-import { claimUsageRequest, UsageProtectionError } from "./usage-coordinator";
+import { DecisionError } from "./decision-manager";
 import { prepareLlamaChatRequest, LlamaChatRequestError } from "@larm/backends";
+import { claimUsageRequest, UsageProtectionError } from "./usage-coordinator";
 import { AudioObservation } from "./audio-observation";
 import { requestObservation } from "./observability";
-import { ChatInputError, validateChatImages, type AgentProviderContextWindow } from "@larm/core";
+import { ChatInputError, validateChatImages, chatCompletionRequestSchema, type AgentProviderContextWindow } from "@larm/core";
 import { prepareChatInput } from "./chat-input-gateway";
 import {
   audioVoiceDiscoverySchema,
@@ -11,8 +12,11 @@ import {
   inspectOpenAiChatCompletionJson,
   inspectOpenAiTranscriptionJson,
   inspectSystemOneResponse,
+  inspectVisualPerceptionResponse,
   inspectImageVectorizationResponse,
+  type VisualPerceptionRequest,
   type ImageVectorizationRequest,
+  type ImageVectorizationV2Request,
   isOpenAiSpeechMediaType,
   OpenAiChatCompletionSseInspector,
   OpenAiChatCompletionSseNormalizer,
@@ -80,14 +84,16 @@ export type GatewayProxyOptions = {
   requestBody?: Uint8Array;
   chatInputWindow?: AgentProviderContextWindow;
   countChatInputOnly?: boolean;
+  contextTokens?: number;
   prepareRequestBody?: (body: Uint8Array, signal: AbortSignal) => Promise<Uint8Array>;
-  prepareUpstreamHeaders?: (binding: GatewayBinding, requestId: string, signal: AbortSignal, metadata: { promptCacheKey?: string }) => Promise<Headers>;
+  prepareUpstreamHeaders?: (binding: GatewayBinding, requestId: string, signal: AbortSignal, metadata: { promptCacheKey?: string; contextTokens?: number }) => Promise<Headers>;
   maxBodyBytes: number;
   timeoutMs: number;
   bootEpoch: string;
   executionGate: ExecutionGate;
   revalidate: () => Revalidation;
   fetchImpl?: FetchLike;
+  speechSocket?: import("./speech-socket").SpeechChannel;
   metrics?: MetricsRegistry;
   requestTracker?: RequestTracker;
   lifecycleSignal?: AbortSignal;
@@ -123,8 +129,9 @@ export type GatewayProxyOptions = {
     request: EmbeddingRequest;
     space: EmbeddingSpace;
   };
-  validateImageVectorizationResponse?: { request: ImageVectorizationRequest };
-  validateSystemOneResponse?: { request: SystemOneRequest };
+  validateVisualPerceptionResponse?: { request: VisualPerceptionRequest };
+  validateImageVectorizationResponse?: { request: ImageVectorizationRequest | ImageVectorizationV2Request };
+  validateSystemOneResponse?: { request: SystemOneRequest; transform?: (response: import("@larm/core").SystemOneResponse) => import("@larm/core").SystemOneResponse };
   expectedSpeechFormat?: string;
   expectedModel?: string;
   maxResponseBytes?: number;
@@ -237,7 +244,7 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
   let upstreamStarted: number | undefined;
   let usagePerformed = false;
   const startedAt = options.now?.() ?? performance.now();
-  const clientSignal = options.request.signal;
+  const clientSignal = options.speechSocket?.signal ?? options.request.signal;
   const abort = new AbortController();
   let outcome = "pending";
   let timedOut = false;
@@ -512,6 +519,37 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
     },
   });
 
+  const contextPools = options.protocol === "openai.chat-completions.v1" ? options.runtime.contextPools : undefined;
+  const contextTokens = contextPools ? options.contextTokens ?? contextPools.defaultTokens : undefined;
+  const contextPool = contextPools?.pools.find(pool => pool.maxTokens === contextTokens);
+  if (contextPools && (!contextPool || !options.chatInputWindow || contextTokens! > options.chatInputWindow.maxTokens)) {
+    return failure("context_capacity_unavailable", "requested context capacity is not configured", 503, "context_capacity_unavailable");
+  }
+  if (contextPool && options.chatInputWindow) options = { ...options, chatInputWindow: { ...options.chatInputWindow, maxTokens: contextTokens! } };
+  let slotWeight = 1;
+  if (contextPool || options.runtime.chatCompatibility) {
+    try {
+      const body = options.requestBody ?? await readBodyLimited(options.request, options.maxBodyBytes, abort.signal);
+      const chat = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)) as Record<string, unknown>;
+      if (contextPool) {
+        const count = chat.n === undefined ? 1 : chat.n;
+        if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1
+          || count > Math.min(contextPool.slots, options.runtime.resources.maxConcurrentRequests)) {
+          return failure("invalid_request", "completion count exceeds this context pool capacity", 400, "invalid_request");
+        }
+        slotWeight = count;
+      }
+      if (options.runtime.chatCompatibility) prepareLlamaChatRequest(body, options.runtime);
+      options = { ...options, requestBody: body };
+    } catch (error) {
+      if (timedOut) return failure("gateway_timeout", "gateway request timed out", 504, "timeout");
+      if (options.lifecycleSignal?.aborted) return lifecycleFailure();
+      if (error instanceof LlamaChatRequestError || error instanceof RequestBodyError) {
+        return failure(error.code, error.message, error.status, error.code);
+      }
+      return failure("invalid_request", "request body must be valid chat JSON", 400, "invalid_request");
+    }
+  }
   const queueEnd = observation?.stage("execution_wait");
   const queueState = options.executionGate.snapshot(options.runtime.id);
   observation?.attribute("larm.queue_depth_at_arrival", queueState.queued);
@@ -525,6 +563,9 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
         options.priority ?? 0,
         () => options.onEvent?.({ name: "gateway_request_queued", labels: { runtime: options.runtime.id, request: requestId } }),
       )
+      : contextPool ? options.executionGate.acquirePartition(options.runtime.id, String(contextPool.maxTokens), contextPool.slots,
+        options.runtime.resources, abort.signal, options.priority ?? 0, slotWeight,
+        () => options.onEvent?.({ name: "gateway_request_queued", labels: { runtime: options.runtime.id, request: requestId } }))
       : options.executionGate.acquire(
         options.runtime.id,
         options.runtime.resources,
@@ -616,16 +657,19 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
           "context materialization requires a buffered request body",
         );
       }
-      // Reject invalid provider controls before consuming a context view. Keep
-      // the original bytes here so its measured request digest stays valid.
-      if (options.protocol === "openai.chat-completions.v1") {
-        prepareLlamaChatRequest(body, options.runtime);
-      }
+      if (options.protocol === "openai.chat-completions.v1") prepareLlamaChatRequest(body, options.runtime);
       const contextEnd = observation?.stage("context_preparation");
       body = await options.prepareRequestBody(body, abort.signal);
       contextEnd?.();
     }
     if (options.protocol === "openai.chat-completions.v1" && body instanceof Uint8Array) {
+      const chatFields = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>;
+      if (!chatCompletionRequestSchema.shape.prompt_cache_key.safeParse(chatFields?.prompt_cache_key).success) {
+        throw new ChatInputError(400, "invalid_request");
+      }
+      if (contextPool && (chatFields.n === undefined ? 1 : chatFields.n) !== slotWeight) {
+        throw new GatewayRequestPreparationError(400, "invalid_request", "completion count changed during request preparation");
+      }
       body = prepareLlamaChatRequest(body, options.runtime);
       if (options.runtime.chatInput || options.runtime.textInput) {
         if (!options.chatInputWindow) throw new ChatInputError(503, "chat_input_contract_unavailable");
@@ -685,10 +729,8 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
     if (options.lifecycleSignal?.aborted) {
       return lifecycleFailure();
     }
+    if (error instanceof LlamaChatRequestError) return failure(error.code, error.message, error.status, error.code);
     if (error instanceof ChatInputError) {
-      return failure(error.code, error.message, error.status, error.code);
-    }
-    if (error instanceof LlamaChatRequestError) {
       return failure(error.code, error.message, error.status, error.code);
     }
     if (error instanceof RequestBodyError) {
@@ -798,7 +840,7 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
       const chat = options.protocol === "openai.chat-completions.v1" && body instanceof Uint8Array
         ? JSON.parse(new TextDecoder().decode(body)) as { prompt_cache_key?: string | null } : undefined;
       const privateHeaders = await options.prepareUpstreamHeaders(current.binding, requestId, abort.signal,
-        { ...(typeof chat?.prompt_cache_key === "string" ? { promptCacheKey: chat.prompt_cache_key } : {}) });
+        { ...(typeof chat?.prompt_cache_key === "string" ? { promptCacheKey: chat.prompt_cache_key } : {}), ...(contextPool ? { contextTokens: contextPool.maxTokens } : {}) });
       for (const [key, value] of privateHeaders) headers.set(key, value);
       abort.signal.throwIfAborted();
       const validated = options.revalidate();
@@ -806,8 +848,28 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
         return failure("connection_invalidated", "provider binding changed during cache preparation", 409, "allocation_invalidated");
       }
     }
+    if (contextPool) {
+      if (!headers.has("x-larm-cache-key")) return failure("context_capacity_unavailable", "context pool authentication is unavailable", 503, "context_capacity_unavailable");
+      headers.set("x-larm-context-tokens", String(contextPool.maxTokens));
+    }
     await options.onForwarded?.();
     forwardPreparationEnd?.();
+    if (options.speechSocket) {
+      if (options.protocol !== "openai.audio-speech.v1" || !options.runtime.speech?.duplex) {
+        return failure("unsupported_parameter", "this provider does not accept speech sockets", 400, "invalid_request");
+      }
+      // Each turn owns its lease and execution slot until the provider's
+      // terminal event. Neither the bearer nor the client URL goes upstream.
+      await withAbort(options.speechSocket.run(endpoint, abort.signal, () => {
+        const live = options.revalidate();
+        return live.ok && live.binding.runtime === current.binding.runtime
+          && live.binding.endpoint === current.binding.endpoint;
+      }), abort.signal);
+      usagePerformed = true;
+      outcome = "speech_socket_complete";
+      finish();
+      return new Response(null, { status: 204 });
+    }
     const init: GatewayFetchRequestInit & { duplex?: "half" } = {
       method: options.request.method,
       headers,
@@ -1081,7 +1143,27 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
     finish();
     return new Response(responseBody, { status: upstream.status, headers: responseHeaders });
   }
-  if (options.validateImageVectorizationResponse && options.protocol === "larm.image-vectorization.v1" && upstream.ok) {
+  if (options.validateVisualPerceptionResponse && options.protocol === "larm.visual-perception.v1" && upstream.ok) {
+    if (upstream.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") {
+      await upstream.body?.cancel().catch(() => undefined);
+      return failure("upstream_response_format_mismatch", "visual perception provider did not return JSON", 502, "upstream_protocol_error");
+    }
+    let responseBody: Uint8Array;
+    let parsed: unknown;
+    try {
+      responseBody = await readUpstreamBody(8 * 1024 * 1024);
+      parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(responseBody)) as unknown;
+    } catch {
+      return failure("upstream_response_invalid", "invalid or oversized visual perception response", 502, "upstream_protocol_error");
+    }
+    if (!inspectVisualPerceptionResponse(parsed, options.validateVisualPerceptionResponse.request).ok) {
+      return failure("upstream_response_invalid", "visual perception response does not match the request", 502, "upstream_protocol_error");
+    }
+    await finalizeAudit();
+    finish();
+    return new Response(responseBody, { status: upstream.status, headers: responseHeaders });
+  }
+  if (options.validateImageVectorizationResponse && (options.protocol === "larm.image-vectorization.v1" || options.protocol === "larm.image-vectorization.v2") && upstream.ok) {
     if (upstream.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") {
       await upstream.body?.cancel().catch(() => undefined);
       return failure("upstream_response_format_mismatch", "image vectorization provider did not return JSON", 502, "upstream_protocol_error");
@@ -1094,7 +1176,7 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
     } catch {
       return failure("upstream_response_invalid", "invalid or oversized image vectorization response", 502, "upstream_protocol_error");
     }
-    if (!inspectImageVectorizationResponse(parsed, options.validateImageVectorizationResponse.request).ok) {
+    if (!inspectImageVectorizationResponse(parsed, options.validateImageVectorizationResponse.request, options.protocol).ok) {
       return failure("upstream_response_invalid", "image vectorization response does not match the request", 502, "upstream_protocol_error");
     }
     await finalizeAudit();
@@ -1117,6 +1199,16 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
     const inspected = inspectSystemOneResponse({ value: parsed, request: options.validateSystemOneResponse.request });
     if (!inspected.ok) {
       return failure("upstream_response_invalid", `upstream System One response failed ${inspected.reason}`, 502, "upstream_protocol_error");
+    }
+    if (options.validateSystemOneResponse.transform) {
+      try {
+        const transformed = options.validateSystemOneResponse.transform(inspected.response);
+        responseBody = new TextEncoder().encode(JSON.stringify(transformed));
+        responseHeaders.delete("content-length");
+      } catch (error) {
+        if (error instanceof DecisionError) return failure(error.code, error.code, error.status, "decision_adapter_rejected");
+        return failure("decision_adapter_failed", "decision adapter failed", 502, "upstream_protocol_error");
+      }
     }
     await finalizeAudit();
     finish();

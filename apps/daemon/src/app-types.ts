@@ -1,3 +1,4 @@
+import type { ImageImportManager } from "./image-import-manager";
 import type { LocalServiceManager } from "./local-service-manager";
 import type { LocalServicePrincipal } from "./routes/local-services";
 import type { AgentConnectionCatalog, ClusterState, Registry } from "@larm/core";
@@ -19,6 +20,11 @@ import type { ImageArtifactManager } from "./image-artifact-manager";
 import type { ImageGenerationProvider } from "./image-generation-provider";
 
 export type AppDeps = {
+  videoManager?: import("./video-manager").VideoManager;
+  onDemandExecution?: import("@larm/core").OnDemandExecution;
+  doclingFiles?: import("@larm/backends").DoclingFiles;
+  computeManager?: import("./compute/manager").ComputeManager;
+  computePublicOrigin?: string;
   monitoring?: import("./monitoring").MonitoringService;
   observability?: import("./observability").Observability;
   localServiceManager?: LocalServiceManager;
@@ -69,7 +75,11 @@ export type AppDeps = {
   personalStateMaxSourceBytes?: number;
   getGatewayReadiness?: () => GatewayReadiness;
   startupProbeToken?: string;
+  meshManager?: import("./mesh-manager").MeshManager;
+  meshViewerPath?: string;
+  decisionDataRoot?: string;
   musicManager?: MusicGenerationManager;
   imageArtifactManager?: ImageArtifactManager;
+  imageImportManager?: ImageImportManager;
   imageGenerationProvider?: ImageGenerationProvider;
 };

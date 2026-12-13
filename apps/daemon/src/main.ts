@@ -1,3 +1,16 @@
+import { speechWebsocket } from "./speech-socket";
+import { VideoManager } from "./video-manager";
+import { OnDemandExecution } from "@larm/core";
+import { StartupGate } from "./startup-gate";
+import { StartupAdmission } from "./startup-admission";
+import { DoclingFileSocket } from "@larm/backends";
+import { admitLiveMemory, admitRuntimeStartupMemory } from "@larm/core";
+import { pythonImageNormalizer } from "@larm/backends";
+import { ImageImportManager } from "./image-import-manager";
+import { MediaVariantBusyError, MediaVariantResourceError } from "@larm/backends";
+import { MeshManager } from "./mesh-manager";
+import { MeshStore } from "./mesh-store";
+import { OnDemandMeshProvider } from "./mesh-provider";
 import { agentPrincipal } from "./agent-connection-controller";
 import { observabilityFromEnvironment } from "./observability";
 import { LocalUsageRetentionStore } from "@larm/backends";
@@ -6,12 +19,12 @@ import { MonitoringService } from "./monitoring";
 import { LinuxMonitoringSampler, KernelMonitoringReader } from "@larm/backends";
 import { LocalServiceManager } from "./local-service-manager";
 import { z } from "zod";
-import { parseLocalServices, ServiceResourceLedger, primaryNode } from "@larm/core";
+import { parseLocalServices, ServiceResourceLedger, ServiceMemoryAdmissionError, primaryNode } from "@larm/core";
 import { LocalServiceSystemdBackend, SystemdProcessBackend, LocalServiceRoutingBackend, LocalServiceFileJournal } from "@larm/backends";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
-import { LARM_VERSION, mediaPolicySchema } from "@larm/core";
+import { LARM_VERSION, imageModelConfigSchema, mediaPolicySchema, validateMediaPolicyPorts } from "@larm/core";
 import {
   createRuntimeBackend,
   LocalArtifactStore,
@@ -29,7 +42,7 @@ import { createAppComponents } from "./app";
 import { ArtifactManager } from "./artifact-manager";
 import { parseDaemonConfig } from "./config";
 import { ControlPlane, type ControlEvent } from "./controller";
-import { MetricsRegistry, RequestTracker } from "./metrics";
+import { MetricsRegistry, RequestTracker, publishNodeTelemetry } from "./metrics";
 import { Observer } from "./observer";
 import { createBootEpoch, loadReleaseCommit } from "./identity";
 import { ExecutionGate } from "./execution-gate";
@@ -45,8 +58,12 @@ import { PersonalStateController } from "./personal-state-controller";
 import { GatewayLifecycle, type GatewayLifecycleState } from "./gateway-lifecycle";
 import { gatewayStartupVerificationIntent, verifyGatewayStartup } from "./gateway-startup";
 import { AceStepMusicProvider, MusicGenerationManager, OnDemandMusicProvider } from "./music-manager";
+import { RoutedMusicProvider } from "./music-routing";
+import { StableAudioMusicProvider } from "./stable-audio-provider";
 import { ImageArtifactManager } from "./image-artifact-manager";
 import { ImageGenerationProvider } from "./image-generation-provider";
+import { ComputeManager } from "./compute/manager";
+import { LinuxCpuComputeExecutor } from "@larm/backends";
 
 const config = parseDaemonConfig();
 const catalogGeneration = loadCatalogGeneration({
@@ -79,24 +96,24 @@ const stopProcessMetrics = observability ? startProcessMetrics(metrics) : () => 
 const observer = new Observer(registry, backend, {
   graceMs: config.graceMs,
   telemetry: new LinuxNodeTelemetry({ utilization: observability !== undefined }),
-  onTelemetry: (telemetry) => {
-    if (telemetry?.status !== "available") return;
-    metrics.setGauge(
-      "system_memory_available_bytes",
-      {},
-      telemetry.systemMemoryAvailableBytes ?? 0,
-    );
-    if (telemetry.systemCpuUtilization !== undefined) metrics.setGauge("system_cpu_utilization", {}, telemetry.systemCpuUtilization);
-    if (telemetry.acceleratorBusyMaxPercent !== undefined) metrics.setGauge("accelerator_busy_max_percent", {}, telemetry.acceleratorBusyMaxPercent);
-    if (telemetry.acceleratorMemoryAvailableBytes !== undefined) {
-      metrics.setGauge(
-        "accelerator_memory_available_bytes",
-        {},
-        telemetry.acceleratorMemoryAvailableBytes,
-      );
-    }
-  },
+  onTelemetry: telemetry => publishNodeTelemetry(metrics, telemetry),
 });
+const startupGate = new StartupGate();
+const onDemandExecution = new OnDemandExecution();
+const startupAdmission = new StartupAdmission({
+  gate: startupGate,
+  refresh: async () => {
+    try { await observer.refresh(); }
+    catch (error) { observer.invalidate(); throw error; }
+  },
+  reclaim: (evaluateAdmission, signal) => control.reclaimMemory({ evaluateAdmission, signal }),
+  onEvent: event => observeEvent(event),
+});
+function evaluateStartupMemory(node: string, accelerator: boolean) {
+  return admitLiveMemory({ state: observer.getState(), node, now: Date.now(),
+    maxAgeMs: config.telemetryMaxAgeMs, accelerator,
+    safetyFloorBytes: (registry.nodes.find(n => n.id === node)?.resources.reservedMemoryGB ?? 16) * 1024 ** 3 });
+}
 const requestTracker = new RequestTracker();
 const mutationCoordinator = new MutationCoordinator(observability);
 let control: ControlPlane;
@@ -180,9 +197,12 @@ const observeEvent = (event: ControlEvent) => {
 };
 const executionGate = new ExecutionGate({
   onEvent: observeEvent,
-  onState: (runtime, state) => {
+  onState: (runtime, state, stages) => {
     metrics.setGauge("execution_active", { runtime }, state.active);
     metrics.setGauge("execution_queued", { runtime }, state.queued);
+    metrics.setGauge("execution_queued_context_pool", { runtime }, stages.contextPool);
+    metrics.setGauge("execution_queued_runtime", { runtime }, stages.runtime);
+    metrics.setGauge("execution_queued_exclusive", { runtime }, stages.exclusive);
   },
 });
 const artifactStore = new LocalArtifactStore({
@@ -193,6 +213,8 @@ const artifactStore = new LocalArtifactStore({
 let artifactManager: ArtifactManager;
 let runtimeReleaseManager: RuntimeReleaseManager;
 control = new ControlPlane(registry, backend, observer, {
+  beginProviderWorkload: () => onDemandExecution.enter(),
+  admitOnDemand: () => onDemandExecution.check(),
   observability,
   bootEpoch: identity.bootEpoch,
   idleTtlMs: config.idleTtlMs,
@@ -201,7 +223,14 @@ control = new ControlPlane(registry, backend, observer, {
   historyLimit: config.historyLimit,
   maxActiveAllocations: config.activeAllocationLimit,
   stateMaxAgeMs: config.stateMaxAgeMs,
-  getServiceReservations: () => serviceLedger.reservations(),
+  withStartup: (runtime, signal, work) => {
+    const finish = onDemandExecution.enter();
+    const bounded = signal ?? AbortSignal.timeout(config.startupTimeoutMs);
+    const node = registry.nodes.find(item => item.id === runtime.node)!;
+    return startupAdmission.run(runtime.id, () => admitRuntimeStartupMemory({
+      runtime, node, state: observer.getState(), now: Date.now(), maxAgeMs: config.telemetryMaxAgeMs,
+    }), bounded, work).finally(finish);
+  },
   requireFreshTelemetry: true,
   telemetryMaxAgeMs: config.telemetryMaxAgeMs,
   getCatalogRevision: () => catalogGeneration.revision,
@@ -224,9 +253,11 @@ if (config.localServicesEnabled) {
   if (new Set(localServicePrincipals.map(p => p.id)).size !== localServicePrincipals.length || new Set(localServicePrincipals.map(p => p.token)).size !== localServicePrincipals.length) throw new Error("duplicate local service principal");
   localServiceManager = new LocalServiceManager(definitions, new LocalServiceRoutingBackend(new LocalServiceSystemdBackend({ secretRoot: config.localServicesSecrets, observationRoot: config.localServicesObservations }), new SystemdProcessBackend({ secretRoot: config.localServicesSecrets, observationRoot: config.localServicesObservations, requestRoot: config.localServicesRequests })), {
     bootEpoch: identity.bootEpoch, journal: new LocalServiceFileJournal(config.localServicesJournal), ledger: serviceLedger,
-    reserve: (id, d) => {
-      if (mediaVariants.isOccupied()) throw new Error("media_conflict");
-      serviceLedger.reserve(id, d.node, d.resources.startupReservationBytes, { registry, state: observer.getState(), allocations: control.getAllocations(), now: Date.now(), maxAgeMs: config.telemetryMaxAgeMs });
+    reserve: () => {},
+    runStartup: (d, work) => {
+      const signal = AbortSignal.timeout(d.readiness.timeoutSeconds * 1000);
+      const finish = onDemandExecution.enter();
+      return startupAdmission.run(d.id, () => evaluateStartupMemory(d.node, d.resources.gpuAccess), signal, work).finally(finish);
     },
     onEvent: (name, service, reason) => observeEvent({ name, labels: { service, ...(reason ? { reason } : {}) } }),
   });
@@ -337,16 +368,28 @@ await personalStateController.initialize();
 
 const startupProbeToken = crypto.randomUUID();
 const mediaPolicy = mediaPolicySchema.parse(parse(readFileSync(join(config.configDir, "runtime-variants.yaml"), "utf8")));
+validateMediaPolicyPorts(mediaPolicy, registry.runtimes, observer.getState().node.id);
 const imageEndpoint = config.imageProviderEndpoint ?? new URL(mediaPolicy.variants.image.healthUrl).origin;
+const imageModels = imageModelConfigSchema.parse(JSON.parse(readFileSync(join(config.configDir, "image-models.json"), "utf8")));
+if (mediaPolicy.variants.image.defaultModel !== imageModels.defaultModel
+  || JSON.stringify([...(mediaPolicy.variants.image.models ?? [])].sort()) !== JSON.stringify(Object.keys(imageModels.models).sort())) {
+  throw new Error("image runtime policy and image model configuration must select the same models and primary");
+}
+const stableAudioEndpoint = new URL(mediaPolicy.variants["stable-audio"].healthUrl).origin;
 const musicEndpoint = config.musicProviderEndpoint ?? new URL(mediaPolicy.variants.music.healthUrl).origin;
 const mediaVariants = new MediaVariantManager({
-  beforeStart: () => { if (serviceLedger.reservations().length) throw new Error("local service reserves host memory"); },
+  acquireStartup: (signal, variant) => {
+    if (variant !== "video") onDemandExecution.check();
+    return startupAdmission.acquire(variant, () => evaluateStartupMemory(observer.getState().node.id, true), signal);
+  },
+  afterStart: async () => { await observer.refresh(); },
+  afterStop: () => {},
   script: new URL("../../../deploy/local-node/scripts/runtime-variant.sh", import.meta.url).pathname,
-  idleTtlMs: { image: mediaPolicy.variants.image.idleTtlSeconds * 1_000, music: mediaPolicy.variants.music.idleTtlSeconds * 1_000 },
+  idleTtlMs: { video: 0, "stable-audio": 0, mesh: 0, image: mediaPolicy.variants.image.idleTtlSeconds * 1_000, music: mediaPolicy.variants.music.idleTtlSeconds * 1_000 },
 });
 // Recover orphan workers without making the public API depend on media permissions.
-await Promise.all(["image", "music"].map(async (variant) => {
-  const unit = variant === "image" ? "larm-image-qwen21.service" : "larm-music-ace-step.service";
+await Promise.all(["image", "music", "stable-audio", ...(mediaPolicy.variants.video ? ["video"] : []), ...(mediaPolicy.variants.mesh ? ["mesh"] : [])].map(async (variant) => {
+  const unit = variant === "video" ? "larm-video-hyperflow.service" : variant === "image" ? "larm-image-qwen21.service" : variant === "mesh" ? "larm-mesh-trellis2.service" : variant === "stable-audio" ? "larm-audio-stable.service" : "larm-music-ace-step.service";
   const observed = Bun.spawn(["systemctl", "show", unit, "--property=ActiveState", "--value"], { stdout: "pipe", stderr: "ignore" });
   const state = (await new Response(observed.stdout).text()).trim();
   if (await observed.exited === 0 && state === "inactive") return;
@@ -354,17 +397,20 @@ await Promise.all(["image", "music"].map(async (variant) => {
   const detail = await new Response(child.stderr).text();
   if (await child.exited !== 0) {
     mediaVariants.quarantine();
+    if (variant === "video") onDemandExecution.quarantine();
     console.error(`media recovery failed for ${variant}: ${detail.trim()}`);
   }
 }));
 const musicManager = musicEndpoint
-  ? new MusicGenerationManager(new OnDemandMusicProvider(new AceStepMusicProvider({
+  ? new MusicGenerationManager(new RoutedMusicProvider(new OnDemandMusicProvider(new AceStepMusicProvider({
     endpoint: musicEndpoint,
     apiKey: config.musicProviderApiKey,
     pollIntervalMs: config.musicPollIntervalMs,
     maxAudioBytes: config.musicMaxAudioBytes,
     upstreamOutputRoot: config.musicUpstreamOutputRoot,
-  }), mediaVariants), {
+  }), mediaVariants), new OnDemandMusicProvider(new StableAudioMusicProvider({
+    endpoint: stableAudioEndpoint, maxAudioBytes: config.musicMaxAudioBytes,
+  }), mediaVariants, "stable-audio")), {
     artifactRoot: config.musicArtifactRoot,
     captureAdmission: () => {
       const usage = control.usage;
@@ -395,11 +441,69 @@ const imageArtifactManager = new ImageArtifactManager(config.imageArtifactRoot, 
   pruneIntervalMs: config.imagePruneIntervalMs,
 });
 await imageArtifactManager.initialize();
+const imageImportManager = new ImageImportManager(imageArtifactManager, pythonImageNormalizer(config.imageImportPython));
+await imageImportManager.initialize();
+if (!imageImportManager.ready) console.warn("image import journal unavailable; imports disabled, saved images retained");
 const imageGenerationProvider = imageEndpoint
-  ? new ImageGenerationProvider(imageEndpoint, mediaVariants, fetch,
+  ? new ImageGenerationProvider(imageEndpoint, mediaVariants, imageModels, fetch,
     async (id) => Boolean(await imageArtifactManager.content(id)), () => requestTracker.begin(), (id, state, reason) => monitoring.media("image", id, state, reason))
   : undefined;
+const meshManager = mediaPolicy.variants.mesh ? new MeshManager(
+  new MeshStore(config.meshArtifactRoot, { maxBytes: config.meshArtifactMaxBytes, freeFloorBytes: config.meshFreeFloorBytes,
+    workBytes: config.meshWorkBytes, sameDeviceRoots: [config.imageArtifactRoot, config.musicArtifactRoot] }),
+  new OnDemandMeshProvider(mediaVariants, new URL(mediaPolicy.variants.mesh.healthUrl).origin, imageGenerationProvider), {
+    workerAvailable: () => mediaVariants.available,
+    copyImage: (id) => imageArtifactManager.copyForMesh(id),
+    admission: () => control.usage?.check(),
+    captureWorkload: () => {
+      const usage = control.usage, owner = usage?.owner;
+      return {
+        admit: () => usage?.run(owner, () => usage.check()),
+        begin: () => {
+          const finishUsage = usage?.run(owner, () => { usage.check(); return usage.protection.begin(owner); });
+          const finishTracked = requestTracker.begin();
+          return () => { try { finishTracked(); } finally { finishUsage?.(); } };
+        },
+      };
+    },
+  }) : undefined;
+await meshManager?.initialize();
+let computeManager: ComputeManager | undefined;
+if (config.computeEnabled) {
+  try {
+    computeManager = new ComputeManager({ root: config.computeRoot,
+      executor: new LinuxCpuComputeExecutor({ runtimeRoot: config.computeRuntimeRoot,
+        stateRoot: config.computeRoot,
+        runner: new URL("../../compute-cpu/runner.py", import.meta.url).pathname,
+        requirements: new URL("../../compute-cpu/requirements.txt", import.meta.url).pathname,
+      }),
+    });
+    await computeManager.initialize();
+  } catch {
+    await computeManager?.close().catch(() => undefined);
+    computeManager = undefined;
+    console.warn("CPU compute unavailable: initialization_failed");
+  }
+}
+
+onDemandExecution.addBusyCheck(() => requestTracker.count() > 0 || startupGate.busy || mediaVariants.isOccupied()
+  || (meshManager?.busy ?? false) || (computeManager?.busy ?? false)
+  || control.getAllocations().some(a => ["pending", "starting", "waiting"].includes(a.status))
+  || (localServiceManager?.hasActiveLeases() ?? false)
+  || (localServiceManager?.list().some(s => s.state === "starting" || s.state === "ready" && (!s.activityFresh || s.busy !== false)) ?? false));
+const videoManager = mediaPolicy.variants.video ? new VideoManager({
+  root: config.videoArtifactRoot, endpoint: new URL(mediaPolicy.variants.video.healthUrl).origin,
+  variants: mediaVariants, execution: onDemandExecution,
+  admission: () => control.usage?.check(), beginWorkload: () => requestTracker.begin(),
+}) : undefined;
+try { await videoManager?.initialize(); }
+catch { if (!mediaVariants.available) onDemandExecution.quarantine(); console.error("video journal unavailable; video generation disabled"); }
+
 const appComponents = createAppComponents({
+  videoManager,
+  onDemandExecution,
+  computeManager,
+  computePublicOrigin: config.computePublicOrigin,
   monitoring,
   observability,
   registry,
@@ -413,6 +517,7 @@ const appComponents = createAppComponents({
   managementToken: config.managementToken,
   localServiceManager,
   localServicePrincipals,
+  doclingFiles: config.doclingFilesSocket ? new DoclingFileSocket(config.doclingFilesSocket) : undefined,
   artifactManager,
   runtimeReleaseManager,
   metrics,
@@ -442,8 +547,12 @@ const appComponents = createAppComponents({
   personalStateMaxSourceBytes: config.contextSourceMaxBytes,
   getGatewayReadiness: () => gatewayLifecycle.snapshot(),
   startupProbeToken,
+  meshManager,
+  decisionDataRoot: registry.runtimes.some(r => r.capability.includes("decision.general"))
+    ? process.env.LARM_DECISION_DATA_ROOT ?? "/var/lib/larm/d1-general" : undefined,
   musicManager,
   imageArtifactManager,
+  imageImportManager,
   imageGenerationProvider,
   getReleaseConvergenceStatus: async () => await Bun.file(
     process.env.LARM_RELEASE_CONVERGENCE_STATUS ?? "/var/lib/larm/release-controller/status.json",
@@ -524,6 +633,7 @@ const server = (() => {
         ? { tls: { cert: Bun.file(config.tlsCertFile), key: Bun.file(config.tlsKeyFile) } }
         : {}),
       fetch: app.fetch,
+      websocket: speechWebsocket,
     });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -630,6 +740,7 @@ async function shutdown(signal: string): Promise<void> {
   }
   shuttingDown = true;
   gatewayLifecycle.beginDrain(signal);
+  startupGate.close();
   await notifySystemd("--stopping", `--status=LARM draining after ${signal}`).catch((error) => {
     console.warn(error instanceof Error ? error.message : String(error));
   });
@@ -639,10 +750,17 @@ async function shutdown(signal: string): Promise<void> {
   contextController.beginDrain();
   mutationCoordinator.beginDrain();
   await localServiceManager?.close();
+  await computeManager?.close();
   artifactManager.beginDrain();
   executionGate.beginDrain();
   clearInterval(interval);
-  musicManager?.close();
+  imageImportManager.beginDrain();
+  await videoManager?.close();
+  await meshManager?.close();
+  const musicClosed = (musicManager?.close() ?? Promise.resolve()).then(() => true, (error) => {
+    console.error(`music shutdown failed: ${String(error)}`);
+    return false;
+  });
   const mediaClosed = mediaVariants.close().then(() => true, (error) => {
     console.error(`media shutdown failed: ${String(error)}`);
     return false;
@@ -653,11 +771,13 @@ async function shutdown(signal: string): Promise<void> {
   const operationsDrained = await Promise.race([
     Promise.all([
       control.flush(),
+      imageImportManager.drain(),
       artifactManager.flush(),
       mutationCoordinator.drain(config.shutdownTimeoutMs),
       reconciliationInFlight ?? Promise.resolve(),
       mediaClosed,
-    ]).then(([, , mutationDrained, , mediaDrained]) => mutationDrained && mediaDrained),
+      musicClosed,
+    ]).then(([, , , mutationDrained, , mediaDrained, musicDrained]) => mutationDrained && mediaDrained && musicDrained),
     Bun.sleep(config.shutdownTimeoutMs).then(() => false),
   ]);
   const requestsDrained = await requestTracker.drain(Math.max(0, deadline - Date.now()));

@@ -49,32 +49,29 @@ function throwIfAborted(signal?: AbortSignal): void {
 }
 
 export function parseRunning(body: string): LlamaSwapProcess[] {
+  return parseRunningObservation(body) ?? [];
+}
+
+function parseRunningObservation(body: string): LlamaSwapProcess[] | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body) as unknown;
   } catch {
-    return [];
+    return undefined;
   }
   if (!parsed || typeof parsed !== "object") {
-    return [];
+    return undefined;
   }
   const record = parsed as { running?: unknown; model?: unknown; state?: unknown };
   if (Array.isArray(record.running)) {
-    return record.running.flatMap((item) => {
-      if (!item || typeof item !== "object") {
-        return [];
-      }
+    const processes: LlamaSwapProcess[] = [];
+    for (const item of record.running) {
+      if (!item || typeof item !== "object") return undefined;
       const row = item as { model?: unknown; state?: unknown };
-      if (typeof row.model !== "string") {
-        return [];
-      }
-      return [
-        {
-          model: row.model,
-          state: typeof row.state === "string" ? row.state : "unknown",
-        },
-      ];
-    });
+      if (typeof row.model !== "string") return undefined;
+      processes.push({ model: row.model, state: typeof row.state === "string" ? row.state : "unknown" });
+    }
+    return processes;
   }
   if (typeof record.model === "string") {
     return [
@@ -84,7 +81,7 @@ export function parseRunning(body: string): LlamaSwapProcess[] {
       },
     ];
   }
-  return [];
+  return undefined;
 }
 
 export function joinListen(listen: string, path: string): string {
@@ -105,6 +102,7 @@ function mapProcessState(state: string | undefined): {
     case "starting":
       return { service: "Running", listening: true };
     case "stopping":
+      return { service: "Unknown", listening: false };
     case "stopped":
     case "shutdown":
       return { service: "Stopped", listening: false };
@@ -138,7 +136,16 @@ export class LlamaSwapBackend implements RuntimeBackend {
   }
 
   async list(): Promise<RuntimeHealth[]> {
-    return Promise.all([...this.runtimes.keys()].map((id) => this.health(id)));
+    const listeners = new Map<string, Promise<Map<string, LlamaSwapProcess> | undefined>>();
+    return Promise.all([...this.runtimes.values()].map(async runtime => {
+      const listen = runtime.deployment.listen.replace(/\/$/, "");
+      let processes = listeners.get(listen);
+      if (!processes) {
+        processes = this.running(listen).then(rows => rows && new Map(rows.map(row => [row.model, row])));
+        listeners.set(listen, processes);
+      }
+      return await this.healthFromRunning(runtime, await processes);
+    }));
   }
 
   async health(runtimeId: string, signal?: AbortSignal): Promise<RuntimeHealth> {
@@ -156,6 +163,13 @@ export class LlamaSwapBackend implements RuntimeBackend {
 
     const processes = await this.running(runtime.deployment.listen, signal);
     throwIfAborted(signal);
+    return await this.healthFromRunning(runtime, processes && new Map(processes.map(row => [row.model, row])), signal);
+  }
+
+  private async healthFromRunning(
+    runtime: LlamaSwapRuntimeDefinition, processes: ReadonlyMap<string, LlamaSwapProcess> | undefined, signal?: AbortSignal,
+  ): Promise<RuntimeHealth> {
+    const runtimeId = runtime.id;
     if (processes === undefined) {
       return {
         runtimeId,
@@ -168,7 +182,7 @@ export class LlamaSwapBackend implements RuntimeBackend {
       };
     }
 
-    const process = processes.find((item) => item.model === runtime.deployment.modelId);
+    const process = processes.get(runtime.deployment.modelId);
     const mapped = mapProcessState(process?.state);
     if (process?.state !== "ready") {
       return {
@@ -235,15 +249,19 @@ export class LlamaSwapBackend implements RuntimeBackend {
       const status = deriveStatus({ ...health, startingGraceExpired: false });
       existing.instance.status = status;
       if (status === "HOT" || status === "BUSY") return existing.instance;
-      await this.load(runtime, signal);
-      await this.waitHealthy(runtime, signal);
-      existing.instance.status = "HOT";
-      return existing.instance;
+      if (status === "STARTING") {
+        await this.waitHealthy(runtime, signal);
+        existing.instance.status = "HOT";
+        return existing.instance;
+      }
+      if (status !== "COLD") {
+        throw new LifecycleError("start_failed", `cannot confirm that runtime ${runtime.id} has stopped`);
+      }
     }
     const conflicting = [...this.instances.values()].find(
       (record) => record.instance.runtimeId === runtime.id,
     );
-    if (conflicting) {
+    if (conflicting && conflicting !== existing) {
       throw new LifecycleError(
         "revision_conflict",
         `runtime ${runtime.id} already has a different provider revision`,
@@ -252,6 +270,7 @@ export class LlamaSwapBackend implements RuntimeBackend {
     throwIfAborted(signal);
     this.runtimes.set(runtime.id, runtime);
     await this.loadObserved(runtime, signal);
+    throwIfAborted(signal);
     const generation = (this.generations.get(runtime.id) ?? 0) + 1;
     this.generations.set(runtime.id, generation);
     const instance: ProviderInstance = {
@@ -265,6 +284,7 @@ export class LlamaSwapBackend implements RuntimeBackend {
       status: "HOT",
       createdAt: new Date().toISOString(),
     };
+    if (existing) this.instances.delete(existing.instance.id);
     this.instances.set(instance.id, { instance, runtime });
     return instance;
   }
@@ -291,6 +311,11 @@ export class LlamaSwapBackend implements RuntimeBackend {
     const record = this.instances.get(instanceId);
     if (!record) return;
     await this.unload(record.runtime);
+    const processes = await this.running(record.runtime.deployment.listen);
+    const state = processes?.find(process => process.model === record.runtime.deployment.modelId)?.state;
+    if (!processes || (state !== undefined && mapProcessState(state).service !== "Stopped")) {
+      throw new LifecycleError("stop_failed", `cannot confirm that runtime ${record.runtime.id} has stopped`);
+    }
     this.instances.delete(instanceId);
   }
 
@@ -413,9 +438,7 @@ export class LlamaSwapBackend implements RuntimeBackend {
       if (!response.ok) {
         return undefined;
       }
-      const parsed = JSON.parse(response.body) as { running?: unknown; model?: unknown } | null;
-      if (!parsed || typeof parsed !== "object" || (!Array.isArray(parsed.running) && typeof parsed.model !== "string")) return undefined;
-      return parseRunning(response.body);
+      return parseRunningObservation(response.body);
     } catch {
       throwIfAborted(signal);
       return undefined;

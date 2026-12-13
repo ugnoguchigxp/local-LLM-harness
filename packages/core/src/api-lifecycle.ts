@@ -5,7 +5,8 @@ export function apiOperationLifecycle(
   operationId: string,
 ): { classification: ApiLifecycleClass; successor?: string } {
   if (
-    path.startsWith("/v1/management/local-services/")
+    operationId === "retryMeshGeneration"
+    || path.startsWith("/v1/management/")
     || path.startsWith("/v1/artifacts/")
     || path.startsWith("/v1/artifact-operations/")
     || path.startsWith("/v1/runtime-releases")
@@ -28,6 +29,7 @@ export function apiOperationLifecycle(
 }
 
 export type ApiOperationOwner =
+  | "docling-files"
   | "local-services"
   | "health"
   | "service-activity"
@@ -41,11 +43,16 @@ export type ApiOperationOwner =
   | "agent-connection"
   | "service-harness"
   | "inference-gateway"
+  | "mesh"
+  | "decision-training"
+  | "compute"
+  | "video"
   | "music"
   | "image-artifact"
   | "release-management";
 
 export type ApiOperationAuthority =
+  | "api-or-local-service-bearer"
   | "local-service-bearer"
   | "management-bearer"
   | "public"
@@ -101,8 +108,9 @@ export function apiOperationPolicy(
   authority: ApiOperationAuthority;
 } {
   let owner: ApiOperationOwner;
-  if (/^\/v1\/(local-services|local-service-leases|management\/local-services)/.test(path)) owner = "local-services";
-  else if (path === "/health" || path === "/ready" || path === "/v1/release-convergence") owner = "health";
+  if (path.startsWith("/v1/docling/")) owner = "docling-files";
+  else if (/^\/v1\/(local-services|local-service-leases|management\/local-services)/.test(path)) owner = "local-services";
+  else if (path === "/v1/management/drain" || path === "/health" || path === "/ready" || path === "/v1/release-convergence") owner = "health";
   else if (path === "/v1/activity") owner = "service-activity";
   else if (path === "/metrics") owner = "telemetry";
   else if (path.startsWith("/v1/monitoring/")) owner = "monitoring";
@@ -120,13 +128,17 @@ export function apiOperationPolicy(
     || path.startsWith("/v2/context-views") || path.startsWith("/v1/generation-attempts")
     || path.startsWith("/v1/context-forget-operations")) {
     owner = "personal-state";
-  } else if (path.startsWith("/v1/music/")) owner = "music";
-  else if (path.startsWith("/v1/image-artifacts") || path.startsWith("/v1/image-imports/") || path === "/v1/images/generations") owner = "image-artifact";
+  } else if (path.startsWith("/v1/3d/")) owner = "mesh";
+  else if (path.startsWith("/v1/compute/")) owner = "compute";
+  else if (path.startsWith("/v1/decision/")) owner = "decision-training";
+  else if (path.startsWith("/v1/videos")) owner = "video";
+  else if (path.startsWith("/v1/music/")) owner = "music";
+  else if (path.startsWith("/v1/image-artifacts") || path.startsWith("/v1/image-imports") || path === "/v1/images/generations") owner = "image-artifact";
   else if (path.startsWith("/v1/artifacts/") || path.startsWith("/v1/artifact-operations/")
     || path.startsWith("/v1/runtime-releases") || path.startsWith("/v1/deployments/")) {
     owner = "release-management";
   } else if (path.startsWith("/v1/chat/") || path.startsWith("/v1/audio/")
-    || path === "/v1/images/vectorize" || path.startsWith("/v1/embed") || path.startsWith("/v1/systemone") || path === "/v1/models") {
+    || (path === "/v1/images/vectorize" || path === "/v2/images/vectorize") || path.startsWith("/v1/vision/") || path.startsWith("/v1/embed") || path.startsWith("/v1/systemone") || path === "/v1/models") {
     owner = "inference-gateway";
   } else if (path.startsWith("/v1/allocations/") || path === "/v1/allocations"
     || path === "/prepare" || path === "/resolve" || path === "/release"
@@ -138,7 +150,7 @@ export function apiOperationPolicy(
   }
 
   const lifecycle = apiOperationLifecycle(path, operationId);
-  const authority: ApiOperationAuthority = owner === "local-services"
+  const authority: ApiOperationAuthority = owner === "docling-files" ? "api-or-local-service-bearer" : owner === "local-services"
     ? path.startsWith("/v1/management/") ? "management-bearer" : "local-service-bearer"
     : lifecycle.classification === "management"
     ? "api-and-management-bearer"
@@ -153,18 +165,19 @@ export function apiOperationPolicy(
     : ["listServices", "getAsrServiceHealth", "createTranscription"].includes(operationId)
     ? "configurable-api-bearer"
     : [
-      "countChatInputTokens", "createEmbedding", "createImageVectorization", "getPersonalStateCapability", "provisionContextSource", "getContextSourceOperation",
+      "countChatInputTokens", "createEmbedding", "createSystemOneDecision", "createVisualPerception", "createImageVectorization", "createImageVectorizationV2", "getPersonalStateCapability", "provisionContextSource", "getContextSourceOperation",
       "createContextMeasurement", "getContextMeasurement", "createContextViewV2", "getContextViewV2",
       "getGenerationAttempt", "cancelGenerationAttempt", "createContextForgetOperation", "getContextForgetOperation",
     ].includes(operationId)
     ? "provider-bearer"
     : [
-      "getAgentProviderHealth", "createChatCompletion", "createTranscription", "createSpeech", "createContext",
+      "getAgentProviderHealth", "createChatCompletion", "createTranscription", "createSpeech", "streamSpeech", "listVoices", "createContext",
     ].includes(operationId)
     ? "api-or-provider-bearer"
     : "api-bearer";
 
   const consumers: Readonly<Record<ApiOperationOwner, readonly string[]>> = {
+    "docling-files": ["eumenes-editor", "document-consumer", "operator"],
     "local-services": ["local-service-consumer", "operator"],
     health: ["operator", "service-monitor"],
     "service-activity": ["daemon-consumer", "service-monitor"],
@@ -178,6 +191,10 @@ export function apiOperationPolicy(
     "agent-connection": ["agent-consumer"],
     "service-harness": ["service-harness-consumer"],
     "inference-gateway": ["openai-compatible-consumer"],
+    mesh: ["mesh-consumer", "operator"],
+    "decision-training": ["decision-consumer", "operator"],
+    compute: ["eumenes-compute", "agent-consumer", "operator"],
+    video: ["video-consumer", "operator"],
     music: ["music-consumer", "operator"],
     "image-artifact": ["agent-consumer", "operator"],
     "release-management": ["operator"],

@@ -27,9 +27,8 @@ export const chatCompletionRequestSchema = z.object({
   model: z.string().min(1),
   messages: z.array(chatCompletionMessageSchema),
   stream: z.boolean().optional(),
+  // Standard OpenAI field. It is a cache namespace, never an authentication token.
   prompt_cache_key: z.string().max(1024).nullable().optional(),
-  reasoning_effort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"]).nullable().optional()
-    .describe("Model-dependent reasoning effort. LFM2.5 and LFM3 support low, medium (default), high, and the local max extension."),
   response_format: chatCompletionResponseFormatSchema.optional(),
 }).passthrough();
 
@@ -39,6 +38,7 @@ export const audioSpeechRequestSchema = z.object({
   voice: z.string().min(1).optional(),
   style: z.union([z.string().min(1), z.number().int().nonnegative()]).optional(),
   response_format: z.string().min(1).optional(),
+  stream: z.boolean().optional(),
   speed: z.number().finite().positive().optional(),
   pitch_scale: z.number().finite().min(-0.15).max(0.15).optional(),
   intonation_scale: z.number().finite().min(0).max(2).optional(),

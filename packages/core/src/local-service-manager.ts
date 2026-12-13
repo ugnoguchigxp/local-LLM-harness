@@ -3,10 +3,12 @@ import {
   serviceInstanceToken, legacyServiceInstanceToken, localServiceIdle, localServiceRevision, localServiceLeaseRequestSchema, localServiceRenewSchema, localServiceDefinitionSchema,
   type LocalServiceActivity, type LocalServiceDefinition, type LocalServiceLease, type LocalServiceBackend, type LocalServiceJournal,
 } from "./local-service";
-import type { ServiceResourceLedger } from "./service-resource-ledger";
+import { ServiceMemoryAdmissionError, type ServiceResourceLedger } from "./service-resource-ledger";
+import { memoryResourceError } from "./resource-errors";
 
 export class LocalServiceError extends Error {
-  constructor(readonly code: string, readonly status: 400 | 401 | 403 | 404 | 409 | 429 | 503 = 409) { super(code); }
+  constructor(readonly code: string, readonly status: 400 | 401 | 403 | 404 | 409 | 429 | 503 = 409,
+    readonly resourceError?: NonNullable<ReturnType<typeof memoryResourceError>>) { super(code); }
 }
 type Entry = {
   definition: LocalServiceDefinition; revision: string; generation: number;
@@ -44,6 +46,8 @@ export class LocalServiceManager {
   constructor(definitions: LocalServiceDefinition[], private readonly backend: LocalServiceBackend, private readonly options: {
     bootEpoch: string; journal: LocalServiceJournal; ledger: ServiceResourceLedger;
     reserve: (id: string, d: LocalServiceDefinition) => void;
+    reclaimMemory?: (d: LocalServiceDefinition) => Promise<void>;
+    runStartup?: (d: LocalServiceDefinition, work: () => Promise<void>) => Promise<void>;
     now?: () => number; sleep?: (ms: number) => Promise<void>; onEvent?: (name: string, service: string, reason?: string) => void;
   }) {
     if (definitions.length > 64) throw new Error("too_many_local_services");
@@ -131,6 +135,7 @@ export class LocalServiceManager {
     } // Preserve corrupt/unsupported evidence; require administrator recovery.
   }
   list() { return [...this.entries.keys()].map(id => this.status(id)); }
+  hasActiveLeases() { return [...this.leases.values()].some(l => ["starting", "ready"].includes(l.status) && Date.parse(l.expiresAt) > this.now()); }
   status(id: string) {
     const e = this.entry(id);
     return { id, revision: e.revision, generation: e.generation, state: e.state,
@@ -153,7 +158,7 @@ export class LocalServiceManager {
     const { principal: _, endpoint: __, ...publicLease } = l;
     return { ...publicLease, ...(l.status === "ready" ? { endpoint: e.definition.deployment.publicEndpoint } : {}) };
   }
-  async ensure(id: string, principal: string, key: string, raw: unknown): Promise<LocalServiceLease> {
+  async ensure(id: string, principal: string, key: string, raw: unknown, memoryReclaimed = false): Promise<LocalServiceLease> {
     if (this.journalBlocked) throw new LocalServiceError("journal_recovery_required", 503);
     if (this.closing) throw new LocalServiceError("draining", 503);
     if (!key || key.length > 192) throw new LocalServiceError("idempotency_key_required", 400);
@@ -170,7 +175,7 @@ export class LocalServiceManager {
     if (e.pending && !["starting", "ready", "draining"].includes(e.state)) {
       // Recheck idempotency, capacity, closing and state after the transition.
       await e.pending.catch(() => {});
-      return this.ensure(id, principal, key, request);
+      return this.ensure(id, principal, key, request, memoryReclaimed);
     }
     if (e.state === "ready" && !this.fresh(e)) throw new LocalServiceError("readiness_unknown", 503);
     if (e.state === "failed") throw new LocalServiceError(e.error ?? "service_failed", 503);
@@ -178,7 +183,19 @@ export class LocalServiceManager {
       if (e.startupFailures >= 3) throw new LocalServiceError("startup_retry_limit");
       if (this.now() < e.nextStartAt) throw new LocalServiceError("startup_cooldown", 503);
       // No await between AI accounting, Service reservation, and marking STARTING.
-      try { this.options.reserve(id, e.definition); } catch (err) { throw new LocalServiceError(err instanceof Error ? err.message : "resource_exhausted", 503); }
+      try { this.options.reserve(id, e.definition); } catch (err) {
+        if (!memoryReclaimed && this.options.reclaimMemory && err instanceof Error
+          && ["memory_exhausted", "live_memory_exhausted"].includes(err.message)) {
+          try { await this.options.reclaimMemory(e.definition); }
+          catch { throw new LocalServiceError("memory_reclamation_failed", 503); }
+          // Recheck idempotency, shutdown, capacity and generation after recovery.
+          return this.ensure(id, principal, key, request, true);
+        }
+        const resourceError = err instanceof ServiceMemoryAdmissionError
+          ? memoryResourceError(err.admission.reason, err.admission.message, err.admission.nodes)
+          : err instanceof Error ? memoryResourceError(err.message, err.message) : undefined;
+        throw new LocalServiceError(resourceError?.code ?? (err instanceof Error ? err.message : "resource_exhausted"), 503, resourceError);
+      }
       e.generation++; e.state = "starting"; e.error = undefined; e.idleSince = undefined; e.nextPollAt = undefined; e.activity = undefined; e.appBootId = undefined; e.drainToken = undefined; e.instanceToken = null;
       const task = this.start(e); e.pending = task;
       void task.then(() => { if (e.pending === task) e.pending = undefined; }, () => { if (e.pending === task) e.pending = undefined; e.state = "failed"; e.error = "journal_failed"; });
@@ -191,6 +208,17 @@ export class LocalServiceManager {
     return this.get(leaseId, principal);
   }
   private async start(e: Entry): Promise<void> {
+    try {
+      if (this.options.runStartup) return await this.options.runStartup(e.definition, () => this.startTracked(e));
+      return await this.startTracked(e);
+    } catch (error) {
+      e.state = "failed";
+      e.error = error instanceof Error && error.name === "TimeoutError" ? "startup_timeout" : "startup_failed";
+      this.failLeases(e, e.error); this.event(e, e.error);
+      await this.save();
+    }
+  }
+  private async startTracked(e: Entry): Promise<void> {
     const deadline = this.now() + e.definition.readiness.timeoutSeconds * 1000;
     try {
       await this.save(); await this.backend.start(e.definition);

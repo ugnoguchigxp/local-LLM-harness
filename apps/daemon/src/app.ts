@@ -1,6 +1,15 @@
-import { ZodError } from "zod";
+import { registerSpeechSocket } from "./speech-socket";
+import { registerMeshRoutes } from "./routes/mesh";
+import { registerVideoRoutes } from "./routes/videos";
+import { onDemandPolicy } from "./on-demand-policy";
+import { OnDemandBusyError } from "@larm/core";
 import { LlamaPromptRetention } from "@larm/backends";
+import { DecisionManager, DecisionError } from "./decision-manager";
+import { openDecisionSession } from "./decision-connection";
+import { registerDecisionRoutes } from "./routes/decision";
+import { ZodError } from "zod";
 import { registerLocalServiceRoutes } from "./routes/local-services";
+import { registerDoclingDocumentRoutes } from "./routes/docling-documents";
 import { LocalServiceError } from "./local-service-manager";
 import type { ServiceActivityState } from "@larm/core";
 import {
@@ -12,6 +21,7 @@ import {
   releaseRequestSchema,
   resolveRequestSchema,
   getRuntime,
+  errorResponseSchema,
 } from "@larm/core";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import type { AppDeps } from "./app-types";
@@ -58,9 +68,11 @@ import { registerManagedContextRoutes } from "./routes/managed-context";
 import { registerPersonalStateRoutes } from "./routes/personal-state";
 import { registerInferenceRoutes } from "./routes/inference";
 import { registerImageArtifactRoutes } from "./routes/image-artifacts";
-import { registerImageImportRoutes } from "./routes/image-imports";
 import { registerImageGenerationRoutes } from "./routes/image-generations";
 import { registerMusicRoutes } from "./routes/music";
+import { registerComputeRoutes } from "./routes/compute";
+import { computeService } from "@larm/core";
+import { ComputeError } from "@larm/core";
 import { registerAllocationRoutes } from "./routes/allocations";
 import { registerAgentConnectionRoutes } from "./routes/agent-connections";
 import { registerLegacyControlRoutes } from "./routes/legacy-control";
@@ -107,6 +119,7 @@ export function createAppComponents(deps: AppDeps) {
     getRegistry: () => deps.registry,
     executionGate,
     timeoutMs: deps.providerProbeTimeoutMs ?? 15_000,
+    promptRetentionKey: deps.promptRetentionKey,
     fetchImpl: deps.gatewayFetch,
     now: deps.now,
   });
@@ -138,7 +151,6 @@ export function createAppComponents(deps: AppDeps) {
   const modelBroker = deps.modelBroker ?? (deps.agentConnectionCatalog
     ? new ModelBroker(deps.control, deps.agentConnectionCatalog, {
       startupTimeoutMs: deps.connectionReadyTimeoutMs ?? 300_000,
-      pollIntervalMs: deps.connectionPollIntervalMs ?? 50,
       leaseTtlSeconds: Math.min(
         86_400,
         Math.max(1, Math.ceil(((deps.connectionReadyTimeoutMs ?? 300_000) + (deps.gatewayTimeoutMs ?? 300_000)) / 1_000) + 60),
@@ -147,6 +159,7 @@ export function createAppComponents(deps: AppDeps) {
       onEvent: deps.onEvent,
     })
     : undefined);
+  let admissionPaused = false;
   let lastObservedActivityState: ServiceActivityState | undefined;
   deps.monitoring?.bind({ observer: {
     getState: deps.getState,
@@ -155,6 +168,12 @@ export function createAppComponents(deps: AppDeps) {
     readiness: deps.getGatewayReadiness, music: deps.musicManager !== undefined, image: deps.imageGenerationProvider !== undefined });
 
   app.onError((err, c) => {
+    if (err instanceof OnDemandBusyError) { c.header("retry-after", "5"); return c.json(errorBody(err.code, err.message), 409); }
+    if (err instanceof ComputeError) {
+      if (err.status === 429 || err.status === 503) c.header("retry-after", "5");
+      return c.json(errorBody(err.code, err.message), err.status);
+    }
+    if (err instanceof DecisionError) return c.json(errorBody(err.code, err.code), err.status);
     if (err instanceof UsageProtectionError) {
       deps.monitoring?.capture({ name: "monitoring_request_rejected", labels: { reason: err.code } });
       return protectionResponse(err, c.req.path);
@@ -162,6 +181,7 @@ export function createAppComponents(deps: AppDeps) {
     if (err instanceof ConnectionTokenError) return c.json(errorBody(err.code, err.message), err.code === "connection_idle_released" ? 409 : 401);
     if (err instanceof ZodError) return c.json(errorBody("invalid_request", "invalid request"), 400);
     if (err instanceof LocalServiceError) {
+      if (err.resourceError) return c.json({ error: err.resourceError }, 503);
       if (err.status === 503 || err.status === 429) c.header("retry-after", "5");
       return c.json(errorBody(err.code, err.code), err.status);
     }
@@ -179,6 +199,19 @@ export function createAppComponents(deps: AppDeps) {
   }));
   if (deps.observability) app.use("*", deps.observability.middleware());
   app.use("*", createAppRequestPolicy(deps, identity));
+  if (deps.onDemandExecution) app.use("*", onDemandPolicy(deps.onDemandExecution));
+
+  // Pause new mutations before replacing backend configuration. Requests which
+  // already passed this boundary finish normally, including queued inference.
+  app.use("*", async (c, next) => {
+    if (admissionPaused && !["GET", "HEAD", "OPTIONS"].includes(c.req.method)
+      && c.req.path !== "/v1/management/drain"
+      && !/^\/v1\/(?:runtime-releases\/[^/]+\/stage|deployments\/[^/]+\/(?:plan|activate|rollback))$/.test(c.req.path)) {
+      c.header("retry-after", "1");
+      return c.json(errorBody("draining", "new work is paused for maintenance"), 503);
+    }
+    await next();
+  });
 
   const agentFeature = (c: Context): AgentConnectionController | Response => {
     if (!deps.apiToken) {
@@ -314,7 +347,14 @@ export function createAppComponents(deps: AppDeps) {
   app.use("/v1/runtime-releases/*", requireManagement);
   app.use("/v1/inspection/*", requireManagement);
 
+  const decisionManager = deps.decisionDataRoot && deps.apiToken
+    ? new DecisionManager(deps.decisionDataRoot, onPhase => openDecisionSession(app, deps.apiToken!, onPhase))
+    : undefined;
+  deps.onDemandExecution?.addBusyCheck(() => decisionManager?.busy ?? false);
+  registerVideoRoutes(app, deps.videoManager);
+  registerDecisionRoutes(app, { manager: decisionManager, apiToken: deps.apiToken });
   const handleGateway = createGatewayHandler({
+    decisionManager,
     deps,
     identity,
     executionGate,
@@ -345,7 +385,8 @@ export function createAppComponents(deps: AppDeps) {
   });
 
   registerLocalServiceRoutes(app, { manager: deps.localServiceManager, principals: deps.localServicePrincipals, managementToken: deps.managementToken, maxBodyBytes: controlMaxBodyBytes });
-  registerHealthRoutes(app, { ...deps, identity }, {
+  registerDoclingDocumentRoutes(app, { files: deps.doclingFiles, apiToken: deps.apiToken, principals: deps.localServicePrincipals });
+  registerHealthRoutes(app, { ...deps, identity, isAdmissionPaused: () => admissionPaused, pauseAdmission: () => { admissionPaused = true; } }, {
     get current() { return lastObservedActivityState; },
     set current(value) { lastObservedActivityState = value; },
   });
@@ -370,7 +411,8 @@ export function createAppComponents(deps: AppDeps) {
     if (result.replay) c.header("x-larm-idempotent-replay", "true");
     if (result.location) c.header("location", result.location);
     if (result.retryAfterSeconds) c.header("retry-after", String(result.retryAfterSeconds));
-    else if (result.status === 202 || result.status === 503) c.header("retry-after", "1");
+    else if (result.status === 202 || (result.status === 503
+      && errorResponseSchema.safeParse(result.body).data?.error.retry !== "after_capacity_change")) c.header("retry-after", "1");
     if (result.status === 204) return c.body(null, 204);
     return c.json(result.body, result.status as 200 | 201 | 202 | 400 | 401 | 403 | 404 | 409 | 410 | 429 | 503);
   };
@@ -400,7 +442,8 @@ export function createAppComponents(deps: AppDeps) {
     personalStateMaxSourceBytes: deps.personalStateMaxSourceBytes ?? 256 * 1024 * 1024,
   });
 
-  registerAgentProfileRoutes(app, deps, agentFeature, agentResult);
+  registerAgentProfileRoutes(app, { ...deps, compute: () => deps.computeManager?.available && deps.computePublicOrigin ? computeService(deps.computePublicOrigin) : undefined }, agentFeature, agentResult);
+  registerComputeRoutes(app, { manager: deps.computeManager, apiToken: deps.apiToken, protectedToken: deps.protectedConsumerToken });
 
   registerAgentConnectionRoutes(app, {
     protectedConsumerToken: deps.protectedConsumerToken,
@@ -427,6 +470,7 @@ export function createAppComponents(deps: AppDeps) {
     now: deps.now,
   });
 
+  registerSpeechSocket(app, handleGateway, agentConnections);
   registerInferenceRoutes(app, {
     modelBroker,
     gatewayMaxBodyBytes: deps.gatewayMaxBodyBytes ?? 4 * 1024 * 1024,
@@ -434,9 +478,9 @@ export function createAppComponents(deps: AppDeps) {
     handleGateway,
   });
 
-  registerImageImportRoutes(app, deps.imageArtifactManager);
-  registerImageArtifactRoutes(app, deps.imageArtifactManager);
-  registerImageGenerationRoutes(app, deps.imageGenerationProvider);
+  registerMeshRoutes(app, { manager: deps.meshManager, managementToken: deps.managementToken, maxBodyBytes: controlMaxBodyBytes, viewerPath: deps.meshViewerPath ?? "/srv/ai/apps/trellis-cpp-v0.8.1-vulkan/model-viewer-4.1.0.min.js" });
+  registerImageArtifactRoutes(app, deps.imageArtifactManager, deps.imageImportManager, Boolean(deps.apiToken));
+  registerImageGenerationRoutes(app, deps.imageGenerationProvider, deps.onEvent);
 
   registerMusicRoutes(app, {
     manager: deps.musicManager,

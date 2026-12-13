@@ -1,6 +1,7 @@
 import type { ServiceMemoryReservation } from "@larm/core";
 import {
   admittedAllocation,
+  memoryResourceError,
   type Allocation,
   type ClusterState,
   type Registry,
@@ -17,12 +18,16 @@ export type AllocationCapacityPlan =
     ok: false;
     reason: string;
     result: {
-      status: 409;
+      status: 409 | 503;
       body: {
         error: {
           code: "resource_exhausted";
           message: string;
           admission?: ReturnType<typeof evaluateAllocationAdmission>["nodes"];
+          type?: string;
+          resource?: "memory";
+          reason?: "memory_exhausted" | "live_memory_exhausted";
+          retry?: "after_capacity_change";
         };
       };
     };
@@ -67,7 +72,11 @@ export function planAllocationCapacity(input: {
     telemetryMaxAgeMs: input.telemetryMaxAgeMs,
     ...(input.requireFreshTelemetry ? { now: input.now } : {}),
   });
-  const capacityBlocked = !admission.ok && input.conflictsWithAdmitted;
+  // Swap-group exclusion is independent of memory capacity. Multiple leases
+  // of the same multi-session runtime must remain shareable.
+  const exclusiveConflict = hasAllocationResourceConflict(input.registry, input.allocations,
+    input.runtimeIds, a => admittedAllocation(a.status), true);
+  const capacityBlocked = exclusiveConflict || (!admission.ok && input.conflictsWithAdmitted);
   const waiting = input.capacityPolicy === "wait" && (
     conflictsWithWaiter
     || conflictsWithHigherPriority
@@ -75,7 +84,7 @@ export function planAllocationCapacity(input: {
     || capacityBlocked
     || input.providerSwitchHoldUntil !== undefined
   );
-  if ((!admission.ok || input.providerSwitchHoldUntil !== undefined || conflictsWithHigherPriority) && !waiting) {
+  if ((!admission.ok || exclusiveConflict || input.providerSwitchHoldUntil !== undefined || conflictsWithHigherPriority) && !waiting) {
     const held = input.providerSwitchHoldUntil !== undefined;
     const reason = conflictsWithHigherPriority
       ? "higher_priority_allocation_active"
@@ -91,13 +100,14 @@ export function planAllocationCapacity(input: {
       : admission.ok
       ? "runtime resources are unavailable"
       : admission.message;
+    const memoryError = memoryResourceError(reason, message, admission.nodes);
     return {
       ok: false,
       reason,
       result: {
-        status: 409,
+        status: memoryError ? 503 : 409,
         body: {
-          error: {
+          error: memoryError ?? {
             code: "resource_exhausted",
             message,
             admission: admission.nodes,

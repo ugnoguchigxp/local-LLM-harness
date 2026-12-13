@@ -1,5 +1,3 @@
-# Model binaries live under /srv/ai/models and are deliberately not part of this repository.
-# Pin the source revision here; record a checksum after each deliberate model replacement.
 models:
   unlimited-svg-q8:
     kind: file
@@ -45,30 +43,6 @@ models:
     sha256: 1d8e6e58eefc093e09d6332f081516e1ddbd5b35cfca7f35463fb270db230b1e
     quantization: F16
     runtime: llama.cpp-cpu
-  lfm3-1.7b-qad-q4-0:
-    kind: file
-    role: experimental-conversation-llm
-    source: https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF
-    revision: b3f2ae5d73cd3c91bf40e8ba752c648aa05dffdf
-    filename: LFM3-1.7B-QAD-Q4_0.gguf
-    path: /srv/ai/models/lfm3-1.7b-gguf/LFM3-1.7B-QAD-Q4_0.gguf
-    bytes: 1049615680
-    sha256: 43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452
-    quantization: QAD_Q4_0
-    runtime: llama.cpp-vulkan
-
-  lfm25-24b-a2b-qad-q4-0:
-    kind: file
-    role: preferred-conversation-llm
-    source: https://huggingface.co/LiquidAI/LFM2.5-24B-A2B-GGUF
-    revision: 0912d33141f77e10705345a6732bfd83f0252fdc
-    filename: LFM2.5-24B-A2B-QAD-Q4_0.gguf
-    path: /srv/ai/models/lfm25-24b-a2b/LFM2.5-24B-A2B-QAD-Q4_0.gguf
-    bytes: 13578190880
-    sha256: d1c03f73ecaf61017d70419eec9e5dc0b05d50ae26c23d522829b934fbabf8a5
-    quantization: QAD_Q4_0
-    runtime: llama.cpp-vulkan
-
   ruri-v3-30m:
     kind: snapshot
     role: speaking-attitude-encoder
@@ -80,10 +54,15 @@ models:
     snapshotDigest: d263781470cc3568afa6b847bf6c5249a56fad37ae88ce585e860a093ea1b522
     runtime: ruri-ort-1.30.0-cpu
     files:
-      - { path: config.json, bytes: 1323, sha256: 3230a8666ce50d245a0e68f5bff4682c419c541f1212ba001a497f327fb7a9e5 }
-      - { path: model.safetensors, bytes: 146828152, sha256: e94155e342cbfc33280c345c6e2912905fb5de6e1a3adeb938f395aafd2f8832 }
-      - { path: tokenizer.json, bytes: 6724873, sha256: 0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062 }
-
+      - path: config.json
+        bytes: 1323
+        sha256: 3230a8666ce50d245a0e68f5bff4682c419c541f1212ba001a497f327fb7a9e5
+      - path: model.safetensors
+        bytes: 146828152
+        sha256: e94155e342cbfc33280c345c6e2912905fb5de6e1a3adeb938f395aafd2f8832
+      - path: tokenizer.json
+        bytes: 6724873
+        sha256: 0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062
   laya-multilingual:
     kind: snapshot
     role: evaluation-system-one
@@ -95,12 +74,59 @@ models:
     snapshotDigest: f3db11bdcf3eb23c56453fadf4332cd4ba2dcbd095f5286ba015bf04936fcbaa
     runtime: laya-0.3.20-cpu
     files:
-      - { path: encoder/config.json, sourcePath: multilingual/encoder/config.json, bytes: 1938, sha256: 83f6916d13ef0f556ac461f28308dc2bffa7ebeadee8ec9e2db5812020ea5bb4 }
-      - { path: model.safetensors, sourcePath: multilingual/model.safetensors, bytes: 643835514, sha256: 9d628fd971b700382ac6f65920a86f149777b2e748e0c955fb3b19695aa8f204 }
-      - { path: rl_agent_config.json, sourcePath: multilingual/rl_agent_config.json, bytes: 472, sha256: 25061739243b617ad88d1219ba6f8a9c86c5881ca28df024fa2d9b3b2fcc30c6 }
-      - { path: tokenizer/tokenizer.json, sourcePath: multilingual/tokenizer/tokenizer.json, bytes: 34363188, sha256: 609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f }
-      - { path: tokenizer/tokenizer_config.json, sourcePath: multilingual/tokenizer/tokenizer_config.json, bytes: 524, sha256: 6c6b2d8e3c84ce0e671c129cd6b374b235d6f9863042a5836358d00a89bbb5a1 }
-
+      - path: encoder/config.json
+        sourcePath: multilingual/encoder/config.json
+        bytes: 1938
+        sha256: 83f6916d13ef0f556ac461f28308dc2bffa7ebeadee8ec9e2db5812020ea5bb4
+      - path: model.safetensors
+        sourcePath: multilingual/model.safetensors
+        bytes: 643835514
+        sha256: 9d628fd971b700382ac6f65920a86f149777b2e748e0c955fb3b19695aa8f204
+      - path: rl_agent_config.json
+        sourcePath: multilingual/rl_agent_config.json
+        bytes: 472
+        sha256: 25061739243b617ad88d1219ba6f8a9c86c5881ca28df024fa2d9b3b2fcc30c6
+      - path: tokenizer/tokenizer.json
+        sourcePath: multilingual/tokenizer/tokenizer.json
+        bytes: 34363188
+        sha256: 609d8f4c067cd3950f88594c5a802616cea245823836ef5848ee4fc40aab5b6f
+      - path: tokenizer/tokenizer_config.json
+        sourcePath: multilingual/tokenizer/tokenizer_config.json
+        bytes: 524
+        sha256: 6c6b2d8e3c84ce0e671c129cd6b374b235d6f9863042a5836358d00a89bbb5a1
+  ruri-v3-130m:
+    kind: snapshot
+    role: preferred-embedding
+    source: https://huggingface.co/cl-nagoya/ruri-v3-130m
+    revision: e3114c6ee10dbab8b4b235fbc6dcf9dd4d5ac1a6
+    path: /srv/ai/models/ruri-v3-130m-source-e3114c6e
+    totalBytes: 537136591
+    maxFiles: 7
+    snapshotDigest: fa2a331b5cf4291d7f46c0e5add8a6e91e04d47ed150ac2b38e489a89663ed33
+    quantization: FP32
+    runtime: onnxruntime-1.30.0-cpu-export-opset18
+    files:
+      - path: 1_Pooling/config.json
+        bytes: 296
+        sha256: e2a0d01443aead19eabdc1478d36b71f9f1ac51cc1db115c1d9d036d5106751c
+      - path: config.json
+        bytes: 1324
+        sha256: d1dd6fc1235582f38e4d6820d4ca5b4e8e7a118320a9e346dffec162c2793284
+      - path: model.safetensors
+        bytes: 528573472
+        sha256: 1c342581efc23d0b50b92fb11ac1eeb02719691bcc59bdc0dc0b09a36b4fc6d1
+      - path: special_tokens_map.json
+        bytes: 968
+        sha256: 30bf8256f9a1eb3287af2a9b7940465e29a38aad4a459a3e773bb3a14bd34c0f
+      - path: tokenizer.json
+        bytes: 6724873
+        sha256: 0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062
+      - path: tokenizer.model
+        bytes: 1831879
+        sha256: 008293028e1a9d9a1038d9b63d989a2319797dfeaa03f171093a57b33a3a8277
+      - path: tokenizer_config.json
+        bytes: 3779
+        sha256: 34004511993472f15c7202074284c57788c161fb6567de164b8e0c0266f155e4
   multilingual-e5-small-onnx-qint8:
     kind: snapshot
     role: preferred-embedding
@@ -113,13 +139,30 @@ models:
     quantization: QInt8
     runtime: fastembed-5.17.4-ort
     files:
-      - { path: config.json, sourcePath: onnx/config.json, bytes: 653, sha256: bbb7c1333fc4b3e27fbc9cd5d2070aabcc1d4dfb99917c3633e772f97545a6b6 }
-      - { path: model.onnx, sourcePath: onnx/model_qint8_avx512_vnni.onnx, bytes: 118346824, sha256: dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88 }
-      - { path: sentencepiece.bpe.model, sourcePath: onnx/sentencepiece.bpe.model, bytes: 5069051, sha256: cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865 }
-      - { path: special_tokens_map.json, sourcePath: onnx/special_tokens_map.json, bytes: 167, sha256: d05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7 }
-      - { path: tokenizer.json, sourcePath: onnx/tokenizer.json, bytes: 17082730, sha256: 0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39 }
-      - { path: tokenizer_config.json, sourcePath: onnx/tokenizer_config.json, bytes: 443, sha256: a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b }
-
+      - path: config.json
+        sourcePath: onnx/config.json
+        bytes: 653
+        sha256: bbb7c1333fc4b3e27fbc9cd5d2070aabcc1d4dfb99917c3633e772f97545a6b6
+      - path: model.onnx
+        sourcePath: onnx/model_qint8_avx512_vnni.onnx
+        bytes: 118346824
+        sha256: dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88
+      - path: sentencepiece.bpe.model
+        sourcePath: onnx/sentencepiece.bpe.model
+        bytes: 5069051
+        sha256: cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865
+      - path: special_tokens_map.json
+        sourcePath: onnx/special_tokens_map.json
+        bytes: 167
+        sha256: d05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7
+      - path: tokenizer.json
+        sourcePath: onnx/tokenizer.json
+        bytes: 17082730
+        sha256: 0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39
+      - path: tokenizer_config.json
+        sourcePath: onnx/tokenizer_config.json
+        bytes: 443
+        sha256: a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b
   qwen38-primary:
     kind: file
     role: resident-llm
@@ -131,7 +174,6 @@ models:
     sha256: fb89c78d2be91cdb68eaaaa45b1270710bf34aa721dc1f0b9e3aa7b98d2e1da9
     quantization: ROCmFP4_FAST
     runtime: q38rocm
-
   qwen38-worker-quality:
     kind: file
     role: preferred-llm
@@ -143,7 +185,6 @@ models:
     sha256: 3f227079003add2511437e5b1e94812e363385225bf6a9b47b0054a72bc8b01e
     quantization: UD-Q4_K_XL
     runtime: llama.cpp-vulkan
-
   qwen38-worker-efficientthink-q3:
     kind: file
     role: preferred-llm
@@ -156,7 +197,6 @@ models:
     sha256: 89bb7b2ef82dd758f001f2c7d58e035f9188d2c0ccb35ef42fb56f51870f6e48
     quantization: Q3-LynnStyle
     runtime: llama.cpp-vulkan
-
   qwen38-efficientthink-mtp:
     kind: file
     role: mtp-draft
@@ -168,7 +208,6 @@ models:
     bytes: 1680271648
     sha256: 051a1764cff8c4f3ee6ae8b00593a0364c7539c67fa50ffc58f3f96509fca38e
     quantization: Q4_0
-
   qwen38-worker-fast:
     kind: file
     role: preferred-llm
@@ -180,7 +219,6 @@ models:
     sha256: ede16c7b36e578ca87a8c70e011e4b4633a32c831c0ce76d0f474582384e671d
     quantization: Q4_0
     runtime: llama.cpp-vulkan
-
   qwen38-mtp:
     kind: file
     role: mtp-draft
@@ -192,7 +230,6 @@ models:
     bytes: 1369590656
     sha256: 50d9ce5a6da381bbcfb31061cf73df94a90e6faf8efeddee379a9cb8f1501c6e
     quantization: Q4_0
-
   qwen35-2b-q4-k-m:
     kind: file
     role: preferred-decision-llm
@@ -204,7 +241,6 @@ models:
     sha256: aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223
     quantization: Q4_K_M
     runtime: llama.cpp-vulkan
-
   lfm25-1.2b-jp-q4-k-m:
     kind: file
     role: evaluation-backchannel-llm
@@ -216,7 +252,6 @@ models:
     sha256: 608beed14e975a4edd8932c42ac3e64cf1c97da4ee2c5f2c7b6bfbcdb1a90680
     quantization: Q4_K_M
     runtime: llama.cpp-vulkan
-
   gemma3-1b-it-q4-k-m:
     kind: file
     role: evaluation-backchannel-llm
@@ -228,7 +263,6 @@ models:
     sha256: 8ccc5cd1f1b3602548715ae25a66ed73fd5dc68a210412eea643eb20eb75a135
     quantization: Q4_K_M
     runtime: llama.cpp-vulkan
-
   gemma4-e4b-it-qat-q4-0:
     kind: file
     role: preferred-conversation-llm
@@ -240,7 +274,6 @@ models:
     sha256: 676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee
     quantization: QAT-Q4_0
     runtime: llama.cpp-vulkan
-
   gemma4-26b-a4b-it-qat-q4-0:
     kind: file
     role: evaluation-conversation-llm
@@ -252,7 +285,6 @@ models:
     sha256: 3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d
     quantization: QAT-Q4_0
     runtime: llama.cpp-vulkan
-
   qwen36-35b-speed:
     kind: file
     role: preferred-llm
@@ -264,7 +296,6 @@ models:
     sha256: ac0e2c1189e055faa36eff361580e79c5bd6f8e76bffb4ce547f167d53e31a61
     quantization: UD-Q4_K_M
     runtime: llama.cpp-vulkan
-
   ornith15-35b-speed:
     kind: file
     role: preferred-llm
@@ -276,7 +307,6 @@ models:
     sha256: 0f907917a1bfe4e0ca0d281e5709dcf34b6277063e94fab29491bb5c80fda696
     quantization: Q4_0_ROCMFP4_STRIX_LEAN
     runtime: q38rocm-vulkan
-
   ornith15-vision-bf16:
     kind: file
     role: vision-projector
@@ -288,7 +318,6 @@ models:
     sha256: d9ce31026d1cb1f3f8d5152e2e2a014d9d2b302b6c93a7dc07bb0a0487f52837
     quantization: BF16
     runtime: llama.cpp-vulkan
-
   ornith15-35b-quality:
     kind: file
     role: preferred-llm
@@ -300,7 +329,6 @@ models:
     sha256: 91df97de5845100e850b4b5ec5ff35695382020b880fad6f7f51787b3a953bd0
     quantization: Q5_K_M
     runtime: llama.cpp-vulkan
-
   qwen3-asr-main:
     kind: snapshot
     role: resident-stt
@@ -311,17 +339,36 @@ models:
     maxFiles: 10
     snapshotDigest: 40c5daeda5f7b72437f9a87c2a17b684e5d8cdf53e60f78a306c4a96821a27bc
     files:
-      - { path: chat_template.json, bytes: 1161, sha256: 75a8cfca24f00de72d796fbfed6858fc9614ef3dabd8696684cc3bc03a9c58ff }
-      - { path: config.json, bytes: 6194, sha256: 2e74a751548b8ad7d7526d29365ad8144c345d8b412b1152d25dc6698452712f }
-      - { path: generation_config.json, bytes: 142, sha256: 1da527824d81e07118facff437e03f2e24a23311e3bdeb2368973fe77e5f275c }
-      - { path: merges.txt, bytes: 1671853, sha256: 8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5 }
-      - { path: model-00001-of-00002.safetensors, bytes: 4220320824, sha256: a4cd1f1a04d90b757dc7f7dd26254e69a013b19e80efe590a83c6a3bde8608d6 }
-      - { path: model-00002-of-00002.safetensors, bytes: 478200688, sha256: 6e0b9d9e09e2e0238e7ef3cc8a484ab387e91b90f1900bedf88bc92d7929ccfc }
-      - { path: model.safetensors.index.json, bytes: 64821, sha256: f994739fe38e5210b9e3e8ce6c6307315e2ceac3cb630e7b7414d69dce520f60 }
-      - { path: preprocessor_config.json, bytes: 330, sha256: 45e120a4eda2c20c5d7f2ea9354e63536bf35e27aa573fb7cdf78017b378770d }
-      - { path: tokenizer_config.json, bytes: 12487, sha256: 4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c }
-      - { path: vocab.json, bytes: 2776833, sha256: ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910 }
-
+      - path: chat_template.json
+        bytes: 1161
+        sha256: 75a8cfca24f00de72d796fbfed6858fc9614ef3dabd8696684cc3bc03a9c58ff
+      - path: config.json
+        bytes: 6194
+        sha256: 2e74a751548b8ad7d7526d29365ad8144c345d8b412b1152d25dc6698452712f
+      - path: generation_config.json
+        bytes: 142
+        sha256: 1da527824d81e07118facff437e03f2e24a23311e3bdeb2368973fe77e5f275c
+      - path: merges.txt
+        bytes: 1671853
+        sha256: 8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5
+      - path: model-00001-of-00002.safetensors
+        bytes: 4220320824
+        sha256: a4cd1f1a04d90b757dc7f7dd26254e69a013b19e80efe590a83c6a3bde8608d6
+      - path: model-00002-of-00002.safetensors
+        bytes: 478200688
+        sha256: 6e0b9d9e09e2e0238e7ef3cc8a484ab387e91b90f1900bedf88bc92d7929ccfc
+      - path: model.safetensors.index.json
+        bytes: 64821
+        sha256: f994739fe38e5210b9e3e8ce6c6307315e2ceac3cb630e7b7414d69dce520f60
+      - path: preprocessor_config.json
+        bytes: 330
+        sha256: 45e120a4eda2c20c5d7f2ea9354e63536bf35e27aa573fb7cdf78017b378770d
+      - path: tokenizer_config.json
+        bytes: 12487
+        sha256: 4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c
+      - path: vocab.json
+        bytes: 2776833
+        sha256: ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910
   qwen3-asr-fallback:
     kind: snapshot
     role: optional-stt
@@ -332,15 +379,30 @@ models:
     maxFiles: 8
     snapshotDigest: f875aed4bba9e00f466773ed70bf08db6b3ceecdf59b5877d269e9da5ae2dcea
     files:
-      - { path: chat_template.json, bytes: 1161, sha256: 75a8cfca24f00de72d796fbfed6858fc9614ef3dabd8696684cc3bc03a9c58ff }
-      - { path: config.json, bytes: 6193, sha256: 76d3ae4601ce939830b2517f4a6cadb86cc51316c3900af6b020b051c21a478c }
-      - { path: generation_config.json, bytes: 142, sha256: 1da527824d81e07118facff437e03f2e24a23311e3bdeb2368973fe77e5f275c }
-      - { path: merges.txt, bytes: 1671853, sha256: 8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5 }
-      - { path: model.safetensors, bytes: 1876091704, sha256: 79d6cbd4c98c7bbffe9db2edac07f56cd6637d0d5944b27f6c2b8353840323ea }
-      - { path: preprocessor_config.json, bytes: 330, sha256: 45e120a4eda2c20c5d7f2ea9354e63536bf35e27aa573fb7cdf78017b378770d }
-      - { path: tokenizer_config.json, bytes: 12487, sha256: 4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c }
-      - { path: vocab.json, bytes: 2776833, sha256: ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910 }
-
+      - path: chat_template.json
+        bytes: 1161
+        sha256: 75a8cfca24f00de72d796fbfed6858fc9614ef3dabd8696684cc3bc03a9c58ff
+      - path: config.json
+        bytes: 6193
+        sha256: 76d3ae4601ce939830b2517f4a6cadb86cc51316c3900af6b020b051c21a478c
+      - path: generation_config.json
+        bytes: 142
+        sha256: 1da527824d81e07118facff437e03f2e24a23311e3bdeb2368973fe77e5f275c
+      - path: merges.txt
+        bytes: 1671853
+        sha256: 8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5
+      - path: model.safetensors
+        bytes: 1876091704
+        sha256: 79d6cbd4c98c7bbffe9db2edac07f56cd6637d0d5944b27f6c2b8353840323ea
+      - path: preprocessor_config.json
+        bytes: 330
+        sha256: 45e120a4eda2c20c5d7f2ea9354e63536bf35e27aa573fb7cdf78017b378770d
+      - path: tokenizer_config.json
+        bytes: 12487
+        sha256: 4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c
+      - path: vocab.json
+        bytes: 2776833
+        sha256: ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910
   reazonspeech-k2-v2-shadow:
     kind: snapshot
     role: evaluation-stt
@@ -353,12 +415,21 @@ models:
     quantization: int8-fp32
     runtime: sherpa-onnx-cpu
     files:
-      - { path: README.md, bytes: 1188, sha256: 7debad4c9430f3310ad6d119fce385787c1c19f3ebc0cabe685a48dbe72a4de0 }
-      - { path: decoder-epoch-99-avg-1.onnx, bytes: 11767836, sha256: 58b18211ae06265466bfa17172dab574df94f76c8bcb61a3640c28ba860e4124 }
-      - { path: encoder-epoch-99-avg-1.int8.onnx, bytes: 154670139, sha256: 2c7bd08a8a99f9ddd0d9e458456577b1f6279214e51426f114f9eced44c54e1d }
-      - { path: joiner-epoch-99-avg-1.onnx, bytes: 10720115, sha256: d38a81d1191c9ed6de6a1719503692e07e3e973e2364adde0abae5eaaded1174 }
-      - { path: tokens.txt, bytes: 45754, sha256: 2c3ac659818a48a0c04010e0593bbc4d7c8a24a054340b01131499c05fd52def }
-
+      - path: README.md
+        bytes: 1188
+        sha256: 7debad4c9430f3310ad6d119fce385787c1c19f3ebc0cabe685a48dbe72a4de0
+      - path: decoder-epoch-99-avg-1.onnx
+        bytes: 11767836
+        sha256: 58b18211ae06265466bfa17172dab574df94f76c8bcb61a3640c28ba860e4124
+      - path: encoder-epoch-99-avg-1.int8.onnx
+        bytes: 154670139
+        sha256: 2c7bd08a8a99f9ddd0d9e458456577b1f6279214e51426f114f9eced44c54e1d
+      - path: joiner-epoch-99-avg-1.onnx
+        bytes: 10720115
+        sha256: d38a81d1191c9ed6de6a1719503692e07e3e973e2364adde0abae5eaaded1174
+      - path: tokens.txt
+        bytes: 45754
+        sha256: 2c3ac659818a48a0c04010e0593bbc4d7c8a24a054340b01131499c05fd52def
   reazonspeech-espnet-v2-shadow:
     kind: snapshot
     role: evaluation-stt
@@ -371,13 +442,24 @@ models:
     quantization: fp32
     runtime: espnet-pytorch-rocm
     files:
-      - { path: .gitattributes, bytes: 1519, sha256: 11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361 }
-      - { path: README.md, bytes: 1156, sha256: 5bb9e4ad635675b30a5ebf9ba376379653c16cf05fe756ee6759fe0baa03483d }
-      - { path: exp/asr_stats_raw_jp_char/train/feats_stats.npz, bytes: 1402, sha256: e7072024477dacaacefee023eb0f20909b9a364cc6a1f1a705e2911c357a9029 }
-      - { path: exp/asr_train_asr_conformer_raw_jp_char/config.yaml, bytes: 35307, sha256: b3cdd227cd79e1505f7d89d68997e281120bb3fad95b196b3be39f54445a092c }
-      - { path: exp/asr_train_asr_conformer_raw_jp_char/valid.acc.ave_10best.pth, bytes: 475764096, sha256: 50fb91cd12aed7ea9f8e7035c659c98ee3bc56b15c831f6dbbbf66b380838f5c }
-      - { path: meta.yaml, bytes: 400, sha256: a530523d90b425b4ca28d8c58c8730a3015521e0c15bbf7d2962fefee5bf938e }
-
+      - path: .gitattributes
+        bytes: 1519
+        sha256: 11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361
+      - path: README.md
+        bytes: 1156
+        sha256: 5bb9e4ad635675b30a5ebf9ba376379653c16cf05fe756ee6759fe0baa03483d
+      - path: exp/asr_stats_raw_jp_char/train/feats_stats.npz
+        bytes: 1402
+        sha256: e7072024477dacaacefee023eb0f20909b9a364cc6a1f1a705e2911c357a9029
+      - path: exp/asr_train_asr_conformer_raw_jp_char/config.yaml
+        bytes: 35307
+        sha256: b3cdd227cd79e1505f7d89d68997e281120bb3fad95b196b3be39f54445a092c
+      - path: exp/asr_train_asr_conformer_raw_jp_char/valid.acc.ave_10best.pth
+        bytes: 475764096
+        sha256: 50fb91cd12aed7ea9f8e7035c659c98ee3bc56b15c831f6dbbbf66b380838f5c
+      - path: meta.yaml
+        bytes: 400
+        sha256: a530523d90b425b4ca28d8c58c8730a3015521e0c15bbf7d2962fefee5bf938e
   kotoba-whisper-v2-q5-shadow:
     kind: file
     role: evaluation-stt
@@ -389,7 +471,6 @@ models:
     sha256: 4a3b92192b5d3578ff854a5876213e2e27af0c2d357492c2d14271e82c303658
     quantization: Q5_0
     runtime: whisper.cpp-cpu
-
   whisper-large-v3-turbo-q5-trial:
     kind: file
     role: trial-resident-stt
@@ -401,7 +482,6 @@ models:
     sha256: 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
     quantization: Q5_0
     runtime: whisper.cpp-hip
-
   kitten-tts-nano-fp32:
     kind: file
     role: english-tts
@@ -413,7 +493,6 @@ models:
     sha256: 320564d2615f235de972ca27a7f39551c94185cfa24ca85b07a29084135f1e5e
     quantization: FP32
     runtime: kittentts-onnx
-
   kitten-tts-nano-voices:
     kind: file
     role: english-tts-voices
@@ -424,7 +503,6 @@ models:
     bytes: 3278902
     sha256: 8aa7cee235abb0739cb51e6559685f65a4dacd95568833d05699b1633f519b3f
     runtime: kittentts-onnx
-
   kitten-tts-nano-config:
     kind: file
     role: english-tts-config
@@ -435,7 +513,6 @@ models:
     bytes: 688
     sha256: b66006ccbeccd4de5fc3c9272059c47f5725df7215fd889785c03602652fab64
     runtime: kittentts-onnx
-
   qwen3-tts-expressive:
     kind: snapshot
     role: preferred-tts
@@ -446,18 +523,39 @@ models:
     maxFiles: 11
     snapshotDigest: b28faa06766da85c667918066dc441079fd88122f80e69eb175710587f385583
     files:
-      - { path: config.json, bytes: 4908, sha256: 81aca2b6fac304944d8acf345272d8a9a727d5fc2e2e66b222ab4729340c7455 }
-      - { path: generation_config.json, bytes: 245, sha256: f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa }
-      - { path: merges.txt, bytes: 1671839, sha256: 599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3 }
-      - { path: model.safetensors, bytes: 1811626576, sha256: bc3c7e785eb961179c25450d1acff03f839e0002f2f3a5aeb67b5735c0fa2adb }
-      - { path: preprocessor_config.json, bytes: 127, sha256: efdde1022ea9d76928bf7a9cd53139138f5ba2e466e837f08f6105ab1af1c119 }
-      - { path: speech_tokenizer/config.json, bytes: 2336, sha256: ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167 }
-      - { path: speech_tokenizer/configuration.json, bytes: 76, sha256: 6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd }
-      - { path: speech_tokenizer/model.safetensors, bytes: 682293092, sha256: 836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258 }
-      - { path: speech_tokenizer/preprocessor_config.json, bytes: 234, sha256: fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb }
-      - { path: tokenizer_config.json, bytes: 7344, sha256: dc3c31c3bdaedd5016382bb3cbe07323026775ad51f5a4fb564505992ae4a670 }
-      - { path: vocab.json, bytes: 2776833, sha256: ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910 }
-
+      - path: config.json
+        bytes: 4908
+        sha256: 81aca2b6fac304944d8acf345272d8a9a727d5fc2e2e66b222ab4729340c7455
+      - path: generation_config.json
+        bytes: 245
+        sha256: f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa
+      - path: merges.txt
+        bytes: 1671839
+        sha256: 599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3
+      - path: model.safetensors
+        bytes: 1811626576
+        sha256: bc3c7e785eb961179c25450d1acff03f839e0002f2f3a5aeb67b5735c0fa2adb
+      - path: preprocessor_config.json
+        bytes: 127
+        sha256: efdde1022ea9d76928bf7a9cd53139138f5ba2e466e837f08f6105ab1af1c119
+      - path: speech_tokenizer/config.json
+        bytes: 2336
+        sha256: ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167
+      - path: speech_tokenizer/configuration.json
+        bytes: 76
+        sha256: 6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd
+      - path: speech_tokenizer/model.safetensors
+        bytes: 682293092
+        sha256: 836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258
+      - path: speech_tokenizer/preprocessor_config.json
+        bytes: 234
+        sha256: fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb
+      - path: tokenizer_config.json
+        bytes: 7344
+        sha256: dc3c31c3bdaedd5016382bb3cbe07323026775ad51f5a4fb564505992ae4a670
+      - path: vocab.json
+        bytes: 2776833
+        sha256: ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910
   ornith15-35b-strix-lean:
     kind: file
     role: preferred-llm
@@ -480,123 +578,6 @@ models:
     sha256: 666d2f7736bfa140f44d67ba7bcb0827aa5718462f13850af294d72c1f09b218
     quantization: Q8_0
     runtime: transcribe.cpp-vulkan
-
-  d1-2b:
-    kind: snapshot
-    role: game-decision-provider
-    source: https://huggingface.co/LiquidAI/d1-2B
-    revision: 97c57047d5852d77e02dfac211f8768aff77a8b2
-    path: /srv/ai/models/d1-2b
-    totalBytes: 3854722915
-    maxFiles: 35
-    snapshotDigest: 369206d99ec65fcd02a612b917620dc9fd5770f00899704b8933a86fdac5d0b8
-    runtime: d1-torch-rocm-gfx1151
-    files:
-      - path: LICENSE
-        bytes: 10574
-        sha256: 4d28ca14dedc0b3d0fcc2b3339f0e79931faa33874f3d24f522183a8fc70068c
-      - path: README.md
-        bytes: 42038
-        sha256: feaec5e687b4db9f4e1f51314d2cd873fbe705446160bdba092dfb234686f2c5
-      - path: api.py
-        bytes: 11734
-        sha256: d57845b414b6766cd0410f0437080244320adebd4f9f031a03777acbec243d2a
-      - path: attention.py
-        bytes: 19450
-        sha256: 2608cc3f48bc3f906b64244322df81de5a18cd1faa8243680713289d5540fd2c
-      - path: box.py
-        bytes: 7747
-        sha256: 1a123160ce3c94c25074132407c41d553601a6d8cb7056c814397ad0718dd16f
-      - path: calibration.json
-        bytes: 4924
-        sha256: e534464458f485d800fe6cc896ac241590bbc8cd54f5af08f7b3064b0d884d69
-      - path: calibration.py
-        bytes: 2867
-        sha256: 04243c3a2c1c727440184901dd60a4b4b04f72204dc577bd9f30b0ea3373d114
-      - path: chat_template.jinja
-        bytes: 12748
-        sha256: 66f3050983faa01907ac9897dcb01827b669917badfb512e610449a9eab32041
-      - path: config.json
-        bytes: 2903
-        sha256: ffdc4c996152d23dbe8a2659a8c6aabe2992aa3fa3a41601dd0fca8771d6f332
-      - path: configuration_lfm3.py
-        bytes: 7136
-        sha256: cd9e8499d5e764e058c7aa1bb62234a0592acdf086126bea36770eb9e45e48cf
-      - path: configuration_lfm3_vl.py
-        bytes: 9892
-        sha256: d65e130693c7415a0b20b527e2c8df5322112cd8e7e4b3793348a2ddcd0343be
-      - path: depthwise.py
-        bytes: 3119
-        sha256: 0e55c1d97227ebdb144503f1726b93693ea1232d8e9a98e4c60c044fbfdb6ce1
-      - path: grid.py
-        bytes: 1714
-        sha256: a5626b67094eda0a4a22d50e73346f3bc2f1b4b6eb6d95ba64333c6f71592eff
-      - path: image_processing_lfm3_vl.py
-        bytes: 13085
-        sha256: 4f319e51f80051bce417db52df568a94ff3ea9a4527e1e0844f8ed3e21934b4b
-      - path: integrations_lfm3.py
-        bytes: 8739
-        sha256: 4c443aab5945ef28298f7c4b58fb4c303dd9dec8fcb21adfca966b92e9caef00
-      - path: json_spans.py
-        bytes: 2060
-        sha256: 91c4a6d585a58dfe7e06e4430f4516956f8143523a3e2de870bc8dd92ba20375
-      - path: lfm3.py
-        bytes: 10067
-        sha256: 7e90cdc38526be73d435a120ef1722099538255622186be6caa9c84afa2bc180
-      - path: media.py
-        bytes: 13064
-        sha256: 1b2c76ba9fa13e75bf8b66caa9294682e76fbf463fe56c13b4e1f47c96e81e8e
-      - path: model.safetensors
-        bytes: 3836417920
-        sha256: b5e573687315e82ea80f4f7dd8d76b5cec3b6ee97e3509fd0493cfebb203719f
-      - path: modeling_d1.py
-        bytes: 3914
-        sha256: 214d3477cef38e7831f2b4fb0250ace7fb1aeac5b02066fcfd5cc030c541fd72
-      - path: modeling_d1_lfm3_vl.py
-        bytes: 369
-        sha256: 68d71f38188f07d11ad8af7cb557c8edc87536eb0db20870b7c5e6ae58fe5f30
-      - path: modeling_lfm3.py
-        bytes: 43385
-        sha256: 1617c42a7e3ccb97c810867536a8f6bb71f3543db00cafda9b3bd7a571ec72b9
-      - path: modeling_lfm3_vl.py
-        bytes: 46052
-        sha256: c61dd6d90425d126de8402a9aa0a2a9d0241910100b719b8ab2bfee65e5e974f
-      - path: native_lfm3.py
-        bytes: 1268
-        sha256: 8c7e7533b406315546d7a4eaceb83c8a49bed4dac7cb29328a76fa9f972e8a19
-      - path: native_lfm3_vl.py
-        bytes: 1387
-        sha256: 90574b978c7138f36ea9970fff4fb691ad9ccd472580ae20c4110de090ed4b94
-      - path: parsing.py
-        bytes: 16157
-        sha256: 0f0a05e7f2eee037f2e5ce1fefc984ff34824e07e7999120d94563a82642b54a
-      - path: pointer.py
-        bytes: 7700
-        sha256: 53e7b403d5f9d6f24e18a3f08b4dd9e93fea6da1da7eaeea92d07a4700cfedb3
-      - path: processing_lfm3_vl.py
-        bytes: 13012
-        sha256: f4198f935ff6474cb1f44d5bdf02248f800a11eb7fc782dc1a168889b0b53da8
-      - path: processor_config.json
-        bytes: 1254
-        sha256: 37396ef3370083a04381ef25f9e1b50dec184b8cdcf08cf718feb8944ad8f3bc
-      - path: prompt.py
-        bytes: 34677
-        sha256: e5344f65481374da6b30e5ceda2a5ee398100b13ee69ed2ce52ac42713a7a048
-      - path: runner.py
-        bytes: 22405
-        sha256: ac195b19f60f985a6081ccecc1a5c9f7c9fbe6711e8916c0e9835aaaac0bc2a2
-      - path: slots.py
-        bytes: 2463
-        sha256: 67adea5fb377a79832827c43054b4ce94de0fa48f5ba0a39e6f2867b7e59f373
-      - path: tokenizer.json
-        bytes: 17908258
-        sha256: a39eed58008cbcbc09e5b629b81338a654269c64cd13348aaa6090f4db75c7e7
-      - path: tokenizer_config.json
-        bytes: 623
-        sha256: 594a96e4caedd07536a595b48f5dc84655bd672b715b6ac891ca3d503d439f76
-      - path: video_processing_lfm3_vl.py
-        bytes: 18210
-        sha256: 597ca93c1df97f746166b93f3431edec4da6d938a1b3a60a9bf9900e54ab4e93
   d1-3b:
     kind: snapshot
     role: game-decision-provider
@@ -712,3 +693,161 @@ models:
       - path: vocab.json
         bytes: 6722759
         sha256: ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003
+  lfm25-24b-a2b-qad-q4-0:
+    kind: file
+    role: preferred-conversation-llm
+    source: https://huggingface.co/LiquidAI/LFM2.5-24B-A2B-GGUF
+    revision: 0912d33141f77e10705345a6732bfd83f0252fdc
+    filename: LFM2.5-24B-A2B-QAD-Q4_0.gguf
+    path: /srv/ai/models/lfm25-24b-a2b/LFM2.5-24B-A2B-QAD-Q4_0.gguf
+    bytes: 13578190880
+    sha256: d1c03f73ecaf61017d70419eec9e5dc0b05d50ae26c23d522829b934fbabf8a5
+    quantization: QAD_Q4_0
+    runtime: llama.cpp-vulkan
+  lfm3-1.7b-qad-q4-0:
+    kind: file
+    role: experimental-conversation-llm
+    source: https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF
+    revision: b3f2ae5d73cd3c91bf40e8ba752c648aa05dffdf
+    filename: LFM3-1.7B-QAD-Q4_0.gguf
+    path: /srv/ai/models/lfm3-1.7b-gguf/LFM3-1.7B-QAD-Q4_0.gguf
+    bytes: 1049615680
+    sha256: 43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452
+    quantization: QAD_Q4_0
+    runtime: llama.cpp-vulkan
+  audio8-tts-realistic-snapshot:
+    kind: snapshot
+    role: japanese-tts
+    source: https://huggingface.co/Edge0/Audio8-TTS-Realistic-0.6b
+    revision: 1e857568bfd4f02931aca3988ee773a44d2d26d3
+    path: /srv/ai/models/Edge0/Audio8-TTS-Realistic-0.6b
+    totalBytes: 2565482033
+    maxFiles: 17
+    snapshotDigest: 1ffafdc92df31450b8d580c612883fd8771dcd5a7d8ce01c1938f6952e084e62
+    files:
+      - path: .gitattributes
+        bytes: 1570
+        sha256: 34448b82c17d60fec9b65b1f093c115ddbaadc04beb1b0140b6bfed2e012a930
+      - path: LICENSE
+        bytes: 11357
+        sha256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
+      - path: NOTICE
+        bytes: 95
+        sha256: 819129644b28fb066221d782dd27a6fe1d35f33f46718d4e61570614fb38854e
+      - path: README.md
+        bytes: 15699
+        sha256: 171b0dfaa758e1b798ff548828d81b3ab85a2087bc006ab2f19c347f8396c00b
+      - path: codec.pth
+        bytes: 1349857559
+        sha256: c310505aa11fe2f6cc63b8d3130dc7e77e73227774f5c62575769b1f47a8d048
+      - path: config.json
+        bytes: 1692
+        sha256: a6a2189cb6938b117ad388bad1e4ad786df416170046a0082f07fad28438de0c
+      - path: configuration_arktts.py
+        bytes: 4554
+        sha256: 27fa4fd4073ef1983a48919a4562300cace84687335035a9b9a077966e1ac04e
+      - path: generation_config.json
+        bytes: 190
+        sha256: afdc07303d332679ab9b71265c7c1b8519ace777cfa8cac057b30f01f08b5023
+      - path: model.safetensors
+        bytes: 1202342528
+        sha256: f590053e980a45ebcbb2e787cff4f2dead932b2b61e5cf54d05664d9764e12d8
+      - path: modeling_arktts.py
+        bytes: 34737
+        sha256: b320b6c875e6a57afb9745cc98fc72c116d9df6b3bf20d092a5ad3095026911f
+      - path: modeling_arktts_codec.py
+        bytes: 19838
+        sha256: e1d6b0e1ef1e9ad303dc01d45d86229cf7f2e98d06a7b426234a7e4d7e3ede68
+      - path: preprocessor_config.json
+        bytes: 254
+        sha256: e626df9aa1cbe25c4e0999a470c6598d58f172169a5488357b594795d85b5208
+      - path: processing_arktts.py
+        bytes: 11185
+        sha256: eba6ecb6b7f0e221bcd19c5e3fe5978e677faf6b362912ff4febc08c3dc7f9df
+      - path: processor_config.json
+        bytes: 207
+        sha256: 4df1f6d2a8ca9d1976b75378847a9de6c3d4db6e34240788b7b9ffa053c00aa2
+      - path: special_tokens_map.json
+        bytes: 101864
+        sha256: c2ff18fde6e43b7408435bc8ed079af74531befba549358a97cbc59ce606bc6b
+      - path: tokenizer.json
+        bytes: 12217872
+        sha256: f24e08099d45a8adf3f52f5f0b03276e433bb9d689bb15fcbcc48ce58744588b
+      - path: tokenizer_config.json
+        bytes: 860832
+        sha256: b8d149343ae425b0da67e6708686aceb51be7815d9792f265fc12ff04d5e9856
+  router-xsmall-v2-int8:
+    kind: snapshot
+    role: dynamic-router-cross-encoder
+    source: https://huggingface.co/hotchpotch/japanese-reranker-xsmall-v2
+    revision: de99fd2f16c7b5df1df1bcc1d9ad2c16d88ce93a
+    path: /srv/ai/models/router-xsmall-v2-int8
+    totalBytes: 44092062
+    maxFiles: 2
+    snapshotDigest: 4deb6bd0b22aad2f26d371b57659e50f742cd1340d809cd952e9297d87114fd8
+    runtime: router-ort-1.30.0-cpu
+    files:
+      - path: onnx/model_qint8_avx512_vnni.onnx
+        bytes: 37367189
+        sha256: 7a4bb85d2149dc863d9e7f741d1ea7977f6d2ee520a03af8896638b4ea95d4b0
+      - path: tokenizer.json
+        bytes: 6724873
+        sha256: 0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062
+  ruri-context-conv20-s0-fp32-v1:
+    kind: snapshot
+    role: context-reranker-finetuned
+    source: https://huggingface.co/cl-nagoya/ruri-v3-reranker-310m
+    revision: conversation20-s0-20261103-7fa6f2a9dbceb24f
+    path: /srv/ai/models/ruri-context-conv20-s0-fp32-v1
+    totalBytes: 1269392500
+    maxFiles: 6
+    snapshotDigest: 667d3cd0e42be3884dd2dc83140edd7053e435a02f232a7f296520b2f50ab784
+    runtime: ruri-context-torch213-rocm10-fp32
+    files:
+      - path: config.json
+        bytes: 1282
+        sha256: d8c040798e076ba876f1fdcb406a0fda5b261f1d05727afb173479291db8e967
+      - path: model.safetensors
+        bytes: 1260829436
+        sha256: 7fa6f2a9dbceb24fdfae12fb7a2b6993e69a42af906e895eb1122ad452c50f45
+      - path: special_tokens_map.json
+        bytes: 968
+        sha256: 30bf8256f9a1eb3287af2a9b7940465e29a38aad4a459a3e773bb3a14bd34c0f
+      - path: tokenizer.json
+        bytes: 6725126
+        sha256: db4fb3d9ea24bc4ed42b5fa1c6dab84519a3c4d06ea678aeeb5c8370c7f7baf2
+      - path: tokenizer.model
+        bytes: 1831879
+        sha256: 008293028e1a9d9a1038d9b63d989a2319797dfeaa03f171093a57b33a3a8277
+      - path: tokenizer_config.json
+        bytes: 3809
+        sha256: 19ae1f488cd5cdd5c0294658426f69be3c2950031461a45922cd615a4a3ad794
+  ruri-context-conv20-structure-v1-s0-fp32-v1:
+    kind: snapshot
+    role: context-reranker-finetuned
+    source: https://huggingface.co/cl-nagoya/ruri-v3-reranker-310m
+    revision: conversation20-structure-v1-s0-20261103-167add95d136c921
+    path: /srv/ai/models/ruri-context-conv20-structure-v1-s0-fp32-v1
+    totalBytes: 1269392500
+    maxFiles: 6
+    snapshotDigest: f37887498f9bd1b6aa8997020e9fc3152ab82924043e40eb075853636d5d7c92
+    runtime: ruri-context-torch213-rocm10-fp32
+    files:
+      - path: config.json
+        bytes: 1282
+        sha256: d8c040798e076ba876f1fdcb406a0fda5b261f1d05727afb173479291db8e967
+      - path: model.safetensors
+        bytes: 1260829436
+        sha256: 167add95d136c921676ed88e975abb05098f524bd67f9fd9344ce5d6dd691732
+      - path: special_tokens_map.json
+        bytes: 968
+        sha256: 30bf8256f9a1eb3287af2a9b7940465e29a38aad4a459a3e773bb3a14bd34c0f
+      - path: tokenizer.json
+        bytes: 6725126
+        sha256: db4fb3d9ea24bc4ed42b5fa1c6dab84519a3c4d06ea678aeeb5c8370c7f7baf2
+      - path: tokenizer.model
+        bytes: 1831879
+        sha256: 008293028e1a9d9a1038d9b63d989a2319797dfeaa03f171093a57b33a3a8277
+      - path: tokenizer_config.json
+        bytes: 3809
+        sha256: 19ae1f488cd5cdd5c0294658426f69be3c2950031461a45922cd615a4a3ad794

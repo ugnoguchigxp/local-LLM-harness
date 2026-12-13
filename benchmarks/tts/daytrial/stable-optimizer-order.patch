@@ -1,0 +1,22 @@
+diff --git a/irodori_tts/optim.py b/irodori_tts/optim.py
+index 2f67969..3f07e41 100644
+--- a/irodori_tts/optim.py
++++ b/irodori_tts/optim.py
+@@ -135,7 +135,7 @@ def _partition_adamw_params(
+     no_decay: list[torch.nn.Parameter] = []
+     pretrained_decay: list[torch.nn.Parameter] = []
+     pretrained_no_decay: list[torch.nn.Parameter] = []
+-    for name, p in model.named_parameters():
++    for name, p in sorted(model.named_parameters()):
+         if not p.requires_grad:
+             continue
+         has_decay = _use_weight_decay(name, p)
+@@ -183,7 +183,7 @@ def _partition_muon_params(
+         if isinstance(module, torch.nn.Embedding)
+         for parameter in module.parameters(recurse=False)
+     }
+-    for name, p in model.named_parameters():
++    for name, p in sorted(model.named_parameters()):
+         if not p.requires_grad:
+             continue
+         has_decay = _use_weight_decay(name, p)

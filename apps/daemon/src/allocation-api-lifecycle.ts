@@ -27,9 +27,11 @@ export type AllocationApiLifecycleOptions = {
   hasFreshState: () => boolean;
   getState: () => ClusterState;
   scheduleAllocationExpiry: (allocation: Allocation) => void;
+  updateStartupDeadline?: (allocation: Allocation, operation: Operation) => void;
   clearAllocationTimer: (id: string) => void;
   detachLegacyAllocation: (id: string) => void;
   providerInstances: Pick<ProviderInstanceManager, "releaseAllocation">;
+  currentInstance?: (id: string) => boolean;
   foregroundPriorityThreshold: () => number;
   holdForegroundProviders: (allocation: Allocation) => void;
   allocationLabels: (allocation: Allocation) => Record<string, string>;
@@ -43,25 +45,42 @@ export class AllocationApiLifecycle {
   constructor(private readonly options: AllocationApiLifecycleOptions) {}
 
   renewAllocation(id: string, ttlSeconds: number) {
+    const renewed = this.renewAllocations([id], ttlSeconds);
+    if (renewed.status !== 200) return renewed;
+    return { status: 200 as const, body: renewed.body[0]! };
+  }
+
+  renewAllocations(ids: readonly string[], ttlSeconds: number) {
     const d = this.options;
     if (d.isDraining()) return draining();
     d.expireDueAllocations();
-    const allocation = d.allocations.get(id);
-    if (!allocation) return d.allocationLookupError(id);
-    if (!activeAllocation(allocation.status)) {
-      return {
-        status: 409 as const,
-        body: {
-          error: {
-            code: "allocation_inactive",
-            message: `allocation ${id} is ${allocation.status}`,
+    const now = d.now();
+    const targets = [];
+    for (const id of new Set(ids)) {
+      const allocation = d.allocations.get(id);
+      if (!allocation) return d.allocationLookupError(id);
+      const operation = allocation.operationId ? d.operations.get(allocation.operationId) : undefined;
+      const starting = operation && (operation.status === "pending" || operation.status === "running");
+      if (!activeAllocation(allocation.status) || (starting && operation.deadlineAt && now >= Date.parse(operation.deadlineAt))) {
+        return {
+          status: 409 as const,
+          body: {
+            error: {
+              code: "allocation_inactive",
+              message: `allocation ${id} cannot be renewed in its current state`,
+            },
           },
-        },
-      };
+        };
+      }
+      targets.push({ allocation, operation: starting ? operation : undefined });
     }
-    allocation.expiresAt = new Date(d.now() + ttlSeconds * 1000).toISOString();
-    d.scheduleAllocationExpiry(allocation);
-    return { status: 200 as const, body: allocation };
+    const expiresAt = new Date(now + ttlSeconds * 1000).toISOString();
+    for (const { allocation, operation } of targets) {
+      allocation.expiresAt = expiresAt;
+      d.scheduleAllocationExpiry(allocation);
+      if (operation) d.updateStartupDeadline?.(allocation, operation);
+    }
+    return { status: 200 as const, body: targets.map(target => target.allocation) };
   }
 
   resolveAllocation(id: string, capability: string) {
@@ -106,6 +125,9 @@ export class AllocationApiLifecycle {
       };
     }
     const snapshot = state.runtimes.find((runtime) => runtime.id === binding.runtime);
+    if (binding.instanceId && d.currentInstance?.(binding.instanceId) === false) {
+      return { status: 409 as const, body: { error: { code: "provider_generation_changed", message: "the allocated provider instance is no longer current" } } };
+    }
     if (!snapshot || (snapshot.status !== "HOT" && snapshot.status !== "BUSY")) {
       if (snapshot) binding.status = snapshot.status;
       return {
@@ -122,7 +144,7 @@ export class AllocationApiLifecycle {
     return { status: 200 as const, body: binding };
   }
 
-  async releaseAllocation(
+  releaseAllocation(
     id: string,
     terminal: "released" | "expired" = "released",
     reason?: Error,
@@ -162,13 +184,27 @@ export class AllocationApiLifecycle {
     return { status: 200 as const, body: allocation };
   }
 
-  async preemptAllocation(id: string, preemptingPriority: number) {
+  preemptAllocation(id: string, preemptingPriority: number) {
+    const candidate = this.preemptionCandidate(id, preemptingPriority);
+    if ("body" in candidate) return candidate;
+    return this.commitPreemptAllocation(candidate, preemptingPriority);
+  }
+
+  preemptAllocations(ids: readonly string[], preemptingPriority: number) {
+    const candidates: Allocation[] = [];
+    for (const id of new Set(ids)) {
+      const candidate = this.preemptionCandidate(id, preemptingPriority);
+      if ("body" in candidate) return candidate;
+      candidates.push(candidate);
+    }
+    for (const allocation of candidates) this.commitPreemptAllocation(allocation, preemptingPriority);
+    return { status: 200 as const };
+  }
+
+  private preemptionCandidate(id: string, preemptingPriority: number) {
     const allocation = this.options.allocations.get(id);
     if (!allocation) return this.options.allocationLookupError(id);
-    if (allocation.status === "released" || allocation.status === "expired") {
-      return { status: 200 as const, body: allocation };
-    }
-    if ((allocation.priority ?? 0) >= preemptingPriority) {
+    if (allocation.status !== "released" && allocation.status !== "expired" && (allocation.priority ?? 0) >= preemptingPriority) {
       return {
         status: 409 as const,
         body: {
@@ -179,6 +215,11 @@ export class AllocationApiLifecycle {
         },
       };
     }
+    return allocation;
+  }
+
+  private commitPreemptAllocation(allocation: Allocation, preemptingPriority: number) {
+    if (allocation.status === "released" || allocation.status === "expired") return { status: 200 as const, body: allocation };
     this.options.emit("allocation_preempted", {
       allocation: allocation.id,
       client: allocation.client ?? "unknown",
@@ -186,7 +227,7 @@ export class AllocationApiLifecycle {
       priority: String(allocation.priority ?? 0),
       preemptingPriority: String(preemptingPriority),
     });
-    return await this.releaseAllocation(
+    return this.releaseAllocation(
       allocation.id,
       "released",
       new AllocationLifecycleError(

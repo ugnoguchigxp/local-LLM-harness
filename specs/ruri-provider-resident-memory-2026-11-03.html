@@ -1,0 +1,270 @@
+<article lang="ja">
+  <h1>Ruriの文脈判定・表情判定を常駐させる場合のメモリ実測</h1>
+  <p>
+    2026-11-03
+    JST。追加学習したRerankerと既存の表情判定を同時に読み込み、短文推論後の使用量を調べた。
+    このFP32構成の常駐予算は約4 GBを目安とする。これは個々の計測値から見積もった予算であり、
+    共有領域を除いた厳密な物理使用量や、長文・多数候補・並列推論のピーク値を示すものではない。
+  </p>
+  <section id="conditions">
+    <h2>測定条件</h2>
+    <p>
+      AMD Radeon 8060S Graphics、共有メモリ方式のホストで測定した。MemTotalは130,148,814,848 bytes。
+      Rerankerは追加学習済みruri-v3-reranker-310mのconversation20 seed
+      0をFP32のPyTorch/ROCmで読み込み、
+      短文2候補を3回推論してから計測した。表情側は稼働中のruri-system-one.service、CPU ONNXの
+      ruri-v3-30mを用いた。表情側の使用量には、同じエンコーダーを共有する既存の意図判定ヘッドも含む。
+      他のサービスは稼働したままであり、システム全体の差分は完全に隔離した実験ではない。
+    </p>
+    <p>
+      学習条件は<a href="./ruri-reranker-conversation20-2026-11-03.html"
+        >会話発話20種類の追加学習記録</a
+      >、 稼働中モデルとの関係は<a href="./ruri-rocm-training-environment-2026-11-03.html"
+        >環境準備の記録</a
+      >を参照する。 3 seedのうち1本だけをロードした値であり、3本を同時に使う前提ではない。
+    </p>
+  </section>
+  <section id="memory">
+    <h2>常駐時の計測値と予算</h2>
+    <table>
+      <caption>
+        GBは10億bytes。PSSは共有ページを按分したプロセス側の値。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">使用量</th>
+          <th scope="col">計測範囲</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Rerankerのプロセス側</th>
+          <td>1.658 GB</td>
+          <td>smaps_rollupのPSS。Pythonとライブラリーを含む。</td>
+        </tr>
+        <tr>
+          <th scope="row">RerankerのGPU管理領域</th>
+          <td>1.642 GB</td>
+          <td>rocm-smiの当該PIDのVRAM USED表示。</td>
+        </tr>
+        <tr>
+          <th scope="row">表情判定のプロセス側</th>
+          <td>0.550 GB</td>
+          <td>稼働中CPU Provider全体のPSS。</td>
+        </tr>
+        <tr>
+          <th scope="row">PyTorchのGPUテンソル</th>
+          <td>1.341 GB</td>
+          <td>上記GPU管理領域の内訳。追加で合算しない。</td>
+        </tr>
+        <tr>
+          <th scope="row">PyTorchのGPU予約領域</th>
+          <td>1.413 GB</td>
+          <td>上記GPU管理領域の内訳。テンソル使用量を含む。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      両プロセスのPSS合計は2.208 GBだが、GPUの使用量全体を表す値ではない。
+      一方、このホストではCPUとGPUが物理メモリを共有し、プロセスに見える共有マッピングもあるため、
+      PSSとGPU管理領域を独立した物理メモリとして厳密に加算することもできない。
+      最初の3項目の単純合計3.850 GBは重複し得る領域を含む概算として扱い、常駐予算を約4 GBとする。
+      運用で推論用の余裕を持たせる場合は5〜6
+      GBを仮の予算とし、実際の最大入力長・候補数・同時実行数で検証する。
+    </p>
+    <p>
+      PythonのimportとGPU初期化だけを済ませた状態からモデルのロード・短文推論後までに、
+      MemAvailableは約2.080 GB減少した。この差分には初期化済みプロセスの1.153 GBのPSSを含まず、
+      既存の表情Providerも開始時から存在するため、両方の合計使用量として使わない。
+      計測後に測定用Rerankerプロセスを終了しており、常設Providerへの切替は実施していない。
+    </p>
+  </section>
+  <section id="fp16-comparison">
+    <h2>FP32とFP16の固定モデル推論比較</h2>
+    <p>
+      2026-11-03 14:37 JSTに追加測定した。新しい学習は行わず、同じconversation20 seed 0の重みを、
+      FP32とFP16の独立した測定プロセスで順番に読み込んだ。稼働中のProviderと保存済みの重みは変更していない。
+      PyTorch 2.13.0+rocm10.0.0、Transformers 4.57.6、SDPA math、CPU 2 thread、TF32無効。
+      モデルパラメーターはそれぞれ全てFP32またはFP16で、スコアを計算するsigmoidの直前にlogitをFP32へ変換した。
+      測定プロセスは低いCPU・I/O優先度で実行したが、GPUを含む資源干渉がないことを保証する測定ではない。
+    </p>
+    <table>
+      <caption>
+        短文2候補を3回推論した後。同一の既存表情Providerを含む。単位はGB。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">FP32</th>
+          <th scope="col">FP16</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">モデルパラメーター自体</th>
+          <td>1.261</td>
+          <td>0.630</td>
+        </tr>
+        <tr>
+          <th scope="row">Reranker GPU管理領域</th>
+          <td>1.642</td>
+          <td>1.008</td>
+        </tr>
+        <tr>
+          <th scope="row">Reranker プロセスPSS</th>
+          <td>1.658</td>
+          <td>2.020</td>
+        </tr>
+        <tr>
+          <th scope="row">表情判定 プロセスPSS</th>
+          <td>0.550</td>
+          <td>0.550</td>
+        </tr>
+        <tr>
+          <th scope="row">GPU管理領域と両プロセスPSSの概算合計</th>
+          <td>3.850</td>
+          <td>3.579</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      重みは315,203,329パラメーターで、1,260,813,316 bytesから630,406,658 bytesへ半減する。
+      ただし現在のPyTorch/ROCm構成ではFP16のプロセス側PSSが約0.36
+      GB増え、GPU側の削減を一部相殺した。 短文後の概算合計の削減は約0.27
+      GBだった。別プロセスでgc.collectとmalloc_trimを試しても、 解放はFP32で約0.01 GB、FP16で約0.02
+      GBに留まり、CPU側の増分を変換用の一時バッファと断定できない。
+      モデル重みが半分になることから、Provider全体も半分になるとは推定しない。
+    </p>
+    <p>
+      同じ394件・2,758候補ペアを全件処理した後は、GPU管理領域がFP32で1.978 GB、FP16で1.268 GB、
+      プロセスPSSはそれぞれ1.692 GB、2.033 GBになった。表情判定も含む概算合計は4.220 GB対3.851
+      GBで、 削減は約0.37 GB。入力は本文先頭400文字、最大512 tokens、観測最大415 tokens。
+      全件後のGPUテンソル最大使用量は1.555 GB対0.928 GBだった。
+      共有メモリによる重複の注意は上記と同じであり、最大長・並列推論・読み込み中のピークを含む容量保証ではない。
+      現状ではFP16でも約4 GBの運用予算を維持するのが妥当と判断する。
+    </p>
+    <table>
+      <caption>
+        正解ラベルを使わないFP32との数値的一致比較。精度評価とは区別する。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">結果</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">最上位候補の一致</th>
+          <td>394 / 394件、100%</td>
+        </tr>
+        <tr>
+          <th scope="row">全候補の順位まで一致</th>
+          <td>387 / 394件</td>
+        </tr>
+        <tr>
+          <th scope="row">sigmoidスコア絶対差の平均</th>
+          <td>0.0001404</td>
+        </tr>
+        <tr>
+          <th scope="row">sigmoidスコア絶対差の95 percentile</th>
+          <td>0.0005520</td>
+        </tr>
+        <tr>
+          <th scope="row">sigmoidスコア絶対差の最大</th>
+          <td>0.006623</td>
+        </tr>
+        <tr>
+          <th scope="row">1入力の推論時間中央値、FP32 → FP16</th>
+          <td>131.2 ms → 62.7 ms</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      この結果ではFP16は採用候補になるが、正解ラベルを受領していないため正解率の維持は未確認。
+      394件は提供キットのdev・test混合であり、独立した未使用評価集合としては扱わない。
+      会話へ戻す条件は未校正のため、最上位候補が一致しても、その閾値付近で会話とツールの判定まで一致するとは限らない。
+      最大約0.0066のスコア差を含めて、採用時に正解付きデータで会話・ツールの最終判定を確認する。
+    </p>
+    <p>
+      再現コードは<code>training/ruri/compare_precision.py</code>と
+      <code>training/ruri/precision_memory_probe.py</code>。
+      結果はリポジトリ外の<code>/srv/ai/training/ruri-rocm/reports/precision-comparison-20261103/</code>に保存した。
+      summary.jsonに重みと入力のSHA-256、全入力の比較値、各プロセスのメモリを記録し、
+      fp32.json・fp16.jsonに全スコアとlogitを保持する。FP16のモデルファイルや本番Providerはまだ作成・変更していない。
+    </p>
+  </section>
+  <section id="latency">
+    <h2>切替コストとProviderの境界</h2>
+    <p>
+      別測定では、同じプロセスでローカルキャッシュ済みネットワークを読み直す処理に566〜585
+      msかかった。 ロード済みの短文2候補は10回の中央値が約12 msだった。最初のロードは1,116 ms、
+      最初の推論は894 msで、Python等のimportにも別途2,466 msを要した。
+      常駐中の表情判定はローカルHTTP経由で10回の中央値が約3.47 ms、応答に記録された推論時間が約2.74
+      msだった。 入力条件の異なる測定であり、全候補・本番負荷での遅延保証ではない。
+    </p>
+    <p>
+      推奨案は文脈判定の入口とシナリオ指定を共通化し、Rerankerと表情判定の実行Providerを分けて保持する構成。
+      一つのプロセスで両モデルを保持しても再ロードは避けられるため、Providerを分けること自体が速度の必須条件ではない。
+      LARMでは要求Profileから解決した各runtimeについて、必要なleaseと常駐・解放ポリシーを適用する。
+      要求のたびにネットワークを読み直す設計は、今回の測定では遅延が大きい。
+    </p>
+    <p>
+      利用者の意図は、第1段でRerankerがツールまたは会話を選び、会話の場合に第2段で表情を判定すること。
+      現在の表情モデルは生成された応答文を入力とするため、第2段はその応答が得られてから実行する。
+      独立したツール利用有無の分類器は廃止する方針だが、本記録の時点では実装・接続を変更していない。
+      会話の学習例は全ツールに対する負例なので、最大スコアのツールを無条件に選ぶ設計では会話に戻れない。
+      シナリオごとに会話へ戻す条件を別途校正する必要があり、現状のスコアを校正済みの確率として扱わない。
+    </p>
+  </section>
+  <section id="offline-training-boundary">
+    <h2>学習と通常運用の分離</h2>
+    <p>
+      利用者はオンライン学習を予定しておらず、学習によって普段のプロセスへ影響を与えないことを要求している。
+      通常のProviderは推論専用とし、リクエストや会話ログを契機に学習を起動しない。
+      学習、モデル変換、評価は通常の要求処理から切り離し、明示的に実施する別作業とする。
+      現状の追加学習コードとPyTorch環境は本番Providerへの学習機能の組込みを意味しない。
+    </p>
+    <p>
+      プロセスや仮想環境を分けるだけでは、同じCPU・GPU・メモリ・ストレージを使う学習の負荷干渉を防げない。
+      通常運用中の同じホストで学習を並行実行する前提を置かず、別の計算機で実施するか、
+      明示的に確保した保守時間に限って実施する。通常運用のためのモデル変換や比較測定も同様に別作業として扱う。
+    </p>
+    <p>
+      学習成果は稼働中モデルを上書きせず別バージョンとして保存し、変換後のスコア、精度、速度とメモリを検証する。
+      通常運用は選択済みの固定バージョンを参照し、会話中に自動で重みを更新・切替しない。
+      本番へのバージョン更新は、実行中の要求を保護し、元のバージョンへ戻せる保守作業として別途扱う。
+      これらは今後の実装要件であり、この記録の更新ではサービスや稼働中モデルを変更していない。
+    </p>
+  </section>
+  <section id="api-and-runtime">
+    <h2>APIの新設とPython実行環境の位置付け</h2>
+    <p>
+      利用者はAPIの新設も許容している。既存の表情判定APIにRerankerを組み込むことを必須にせず、
+      シナリオと学習済みネットワークの選択を扱う文脈判定APIを新設する案として整理する。
+      API名・パス・契約は未確定であり、この記録では公開APIや接続設定を変更していない。
+    </p>
+    <p>
+      LARM本体の管理デーモンはTypeScript/Bunで動作し、要求からのruntime解決と起動・停止・資源管理を担当する。
+      実際の推論ProviderにはPython実装が多く、既存のRuriとRouterはいずれもPythonのFastAPI/Uvicornである。
+      一方、llama-serverやwhisper-serverのようなC++の推論エンジンも管理するため、Provider全体をPython限定とはしない。
+      この区別はリポジトリのsystemd定義と各アプリの起動ソースで確認したもので、全サービスの現在の稼働状態を示す一覧ではない。
+    </p>
+    <p>
+      今回のCPU側メモリの説明でいうPython実行環境には、PyTorch・ROCmなどのライブラリーとGPU実行の補助領域を含む。
+      Pythonの言語処理系だけで1.66 GB使うという意味ではなく、既存のONNX
+      Providerにもそれぞれ実行環境の使用量がある。
+      APIを新設すること自体がPyTorchのロードを必要とするわけではない。
+    </p>
+  </section>
+  <section id="evidence">
+    <h2>測定結果の保存場所</h2>
+    <p>
+      数値の元データはリポジトリ外の
+      <code>/srv/ai/training/ruri-rocm/reports/provider-resident-memory-20261103.json</code>と
+      <code>/srv/ai/training/ruri-rocm/reports/provider-network-switch-20261103.json</code>に保存した。
+      メモリ計測時刻は2026-11-03T05:19:01Z。モデル重み・実行環境・ログはソースリポジトリに含めない。
+    </p>
+  </section>
+</article>

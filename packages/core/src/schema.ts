@@ -1,9 +1,10 @@
+import { speechControlsSchema } from "./speech-controls";
 import { z } from "zod";
-import { promptRetentionPolicySchema } from "./prompt-retention";
+import { reasoningPolicySchema } from "./reasoning";
 import { chatInputPolicySchema, textChatInputPolicySchema } from "./chat-input";
+import { promptRetentionPolicySchema } from "./prompt-retention";
 import { embeddingSpaceSchema } from "./embedding";
 import { runtimeContextPolicySchema } from "./context";
-import { reasoningPolicySchema } from "./reasoning";
 
 const identifierSchema = z.string().min(1).max(128).regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
 const httpUrlSchema = z.string().url().refine((value) => {
@@ -28,7 +29,9 @@ export const runtimeProtocolSchema = z.enum([
   "openai.audio-speech.v1",
   "larm.embedding.v1",
   "larm.system-one.v1",
+  "larm.visual-perception.v1",
   "larm.image-vectorization.v1",
+  "larm.image-vectorization.v2",
 ]);
 
 export const runtimeStatusSchema = z.enum([
@@ -68,15 +71,28 @@ export const nodeDefinitionSchema = z.object({
   resources: nodeResourcesSchema,
 }).strict();
 
+export const contextPoolsSchema = z.object({
+  defaultTokens: z.number().int().min(1).max(1_000_000),
+  pools: z.array(z.object({ maxTokens: z.number().int().min(1).max(1_000_000), slots: z.number().int().min(1).max(256) }).strict()).min(1).max(16),
+}).strict().superRefine((value, context) => {
+  if (!value.pools.some(pool => pool.maxTokens === value.defaultTokens)
+    || new Set(value.pools.map(pool => pool.maxTokens)).size !== value.pools.length) {
+    context.addIssue({ code: "custom", message: "context pools need unique capacities and an explicit default pool" });
+  }
+});
+
 const runtimeShared = {
+  speech: speechControlsSchema.optional(),
   capability: uniqueStringList,
   protocol: runtimeProtocolSchema,
   context: runtimeContextPolicySchema.optional(),
   embedding: embeddingSpaceSchema.optional(),
   chatInput: chatInputPolicySchema.optional(),
+  chatCompatibility: z.literal("qwen38-tool-choice-v1").optional(),
   textInput: textChatInputPolicySchema.optional(),
   reasoning: reasoningPolicySchema.optional(),
   promptRetention: promptRetentionPolicySchema.optional(),
+  contextPools: contextPoolsSchema.optional(),
   artifacts: uniqueStringList.optional(),
   node: identifierSchema,
   policy: z.object({
@@ -90,6 +106,7 @@ const runtimeShared = {
   }).strict(),
   resources: z.object({
     estimatedMemoryGB: z.number().positive(),
+    startupMemory: z.enum(["cpu", "accelerator"]).optional(),
     maxConcurrentAllocations: z.number().int().positive().optional(),
     maxConcurrentRequests: z.number().int().min(1).max(256),
     maxQueuedRequests: z.number().int().min(0).max(10_000),

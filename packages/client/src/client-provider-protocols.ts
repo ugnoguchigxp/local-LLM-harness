@@ -8,9 +8,17 @@ import {
   systemOneRequestSchema,
   imageVectorizationAgentProviderDescriptorSchema,
   imageVectorizationRequestSchema,
+  imageVectorizationV2RequestSchema,
+  type ImageVectorizationV2Request,
+  type ImageVectorizationV2Response,
   inspectImageVectorizationResponse,
   type ImageVectorizationRequest,
   type ImageVectorizationResponse,
+  visualPerceptionAgentProviderDescriptorSchema,
+  visualPerceptionRequestSchema,
+  inspectVisualPerceptionResponse,
+  type VisualPerceptionRequest,
+  type VisualPerceptionResponse,
   type AgentConnectionClaim,
   type EmbeddingRequest,
   type EmbeddingResponse,
@@ -30,6 +38,8 @@ export type SystemOneAgentProvider = Extract<
 >;
 
 export type ImageVectorizationAgentProvider = Extract<AgentConnectionClaim["providers"][number], { apiStyle: "larm-image-vectorization" }>;
+
+export type VisualPerceptionAgentProvider = Extract<AgentConnectionClaim["providers"][number], { apiStyle: "larm-visual-perception" }>;
 
 export type ProviderFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
@@ -152,12 +162,46 @@ export async function systemOneWithClaimedProvider(input: {
   return inspected.response;
 }
 
+export async function perceiveWithClaimedProvider(input: {
+  fetch: ProviderFetch; claimedProvider: VisualPerceptionAgentProvider;
+  requestInput: VisualPerceptionRequest; signal?: AbortSignal;
+}): Promise<VisualPerceptionResponse> {
+  const provider = visualPerceptionAgentProviderDescriptorSchema.parse(input.claimedProvider);
+  const request = visualPerceptionRequestSchema.parse(input.requestInput);
+  if (request.model !== provider.model) throw new LarmApiError(400, "model_mismatch", "model must match the claimed provider");
+  const deadline = AbortSignal.timeout(185_000);
+  const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
+  const response = await input.fetch(provider.endpoint, {
+    method: "POST", headers: { authorization: `Bearer ${provider.credential.token}`,
+      "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(request), redirect: "manual", signal,
+  });
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new LarmApiError(502, "provider_redirect_forbidden", "visual perception provider returned a redirect");
+  }
+  const bytes = await readResponseLimited(response, 8 * 1024 * 1024, "visual_perception");
+  let value: unknown;
+  try { value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+  catch { throw new LarmApiError(502, "visual_perception_response_invalid", "invalid visual perception JSON"); }
+  if (!response.ok) {
+    const parsed = errorResponseSchema.safeParse(value);
+    throw new LarmApiError(response.status, parsed.success ? parsed.data.error.code : "visual_perception_http_error",
+      parsed.success ? parsed.data.error.message : "visual perception request failed");
+  }
+  const inspected = inspectVisualPerceptionResponse(value, request);
+  if (response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json" || !inspected.ok) {
+    throw new LarmApiError(502, "visual_perception_response_invalid", "visual perception response does not match the request");
+  }
+  return inspected.response;
+}
+
 export async function vectorizeWithClaimedProvider(input: {
   fetch: ProviderFetch; claimedProvider: ImageVectorizationAgentProvider;
-  requestInput: ImageVectorizationRequest; signal?: AbortSignal;
-}): Promise<ImageVectorizationResponse> {
+  requestInput: ImageVectorizationRequest | ImageVectorizationV2Request; signal?: AbortSignal;
+}): Promise<ImageVectorizationResponse | ImageVectorizationV2Response> {
   const provider = imageVectorizationAgentProviderDescriptorSchema.parse(input.claimedProvider);
-  const request = imageVectorizationRequestSchema.parse(input.requestInput);
+  const request = (provider.protocol === "larm.image-vectorization.v2" ? imageVectorizationV2RequestSchema : imageVectorizationRequestSchema).parse(input.requestInput);
   if (request.model !== provider.model) throw new LarmApiError(400, "model_mismatch", "model must match the claimed provider");
   const deadline = AbortSignal.timeout(305_000);
   const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
@@ -179,7 +223,7 @@ export async function vectorizeWithClaimedProvider(input: {
     throw new LarmApiError(response.status, parsed.success ? parsed.data.error.code : "image_vectorization_http_error",
       parsed.success ? parsed.data.error.message : "image vectorization request failed");
   }
-  const inspected = inspectImageVectorizationResponse(value, request);
+  const inspected = inspectImageVectorizationResponse(value, request, provider.protocol);
   if (response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json" || !inspected.ok) {
     throw new LarmApiError(502, "image_vectorization_response_invalid", "image vectorization response does not match the request");
   }

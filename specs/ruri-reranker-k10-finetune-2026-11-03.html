@@ -1,0 +1,199 @@
+<article lang="ja">
+  <h1>Ruri Reranker 各ツール最大10件の追加学習</h1>
+  <p>
+    2026-11-03 JST。ユーザーの追加学習とZIP返却の依頼、および「10件ずつ」の指定を受け、
+    受領キットのk10-real、seed 0・1・2の追加学習と、各394件のスコア生成を完了した。
+    学習条件と入力は下記のとおり固定した。
+    返却物はスコアと実行記録のZIP、および3本の学習済みモデルを含むZIPとする。 環境の構築方法は<a
+      href="./ruri-rocm-training-environment-2026-11-03.html"
+      >ROCm学習環境の記録</a
+    >を参照する。
+  </p>
+  <section id="scope">
+    <h2>実行条件</h2>
+    <p>
+      対象はcl-nagoya/ruri-v3-reranker-310m、revision
+      <code>bb46934ee9ed09f850b9fcff17501b3ef7ddb2b3</code>。
+      k=10は各ツールの実発話数の上限であり、ペア数やbatch sizeの指定ではない。
+      提供されたファイルをそのまま使い、発話の重複除去・負例再抽出・ラベル変更は行わない。
+      3件・5件、合成cardx、全層学習は実行対象から外す。
+    </p>
+    <table>
+      <caption>
+        受領済みの3本の入力。すべて105件のtrain IDを記録する。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">学習ペア</th>
+          <th scope="col">正例</th>
+          <th scope="col">負例</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">k10-real-s0</th>
+          <td>742</td>
+          <td>95</td>
+          <td>647</td>
+        </tr>
+        <tr>
+          <th scope="row">k10-real-s1</th>
+          <td>743</td>
+          <td>95</td>
+          <td>648</td>
+        </tr>
+        <tr>
+          <th scope="row">k10-real-s2</th>
+          <td>740</td>
+          <td>95</td>
+          <td>645</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      キットarchiveのSHA-256は<code>2f5cca6063d51dcc2c8c0acecb4ea7f07b86435543d798d91579b94ca8f431b0</code>。
+      実行前に受領物の各ファイルと固定モデルのハッシュを再検証した。
+      評価入力394件はラベルを持たず、候補カードの組み合わせは1モデルあたり2,758ペアである。
+      評価入力はスコア生成にのみ用い、学習入力へ追加していない。 394件は提供者説明上dev 177件とtest
+      217件を含み、全件が学習から独立した評価集合という意味ではない。
+    </p>
+    <table>
+      <caption>
+        3本で共通の学習設定
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">学習対象</th>
+          <td>上位6層（19〜24）、final_norm、分類ヘッド、57,224,449 parameters</td>
+        </tr>
+        <tr>
+          <th scope="row">更新</th>
+          <td>FP32、AdamW、lr 2e-5、weight decay 0.01、BCEWithLogitsLoss</td>
+        </tr>
+        <tr>
+          <th scope="row">学習量</th>
+          <td>batch 16、最大256 tokens、2 epoch、各47 step、合計94 step</td>
+        </tr>
+        <tr>
+          <th scope="row">scheduler</th>
+          <td>元キットのLambdaLR。各step sで min(1, (s+1)/9) × max(0, 1-s/94)</td>
+        </tr>
+        <tr>
+          <th scope="row">スコア生成</th>
+          <td>本文先頭400文字、最大512 tokens、sigmoid、全394件</td>
+        </tr>
+        <tr>
+          <th scope="row">実行環境</th>
+          <td>Radeon 8060S / gfx1151、PyTorch 2.13.0+rocm10.0.0、Transformers 4.57.6、SDPA math</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      一括実行コマンドは<code>KS=10 SEEDS="0 1 2" ARMS=real FULL=0 bash training/ruri/kit/run_all.sh</code>。
+      3条件を順に実行し、LARMサービスの停止や再設定は行わない。
+    </p>
+  </section>
+  <section id="results">
+    <h2>結果と解釈</h2>
+    <table>
+      <caption>
+        学習完了後のmeta.json。時間は学習ループの実測で、初期読込み・保存・スコア生成を含まない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">1 epoch目loss</th>
+          <th scope="col">2 epoch目loss</th>
+          <th scope="col">学習時間</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">k10-real-s0</th>
+          <td>0.3392</td>
+          <td>0.1912</td>
+          <td>157.5秒</td>
+        </tr>
+        <tr>
+          <th scope="row">k10-real-s1</th>
+          <td>0.3394</td>
+          <td>0.2087</td>
+          <td>72.1秒</td>
+        </tr>
+        <tr>
+          <th scope="row">k10-real-s2</th>
+          <td>0.3408</td>
+          <td>0.1925</td>
+          <td>181.7秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      学習lossは学習集合に対する値であり、評価精度ではない。
+      キットには評価の正解ラベルがなく、Top-1、先送り率、信頼区間、最良seedの選択は実施しない。 3
+      seedは同じ条件の独立した試行として返却する。 比較用zs.jsonも同じホストと入力で生成する。
+      スコア処理のレイテンシーは元キットの計測を保存し、専有環境での性能保証とは扱わない。
+    </p>
+    <p>
+      各モデルの全315,203,329パラメーターを検査し、有限性と形状、凍結部分の完全一致を確認した。
+      各seedで上位6層それぞれと分類ヘッドを含む41個のパラメーターテンソルが更新されている。
+      全394件・2,758候補ペアに対するスコアのID集合・候補集合・値の範囲の検査も成功した。
+    </p>
+  </section>
+  <section id="delivery">
+    <h2>返却物と検証</h2>
+    <p>
+      保存先は<code>/srv/ai/training/ruri-rocm/outputs/delivery-k10-20261103/</code>。
+      <code>ruri-k10-results.zip</code>はruns/zs.json、3本のscores.jsonとmeta.json、
+      manifest、再現用コードと固定依存、取得物ハッシュを含める。
+      <code>ruri-k10-models.zip</code
+      >にはさらに3本のモデル重み・config・Tokenizerを含める。
+      両ZIPは元キットのruns配下の構造を保持する。
+    </p>
+    <table>
+      <caption>
+        ZIPの全メンバーのCRCとファイル一覧の検証に成功した返却物
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">ファイル</th>
+          <th scope="col">サイズ</th>
+          <th scope="col">SHA-256</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">ruri-k10-results.zip</th>
+          <td>210,996 bytes</td>
+          <td><code>d910c59b560ab8972b187b7f83d8d400480d9303983cd48440c632254ba07e18</code></td>
+        </tr>
+        <tr>
+          <th scope="row">ruri-k10-models.zip</th>
+          <td>2,429,465,252 bytes</td>
+          <td><code>b10995d214583dc20e255c564945109c8e3c8295c550e7d9ed96bd01533c9b7c</code></td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      <code>reports/k10-delivery.json</code
+      >と返却ディレクトリの<code>SHA256SUMS</code>にも照合値を保存した。
+      スコア用ZIPはモデル重みを含まず、モデル用ZIPはスコア用ZIPの内容も含む。
+      ZIP内のREADME.htmlに標準Transformersによるローカル読込み例を記録した。
+    </p>
+    <p>
+      <code>training/ruri/package_results.py</code>が学習条件・lossの有限性、394件のID集合、
+      候補集合、スコアの有限性と0〜1の範囲、モデルファイルの存在を検査する。
+      各モデルの全重みの有限性と形状を検査し、凍結した埋め込み・下位19層の完全一致、
+      上位6層それぞれと分類ヘッドの更新を元モデルとの比較で確認する。
+      モデル・入力ペア・スコアのSHA-256をmanifestへ記録し、ZIP全メンバーのCRCとファイル一覧を検証する。
+      重み、データ、ZIP、ログはGit worktree外へ保存し、検査専用のsmoke-kitは返却物に含めない。
+    </p>
+  </section>
+</article>

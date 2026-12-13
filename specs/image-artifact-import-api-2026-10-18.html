@@ -174,7 +174,7 @@
   <section id="verification">
     <h2>検証</h2>
     <p>
-      JPEG回転、透過PNG/WebP、WebP圧縮payload一致、メタデータ除去、2000×2000許可と両辺2001px拒否、偽MIME・破損・アニメーション・過大入力拒否、並行再送、応答断後照会、再起動境界、削除intent、容量不足時の既存画像保持、画像IDから既存3Dへの入力を自動試験済み。
+      JPEG回転、透過PNG/WebP、WebP圧縮payload一致、メタデータ除去、2000×2000許可と両辺2001px拒否、偽MIME・破損・アニメーション・過大入力拒否、並行再送、応答断後照会、再起動境界、削除intent、容量不足時の既存画像保持、画像IDから既存3Dへの入力を自動試験する。
     </p>
     <p>
       公開契約はGET
@@ -182,104 +182,5 @@
       / receipt / list / get / content / deleteを提供する。
     </p>
   </section>
-  <section id="production-acceptance">
-    <h2>本番受入結果</h2>
-    <p>
-      2026-10-18、実装revision
-      111af3557904b6579c6c3d7f4c09efd9fd859452を署名付き正式経路で本番反映。必須のinstall・依存関係audit・全体check・coverageと本番依存関係auditを通過。917テスト成功、0失敗。20ファイルのcritical
-      coverage ratchetも通過。OpenAPIと通常catalogで取込経路を公開済み。
-    </p>
-    <p>
-      実HTTPで拡張子なしのWebP、JPEG向き補正、透過PNG、2000×2000を取り込み、一覧・content・hashを確認。各辺2001px、偽MIME、破損を拒否。16,777,216
-      bytesの有効WebPは許可、16,777,217 bytesは413で拒否しreceiptを作らないことを確認。
-    </p>
-    <p>
-      4件の並行再送と応答を破棄した接続からの再送で二重保存なし。同じキーの異なるbytesは409。Control以外の認証は401。取込前後ともimage/music/meshの3
-      workerは停止しており、GPU生成を開始しない。
-    </p>
-    <p>
-      Qwen由来の試験画像をEumenesと同じWebP quality
-      75へ事前変換して取り込み、その画像IDで本番TRELLIS.2生成が202.695秒で完了。GLBは6,970,700
-      bytes。画像ライブラリと3Dの固定元画像はいずれもWebP bytesを維持しhashが一致した。
-    </p>
-    <p>
-      本番daemonの再起動後に6件のreceipt・同じキーの再送・画像hash・完成3Dを復元。試験用画像と3Dを公開APIで削除し、再度daemonを再起動しても同じキーで再作成しないことを確認。既存の画像・3Dライブラリを保持し、取込workは空、3
-      workerはいずれもinactive・MainPID=0。
-    </p>
-    <p>
-      別の隔離プロセスでdecode途中にSIGKILLを与え、再起動後はimage_import_interrupted、同じキーを再送してもdecodeを繰り返さず、未完成bytesを清掃することを確認。公開rename後・削除intent後の中断、読めないjournalの保護は自動試験で検証した。
-    </p>
-    <p>
-      実機証跡はソース外の
-      <code>/srv/ai/results/image-import-validation-20261018</code
-      >。verification.json、byte-boundary.json、mesh-verification.json、restart-cleanup.json、real-crash.json、署名配備のrelease-build-native-webp.logへ保存。元ファイル名・認証情報・画像本文を運用ログへ出さない。
-    </p>
-  </section>
-  <section id="native-input">
-    <h2>3Dへの接続</h2>
-    <p>
-      返されたartifact.idを3D要求のsource.type=image-artifact、source.idへ指定する。モデル名は通常catalogのmedia.mesh.generate
-      / larm.mesh-generation.v1から取得する。取込自体にmodelやAgent Connectionは不要。
-    </p>
-    <p>
-      保存画像・3Dの固定元画像はWebP
-      bytesを維持する。ネイティブ3Dエンジンへの入力時のみ、非公開作業領域に復号画素と同一のPNGを作る。追加の非可逆圧縮は行わず、作業用PNGは成功・失敗後の既存清掃対象に含まれ、画像ライブラリや完成モデルの保存には追加しない。
-    </p>
-    <p>
-      取込は各辺1〜2000px。既存3D workerの画像制約は各辺32〜4096px・20
-      MiBであり、3D化に使う画像は各辺32px以上を満たすこと。極小画像は保存・取得できるが3D生成には使わない。
-    </p>
-  </section>
-  <p>3D生成の現在の要求・応答schemaは本番のGET /openapi.jsonを参照する。</p>
-  <section id="production-reconfirmation-20261019">
-    <h2>2026-10-19の本番再確認と報告訂正</h2>
-    <p>
-      実行中daemonのreleaseCommitは111af3557904b6579c6c3d7f4c09efd9fd859452。画像取込と3D生成の両エンドポイントは同じ本番OpenAPIに存在する。別ブランチcodex/image-importsに同等機構が既に配備されていたため、その実装と既存の.imports受付履歴を再利用した。今回、新しい配備・daemon再起動は行っていない。
-    </p>
-    <p>
-      このチャットの以前の「本番未反映」「3D APIなし」はmain
-      worktreeの別試作に基づく報告であり、本番の状態として訂正する。本番契約は初回201、再送200、処理中202、receiptの照会期限7日。期限切れキーは410、削除済みの期限内再送は200のsucceeded・deleted:trueとなり、画像を再作成しない。本書を本番契約に更新し、別試作の無期限照会・削除後410という契約は本番へ導入しない。
-    </p>
-    <p>
-      通常のLARM_API_TOKENで実HTTP再検証を実施。認証401、OpenAPI、品質75の透過WebPのバイト一致・SHA-256、一覧・詳細・content、4並行再送の単一成果物、異なるbytesの409、2000×2000受付、各辺2001px拒否、偽MIME拒否、削除後の再送でdeleted:trueを確認した。試験画像はAPIで削除し、既存画像を維持した。取込前後でimage・music・mesh
-      workerの状態に変化がないことを確認した。
-    </p>
-    <p>
-      本番poolはmaxBytes=20,000,000,000、targetBytes=18,000,000,000。今回3DのGPU生成・daemon再起動試験は繰り返さず、2026-10-18の本番受入証跡と実装を照合した。Eumenes端末・Googleフォトからの実送信は今回の検証対象に含まない。
-    </p>
-    <p>
-      本番再確認の証跡はソース外の/srv/ai/results/image-import-production-check-20261019/verification.json。認証情報・画像本文は含めない。
-    </p>
-    <pre><code>curl -X POST "$LARM_BASE_URL/v1/image-artifacts/imports" \
-  -H "Authorization: Bearer $LARM_API_TOKEN" \
-  -H 'Idempotency-Key: 8a3d3841-f573-44d5-a920-d65147928e9f' \
-  -F 'file=@photo.webp;type=image/webp'
-
-curl "$LARM_BASE_URL/v1/image-imports/8a3d3841-f573-44d5-a920-d65147928e9f" \
-  -H "Authorization: Bearer $LARM_API_TOKEN"</code></pre>
-    <p>
-      成功receiptは次の形。artifact内のid・日時・bytes・sha256は実際に保存した画像の値になる。pendingならstatusUrlで照会し、succeededのartifact.idを3D
-      sourceへ渡す。
-    </p>
-    <pre><code>{
-  "requestId": "8a3d3841-f573-44d5-a920-d65147928e9f",
-  "createdAt": "2026-10-18T21:09:57.305Z",
-  "expiresAt": "2026-10-25T21:09:57.305Z",
-  "statusUrl": "/v1/image-imports/8a3d3841-f573-44d5-a920-d65147928e9f",
-  "status": "succeeded",
-  "deleted": false,
-  "artifact": {
-    "id": "image_88a4ae3104834a85bd5ed04078d3b6ce",
-    "createdAt": "2026-10-18T21:09:57.305Z",
-    "format": "webp",
-    "mimeType": "image/webp",
-    "width": 64,
-    "height": 64,
-    "hasAlpha": true,
-    "bytes": 130,
-    "sha256": "599763daf707244049a940b2a5e44c4ce4e8f00163eb3fc3b95dbe30f01af2a7",
-    "contentUrl": "/v1/image-artifacts/image_88a4ae3104834a85bd5ed04078d3b6ce/content"
-  }
-}</code></pre>
-  </section>
+  <p>関連: <a href="./mesh-generation-api-2026-10-18.html">3D生成API</a></p>
 </article>

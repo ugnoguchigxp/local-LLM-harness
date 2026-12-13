@@ -98,6 +98,7 @@ export function registerAllocationRoutes(app: Hono, options: {
       idempotency.set(idempotencyKey, entry);
       void allocationResult.then(
         (result) => {
+          entry.expiresAt = (options.now?.() ?? Date.now()) + options.idempotencyTtlMs;
           entry.settled = true;
           if (result.status !== 200 && result.status !== 202 && idempotency.get(idempotencyKey) === entry) {
             idempotency.delete(idempotencyKey);

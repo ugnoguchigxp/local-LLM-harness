@@ -151,11 +151,21 @@ export class SystemdBackend implements RuntimeBackend {
     const existing = [...this.instances.values()].find(
       (record) => record.instance.revision === revision.revision,
     );
-    if (existing) return existing.instance;
+    if (existing) {
+      const health = await this.health(runtime.id);
+      throwIfAborted(signal);
+      if (health.service === "Running") {
+        if (!health.healthOk) await this.waitHealthy(existing.runtime, signal);
+        return existing.instance;
+      }
+      if (health.service !== "Stopped") {
+        throw new LifecycleError("start_failed", `cannot confirm that runtime ${runtime.id} has stopped`);
+      }
+    }
     const conflicting = [...this.instances.values()].find(
       (record) => record.instance.runtimeId === runtime.id,
     );
-    if (conflicting) {
+    if (conflicting && conflicting !== existing) {
       throw new LifecycleError(
         "revision_conflict",
         `runtime ${runtime.id} already has a different provider revision`,
@@ -166,6 +176,7 @@ export class SystemdBackend implements RuntimeBackend {
     await this.control.start(runtime.deployment.service, signal, runtime.deployment.scope);
     throwIfAborted(signal);
     await this.waitHealthy(runtime, signal);
+    throwIfAborted(signal);
     const generation = (this.generations.get(runtime.id) ?? 0) + 1;
     this.generations.set(runtime.id, generation);
     const instance: ProviderInstance = {
@@ -179,6 +190,7 @@ export class SystemdBackend implements RuntimeBackend {
       status: "HOT",
       createdAt: new Date().toISOString(),
     };
+    if (existing) this.instances.delete(existing.instance.id);
     this.instances.set(instance.id, { instance, runtime });
     return instance;
   }
@@ -205,6 +217,10 @@ export class SystemdBackend implements RuntimeBackend {
     const record = this.instances.get(instanceId);
     if (!record) return;
     await this.control.stop(record.runtime.deployment.service, record.runtime.deployment.scope);
+    const state = await this.queryService(record.runtime.deployment.service, record.runtime.deployment.scope);
+    if (state !== "Stopped" && state !== "NotFound") {
+      throw new LifecycleError("stop_failed", `cannot confirm that runtime ${record.runtime.id} has stopped`);
+    }
     this.instances.delete(instanceId);
   }
 
@@ -306,7 +322,8 @@ export function parseSystemctlState(stdout: string, stderr: string, exitCode: nu
   if (state === "active" || state === "activating" || state === "reloading") {
     return "Running";
   }
-  if (state === "inactive" || state === "deactivating" || state === "failed") {
+  if (state === "deactivating") return "Unknown";
+  if (state === "inactive" || state === "failed") {
     return "Stopped";
   }
   if (exitCode === 4 || /not[- ]found|could not be found|no such file/i.test(detail)) {

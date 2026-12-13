@@ -1,0 +1,377 @@
+<article lang="ja">
+  <h1>Pika H3 Flex＋H3 Q6_K：395での5秒動画生成試験</h1>
+  <p>
+    2026-11-13 JST。利用者の依頼で、H3 FL2VA pruned Q6_KにPika H3 Flexのadapterを適用し、 Radeon
+    8060Sで音声付き動画を1本生成する。初回の候補調査は
+    <a href="./h3-pika-prism-video-on-ai-max395-2026-11-13.html">モデル・量子化・容量の比較</a
+    >を参照。 状態：224×128・音声付き5秒MP4を生成し、形式検査が完了した。
+    ファイル保存まで約3分12秒。大きな色の帯があり、動画生成としては失敗と判定する。
+    224×128はPika公式ローカル手順の480p／768p寸法に含まれず、画質・実用速度・量子化の評価基準には使えない。
+    初回は監視条件による中断、2回目は利用者の低解像度指定で停止した。
+  </p>
+  <p>
+    利用者の再生成依頼による後続作業は
+    <a href="./pika-h3-q6-corrected-trial-2026-11-14.html">復元処理の診断と公式最小寸法での再生成</a
+    >へ記録する。
+  </p>
+  <section id="result">
+    <h2>生成されたファイルと評価</h2>
+    <p>
+      cat-128p-trial3は2026-11-13 23:44:22〜23:47:34 JSTに完了した。 元のAVIは224×128・124
+      frames・24fps、MP4は120 frames・24fps・正確に5.000秒。
+      音声はAAC・stereo・32kHzで、全decode検査に合格した。 Pika adapterは416/416
+      tensorsの適用を確認した。 形式上の生成成功と、目視による映像品質の不合格を区別する。
+    </p>
+    <table>
+      <caption>
+        形式検査が完了した1試行の実測。映像品質は不合格。初回取得・中断した2試行の時間は含めない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">指標</th>
+          <th scope="col">結果</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">process起動から終了</th>
+          <td>190.99秒</td>
+        </tr>
+        <tr>
+          <th scope="row">MP4保存・検査まで</th>
+          <td>191.79秒（約3分12秒）</td>
+        </tr>
+        <tr>
+          <th scope="row">sampling 6 steps</th>
+          <td>178.71秒。各step 31.95、30.17、29.19、29.17、29.09、29.11秒</td>
+        </tr>
+        <tr>
+          <th scope="row">encoder / 音声decode / 映像decode</th>
+          <td>2.27秒 / 3.12秒 / 5.19秒（engineログの区分）</td>
+        </tr>
+        <tr>
+          <th scope="row">試験process GPU GTT最大</th>
+          <td>18.879GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">試験process GPU VRAM最大</th>
+          <td>0.060GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">試験process RSS最大</th>
+          <td>38.914GiB。GPU指標と単純加算しない</td>
+        </tr>
+        <tr>
+          <th scope="row">hostのMemAvailable最小</th>
+          <td>58.386GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">hostのswap-out増加</th>
+          <td>0 bytes</td>
+        </tr>
+        <tr>
+          <th scope="row">出力MP4</th>
+          <td>
+            658,945 bytes、SHA-256 082ffad3d5250d0b7d78b54f61fd657ee322987a6ad5d3c15aee885290eb9d08
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      期間中に別のllama-serverが起動したため、host全体のMemAvailable低下44.982GiBは
+      動画生成だけの消費量と解釈しない。開始時に存在した既存processは完了後も存続していた。
+      128GB機のこの共存状態ではメモリ不足なく完了したが、単独で必要な最小RAM容量を測る試験ではない。
+      CLI終了後、試験用GPU割当は解放され、取得済みの重みはdiskに保持する。
+    </p>
+    <p>
+      contact
+      sheetと元AVIの先頭frameで、猫と植物の輪郭に重なる大きな色の帯・block状の乱れを確認した。
+      元AVIにも存在するため、今回のMP4変換で生じた乱れではない。
+      Q6_K、低解像度、sampling、HIP実装、VAEのどれが原因かを分離する対照試験は実施していない。
+      この結果だけでQ6_Kの劣化が激しい、Q8なら解決する、Pika自体の品質が低いとは結論しない。
+    </p>
+    <p>
+      480pの完成時間は未測定だが、最初のstepは468.70秒から31.95秒に短縮した。
+      これは解像度を変えた観測であり、他のworkloadやcache条件も完全には揃っていない。
+      小さくする前にモデルが対応する最小寸法を確認するべきだった。メモリ不足なくprocessが完了した一方、
+      このbackend・設定を画質面で受け入れてProvider登録する判断には進まない。
+    </p>
+  </section>
+  <section id="diagnosis">
+    <h2>失敗後の再確認：見落とした前提</h2>
+    <p>
+      利用者の指摘を受け、Pika公式repositoryのrevision f961d7ed09a5932b7533559211b7d233e8f1c8e8と
+      実際に使用したsd.cppのsource・設定・生成物を照合した。調査中に追加の動画生成は行っていない。
+      対応寸法などの前提違反を確認したことと、色の帯の直接原因を特定したことは区別する。
+    </p>
+    <table>
+      <caption>
+        確認できた差分と、まだ確定していないこと
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">確認結果</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">対応する最小寸法</th>
+          <td>
+            公式ローカル実装は480p／768p
+            bucketを使う。480pの横長16:9は832×480で、最小画素数は480×480の正方形。
+            224×128は含まれない。元の864×480も公式16:9 bucketとは異なる。
+            32の倍数というengineの受付条件だけでは正常な画質を保証しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">backendの受入</th>
+          <td>
+            使用したsd.cppはH3の動画実装を持つが、今回のPika＋pruned Q6_K＋at_runtime LoRAについて
+            正常な基準映像も、公式経路との数値比較も得ていない。416/416
+            tensorの適用は名前・形状の対応を示し、 正しい推論結果や6-stepの画質を証明しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">VAEと数値精度</th>
+          <td>
+            Pika公式core/vae.pyはFP32のvideo/audio
+            VAEを使い、latentの平均・標準偏差を戻してdecodeする。 今回はComfy-OrgのFP16 video
+            VAEとsd.cppのHIP処理を使用した。 sd.cpp側にもlatent正規化の逆変換とpixel
+            mean/stdはあり、正規化を丸ごと省略した証拠はない。
+            ただし復元結果の一致は未検証で、FP16やHIPが色帯の原因だとは断定しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">6-step schedule</th>
+          <td>
+            公式knots 1000/750/500/250/100/40/0とvideo shift 12から計算したsigmaはplanと一致する。
+            flow LCMには各stepの再noise処理がある。単に通常Eulerを6回に減らした設定ではない。 audio
+            carrierの変換、乱数、個々の演算まで公式と一致する対照試験はしていない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">LoRA scale</th>
+          <td>
+            adapterはalphaを焼き込んだbaked_scale=1.0で、使用sourceはbaked_scaleがある場合にmetadata
+            alphaを再適用しない。
+            rankで二重に除算していた証拠はない。融合qkvやSwiGLUの変換が数値的に正しいという比較まではしていない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">中間結果</th>
+          <td>
+            denoise後・VAE前のlatentを保存しておらず、同じ計算結果を複数のVAEで復元して比較できない。
+            そのため現時点では生成側と復元側の故障を切り分けられない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      runnerには、公式bucket外の寸法を既定で拒否する事前検査を追加した。
+      対応外の寸法を診断に使う場合はallowUnvalidatedGeometry=trueを明示し、出力にその状態を記録する。
+      processの正常終了とvisualAcceptanceも別々に記録する。
+      公式bucket内でもHIPでの数値互換や映像の正常性を自動的に認定するわけではない。
+    </p>
+    <p>
+      次の切り分けは、既知の静止画や固定latentによるVAE単独の復元を確認し、
+      復元が正常な場合に生成側のadapter・精度・samplingを1条件ずつ比較する。
+      latent保存と正常な基準経路を用意する前に5秒全体の再生成やQ8への変更を繰り返さない。
+      取得した公式sourceとmanifestは試験証跡のdiagnosis/へ保存した。
+    </p>
+  </section>
+  <section id="scope">
+    <h2>試験範囲</h2>
+    <p>
+      既存の独立sd.cpp CLIを利用し、重みと生成物をsource repository外へ保存する。
+      既存サービスの停止、KV解放、OS全体のcache解放、swap設定の変更を試験手順に含めない。
+      LARMのProfile・route・runtime・公開API・lifecycle・deployed releaseは変更しない。
+      この試験のための正本Pageの能力一覧変更も行わない。 source
+      revisionは80d1bbddc44d7369259f6c818668c84ac750c352で、試験用sourceの作業中変更を含む。
+    </p>
+  </section>
+  <section id="components">
+    <h2>取得対象と再利用する部品</h2>
+    <table>
+      <caption>
+        取得後に配布元のサイズとSHA-256を照合してから生成に使う。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">部品</th>
+          <th scope="col">配布元とファイル</th>
+          <th scope="col">bytes</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">H3本体</th>
+          <td>unsloth/MiniMax-H3-GGUF：minimax_h3_fl2va_pruned-Q6_K.gguf</td>
+          <td>16,586,784,864</td>
+        </tr>
+        <tr>
+          <th scope="row">Pika adapter</th>
+          <td>Comfy-Org/MiniMax-H3：loras/pika_h3_flex_fl2va_v1_bf16.safetensors</td>
+          <td>1,956,172,304</td>
+        </tr>
+        <tr>
+          <th scope="row">動画VAE</th>
+          <td>Comfy-Org/MiniMax-H3：vae/minimax_h3_video_vae_fp16.safetensors</td>
+          <td>5,207,808,496</td>
+        </tr>
+        <tr>
+          <th scope="row">音声VAE</th>
+          <td>Comfy-Org/MiniMax-H3：vae/minimax_h3_audio_vae_fp32.safetensors</td>
+          <td>605,254,808</td>
+        </tr>
+        <tr>
+          <th scope="row">既存encoder</th>
+          <td>leejet/MiniMax-H3-GGUF：qwen3vl_32b_minimax_h3-Q4_K_M.gguf</td>
+          <td>18,218,065,024</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      新規取得は合計24,356,020,472 bytes。再利用encoderを含む論理ファイル量は42,574,085,496 bytes。
+      unsloth revisionはbabc040eff0084465460ead58fdb8ec44296f8dd、 Comfy-Org
+      revisionは54472221d27c695fca9621b0c3ed52f06c4af707。
+      既存encoderは過去のH3画像試験で検証したファイルを使い、画像用VAEは流用しない。
+    </p>
+    <p>
+      Pika adapterのヘッダーには416 tensor、ComfyUI向けのqkv結合、SwiGLU順序変換済み、 scale
+      1.0、base revision 42ed227ee7df40d41602854ae760620d6eb651feを確認した。 実生成では416
+      tensorの適用と、不適合によるskipの有無を確認する。
+    </p>
+  </section>
+  <section id="conditions">
+    <h2>生成と計測条件</h2>
+    <dl>
+      <dt>エンジン</dt>
+      <dd>
+        stable-diffusion.cpp 32d516c0197ed5ca31305b8575e14eb1451fad33、HIP gfx1151、VMM無効。 binary
+        SHA-256は3ba304188173f40e832c49b5f605b9e45906ec96c0ca7e705ac0101fd41bcb57。
+        H3画像試験の独立buildを再利用し、本番の推論環境を更新しない。
+      </dd>
+      <dt>映像</dt>
+      <dd>
+        現行試行は224×128、seed 42、batch 1、124フレーム・24fpsで約5.17秒を生成する。
+        元の2試行は864×480で、中断して完成動画は得ていない。
+        最後の4フレームを除いた120フレームと音声の先頭5秒をMP4へ保存し、正確に5秒とする。
+        補間、拡大、別画像による動画化は行わない。
+      </dd>
+      <dt>Pika sampling</dt>
+      <dd>
+        6 steps、LCM、CFG 1、adapter強度1、video shift 12、audio shift 3。
+        sigmaは1、0.972972972972973、0.9230769230769231、0.8、0.5714285714285715、
+        0.3333333333333333、0。step間の再noiseを行うflow LCMを使う。 公式ComfyUI
+        workflowのsigmaと対応するが、backend間のbit一致を保証する試験ではない。
+      </dd>
+      <dt>メモリと共存</dt>
+      <dd>
+        mmap、CPU parameter offload、LoRAはat_runtime、管理対象GPU予算32GiB、 diffusionとVAEのFlash
+        Attention、16 threads。 開始時にhostとGPU枠の空き64GiB以上を確認する。
+        0.25秒間隔でMemAvailable、swap-out、RSS、DRM常駐量を記録し、
+        空き16GiB未満、低空き時のswap-out増加、production media起動で試験processだけを中止する。
+        既存processの終了・交代は記録し、それだけでは中断しない。
+      </dd>
+      <dt>計測区分</dt>
+      <dd>
+        download時間と生成時間を分ける。生成process起動から終了まで、およびMP4包装・検査終了までを記録する。
+        重みは直前のdownloadや過去の利用でfile cacheに存在し得るため、disk-coldの性能とは扱わない。
+        既存モデルのfile cacheを意図的に追い出す操作は行わない。
+      </dd>
+    </dl>
+    <p>
+      内容は、日差しの入る木の床を銀色の縞猫が左から右へ歩き、立ち止まってcameraを見る1カット。
+      静止cameraで全身を画面に保ち、足音と室内環境音を生成する。原文promptはplan.jsonに保存する。
+      参照画像は使わず、promptの自動書換えも行わない。
+    </p>
+  </section>
+  <section id="memory-interpretation">
+    <h2>使用メモリの読み方</h2>
+    <p>
+      ファイル容量、processのRSS、GPUのGTT、hostのMemAvailable低下は別の指標として扱う。
+      395は共有メモリなので、RSSとGPU常駐量を単純に足して必要RAMとはしない。
+      mmapされた重みやreclaim可能なfile
+      cacheもあり、他の常駐サービスの活動もhost全体の測定に影響する。
+      完成時はsamplingだけでなくencoder、VAE decode、音声処理を含むprocess全体の最大値を報告する。
+    </p>
+    <p>
+      この試験は独立CLIが必要時に起動して終了する場合の実測であり、LARMへのProvider登録や
+      demand-drivenなresolve・lease・停止の受入試験ではない。
+      重みのdownloadを完了して保持した後の起動時間と、初回の取得待ちは分けて評価する。
+    </p>
+  </section>
+  <section id="first-attempt">
+    <h2>初回の監視条件による中断</h2>
+    <p>
+      cat-480p-trial1は2026-11-13 22:53:27〜23:17:28 JSTの約24分で中断した。 6 steps中3
+      stepsまで完了し、それぞれ415.70秒、397.39秒、394.86秒だった。 監視が開始時の既存llama-server
+      process 1個の終了を検知し、試験用processだけにSIGTERMを送った。
+      この既存processの終了理由は確認できておらず、lifecycleの正常終了とも障害とも断定しない。
+      既存サービスの再起動、旧PIDの再現、KV解放は行っていない。
+    </p>
+    <p>
+      初回のMemAvailable最小値は53.88GiB、試験用GPU GTT最大値は23.21GiB、
+      RSS最大値は34.01GiB、swap-out増加は0だった。メモリ不足による中断ではない。
+      demand-drivenな運用で既存processが終了することを一律の中断条件にしていたため、
+      再試行ではその変更を観測として残す方式に修正した。メモリ不足・別mediaとの競合監視は維持する。
+    </p>
+    <p>
+      中間映像・latentは保存されていなかったため、同じ864×480・6 stepsの条件で先頭から再試行する。
+      元のrunnerはrunner-trial1.py、元の設定はplan.json、再試行設定はplan-resident-observation.jsonに保存する。
+      中断までの時間は、完成動画1本の生成時間として扱わない。
+    </p>
+  </section>
+  <section id="resolution-change">
+    <h2>最小プレビューへの変更</h2>
+    <p>
+      利用者は5秒の試作を求めており、解像度は最小でよいと明示した。
+      agentが最初に選んだ864×480は、この動作確認には計算量が大きすぎた。 2回目のcat-480p-trial2は3
+      steps完了後、約23分44.62秒でagentが試験用processだけを停止した。 runner上はexit
+      -15によるfailedとして記録され、operator-stop.jsonに利用者指示による停止理由を追記した。
+      この試行も完成動画1本の所要時間には含めない。
+    </p>
+    <p>
+      3回目のcat-128p-trial3は224×128とし、画素数は864×480の約1/14.46。 16倍圧縮のVAEと2×2
+      patchの条件に合わせて両辺を32の倍数にする。
+      224×128は小さなプレビューとしての選択であり、モデルが受理する絶対最小寸法の証明ではない。
+      尺5秒、24fps、Q6_K本体、Pikaの6 steps、seedとpromptは維持し、設定はplan-128p.jsonに保存する。
+      低解像度による画質低下と、Q6_K量子化による画質差は区別する。
+    </p>
+  </section>
+  <section id="performance-investigation">
+    <h2>遅さとGPU利用の確認</h2>
+    <p>
+      再試行の利用者からの時間に関する確認に対し、生成を続けながら実行状態を調べた。 engineはRadeon
+      8060S・gfx1151を認識してROCm0を使用し、Release buildだった。
+      計測時のGPU使用率は100%、clockは約2.7GHz、温度は約70℃だった。
+      encoder・DiT・adapterはROCm0へ配置され、DiTとadapterの転送はそれぞれ1.72秒・0.38秒だった。
+      DiTのcompute bufferはGPU 4,685.97MB、CPU 7.67MB、graphは1 segmentと記録された。
+      sampling開始後に毎stepの重み再転送を示すログはなかった。
+    </p>
+    <p>
+      再試行の最初の2 stepsは468.70秒・457.39秒で、約21分時点のhost全体のswap-out増加は約2.02MiB。
+      現時点ではCPUのみの実行や大量のswap退避を原因とする証拠はなく、
+      待ち時間の大半はsampling計算と見られる。ただしGPU使用率100%は効率や最適化の証明ではない。
+      特定の演算・kernel・backendが律速かは、この試験でprofilingしていないため確定しない。
+      同一機での量子化・backend・解像度の比較前に、量子化を軽くすれば速くなるとも断定しない。
+    </p>
+    <p>
+      上限32GiBはengineが管理するGPU用メモリの予算であり、GPUの利用禁止を意味しない。
+      sourceの設定、現在動いている他のworkload、実際のruntime状態を区別する。
+      他の常駐処理はこの実験のために停止していないため、他のworkloadがない状態の専有性能とは扱わない。
+    </p>
+  </section>
+  <section id="evidence">
+    <h2>検証と証跡</h2>
+    <p>
+      保存先は/srv/ai/data/benchmarks/pika-h3-q6-20261113/。
+      download-manifest.json、downloads-verified.json、adapter-header.json、plan.json、
+      各試行のenvironment.json・engine.log・samples.jsonl・result.jsonに保存する。
+      runnerはbenchmarks/video/pika-h3-q6-trial.py。
+      完了時はffprobeでフレーム数・実寸・尺・音声を検査し、動画の全decodeを確認する。
+      映像の見た目と動作は、正常終了・ファイル形式の合格と区別する。
+    </p>
+  </section>
+</article>

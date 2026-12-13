@@ -33,6 +33,9 @@ export type ModelBrokerLease = {
   runtime: string;
   endpoint: string;
   release?: string;
+  providerRevision?: string;
+  instanceId?: string;
+  instanceGeneration?: number;
   catalogRevision?: string;
   priority: number;
   lifecycleSignal?: AbortSignal;
@@ -127,14 +130,10 @@ export class ModelBroker {
   ) {
     this.catalog = createOpenAiModelCatalog(catalog);
     this.startupTimeoutMs = options.startupTimeoutMs ?? 300_000;
-    const pollIntervalMs = options.pollIntervalMs ?? 50;
     this.leaseTtlSeconds = options.leaseTtlSeconds ?? 900;
     this.now = options.now ?? Date.now;
     if (!Number.isFinite(this.startupTimeoutMs) || this.startupTimeoutMs <= 0) {
       throw new RangeError("Model Broker startup timeout must be positive");
-    }
-    if (!Number.isFinite(pollIntervalMs) || pollIntervalMs <= 0) {
-      throw new RangeError("Model Broker poll interval must be positive");
     }
     if (!Number.isInteger(this.leaseTtlSeconds) || this.leaseTtlSeconds < 1 || this.leaseTtlSeconds > 86_400) {
       throw new RangeError("Model Broker lease TTL must be an integer from 1 to 86400 seconds");
@@ -159,7 +158,8 @@ export class ModelBroker {
 
     currentObservation()?.attribute("larm.model", descriptor.id);
     currentObservation()?.attribute("larm.route", descriptor.route);
-    let entry = this.shared.get(model);
+    const key = `${protocol}:${descriptor.id}`;
+    let entry = this.shared.get(key);
     currentObservation()?.attribute("larm.broker_lease", entry ? "shared" : "new");
     if (entry?.closing) {
       const closingEnd = currentObservation()?.stage("broker_closing_wait");
@@ -175,7 +175,7 @@ export class ModelBroker {
         ready: Promise.resolve(undefined as never),
       };
       entry.ready = this.prepare(entry);
-      this.shared.set(model, entry);
+      this.shared.set(key, entry);
     }
     entry.refs += 1;
     let resolved: ResolvedModel;
@@ -183,28 +183,50 @@ export class ModelBroker {
     try {
       resolved = await waitWithSignal(entry.ready, signal);
     } catch (error) {
-      await this.releaseReference(model, entry);
+      await this.releaseReference(key, entry);
       throw error;
     } finally { readyEnd?.(); }
 
+    const lifecycleSignal = this.control.getAllocationSignal(resolved.allocation.id);
+    const current = this.control.getAllocation(resolved.allocation.id);
+    if (!current || current.status !== "ready" || lifecycleSignal?.aborted) {
+      if (this.shared.get(key) === entry) this.shared.delete(key);
+      await this.releaseReference(key, entry);
+      return await this.acquire(model, protocol, signal);
+    }
+    const binding = this.control.resolveAllocation(current.id, descriptor.capability);
+    if (binding.status !== 200 || !("endpoint" in binding.body)) {
+      await this.releaseReference(key, entry);
+      throw brokerFailure(binding.status, binding.body);
+    }
+    if (Date.parse(current.expiresAt) - this.now() <= Math.min(30_000, this.leaseTtlSeconds * 500)) {
+      const renewal = this.control.renewAllocation(current.id, this.leaseTtlSeconds);
+      if (renewal.status !== 200) {
+        await this.releaseReference(key, entry);
+        throw brokerFailure(renewal.status, renewal.body);
+      }
+    }
     let closed = false;
     return {
       publicModel: descriptor.id,
       allocationId: resolved.allocation.id,
       capability: descriptor.capability,
       route: descriptor.route,
-      runtime: resolved.binding.runtime,
-      endpoint: resolved.binding.endpoint,
-      ...(resolved.binding.release ? { release: resolved.binding.release } : {}),
+      runtime: binding.body.runtime,
+      endpoint: binding.body.endpoint,
+      release: binding.body.release,
+      providerRevision: binding.body.providerRevision,
+      instanceId: binding.body.instanceId,
+      instanceGeneration: binding.body.instanceGeneration,
       ...(resolved.allocation.catalogRevision
         ? { catalogRevision: resolved.allocation.catalogRevision }
         : {}),
       priority: resolved.allocation.priority ?? descriptor.schedulingPriority,
-      lifecycleSignal: this.control.getAllocationSignal(resolved.allocation.id),
+      lifecycleSignal,
       close: async () => {
         if (closed) return;
         closed = true;
-        await this.releaseReference(model, entry!);
+        await this.releaseReference(key, entry!);
       },
     };
   }
@@ -290,7 +312,7 @@ export class ModelBroker {
     }
   }
 
-  private async releaseReference(model: string, entry: SharedModelLease): Promise<void> {
+  private async releaseReference(key: string, entry: SharedModelLease): Promise<void> {
     entry.refs = Math.max(0, entry.refs - 1);
     if (entry.refs > 0) return;
     if (!entry.closing) {
@@ -304,14 +326,14 @@ export class ModelBroker {
             this.options.onEvent?.({
               name: "model_broker_release_failed",
               labels: {
-                model,
+                model: entry.descriptor.id,
                 reason: detail.code ?? `http_${released.status}`,
               },
             });
           }
         }
       })().finally(() => {
-        if (this.shared.get(model) === entry) this.shared.delete(model);
+        if (this.shared.get(key) === entry) this.shared.delete(key);
       });
     }
     await entry.closing;

@@ -71,9 +71,16 @@ export class ClientAgentConnections {
     return this.deps.parseJson(response, publicAgentProfileListV3Schema);
   }
 
+  async listContextCapacity(profile?: AgentProfileSelectorId, signal?: AbortSignal) {
+    const query = new URLSearchParams({ contextCapacity: "true" });
+    if (profile) query.set("profile", agentProfileSelectorIdSchema.parse(profile));
+    const response = await this.deps.request(`/v3/agent-profiles?${query}`, { signal });
+    return this.deps.parseJson(response, publicAgentProfileListV3Schema);
+  }
+
   async create(
     request: AgentConnectionRequestInput,
-    options: ClientRequestOptions = {},
+    options: ClientRequestOptions & { demandReplay?: "demand-v1" } = {},
   ): Promise<PublicAgentConnection> {
     const normalized = agentConnectionRequestSchema.parse(request);
     const waitSeconds = options.waitSeconds === undefined
@@ -85,6 +92,7 @@ export class ClientAgentConnections {
         "content-type": "application/json",
         "idempotency-key": options.idempotencyKey ?? createIdempotencyKey(this.deps.random),
         ...(waitSeconds ? { prefer: `wait=${waitSeconds}` } : {}),
+        ...(options.demandReplay ? { "x-larm-connection-idempotency": options.demandReplay } : {}),
       },
       body: JSON.stringify(normalized),
       signal: options.signal,
@@ -126,9 +134,9 @@ export class ClientAgentConnections {
     }
     const requested = () => current.providers.filter(provider => !options.providers || options.providers.includes(provider.name));
     const ready = () => options.providers ? current.status !== "released" && current.status !== "expired"
-      && requested().every(provider => provider.readiness === "ready") : current.status === "ready";
+      && requested().every(provider => provider.claimable) : current.status === "ready";
     const waiting = () => options.providers ? current.status !== "released" && current.status !== "expired"
-      && requested().some(provider => provider.readiness !== "ready" && provider.readiness !== "failed")
+      && requested().every(provider => provider.readiness !== "failed")
       : current.status === "pending" || current.status === "probing";
     while (!ready() && waiting()) {
       if (Date.now() >= deadline) {
@@ -188,7 +196,7 @@ export class ClientAgentConnections {
   async renew(
     id: string,
     ttlSeconds = 300,
-    options: ClientRequestOptions = {},
+    options: ClientRequestOptions & { renewalReplay?: "ttl-v1" } = {},
   ): Promise<PublicAgentConnection> {
     const body = agentConnectionRenewRequestSchema.parse({ ttlSeconds });
     const response = await this.deps.request(`/v1/agent-connections/${encodeURIComponent(id)}/renew`, {
@@ -196,6 +204,7 @@ export class ClientAgentConnections {
       headers: {
         "content-type": "application/json",
         "idempotency-key": options.idempotencyKey ?? createIdempotencyKey(this.deps.random),
+        ...(options.renewalReplay ? { "x-larm-renewal-idempotency": options.renewalReplay } : {}),
       },
       body: JSON.stringify(body),
       signal: options.signal,
@@ -207,6 +216,7 @@ export class ClientAgentConnections {
     id: string,
     options: ClientRequestOptions & {
       ttlSeconds?: number;
+      renewalReplay?: "ttl-v1";
       claimFormat?: AgentConnectionClaimRequest["format"];
     } = {},
   ): Promise<RefreshedAgentConnection> {

@@ -4,9 +4,12 @@ import {
   agentConnectionIdleDeadline,
   type ChatInputPolicy,
   agentProviderEndpoint,
+  controlCatalogServices,
   personalStateSubjectDigest,
   resolveAgentAudienceBaseUrl,
   systemOneAgentProviderDescriptorSchema,
+  systemOneApiInfo,
+  visualPerceptionAgentProviderDescriptorSchema,
   imageVectorizationAgentProviderDescriptorSchema,
   type AgentAudience,
   type AgentConnectionCatalog,
@@ -45,7 +48,9 @@ type AudioConnection = { id: string; request: AgentConnectionRequest };
 type ConnectionRecord = {
   id: string;
   allocationId: string;
+  parentConnectionId?: string;
   parentAllocationId?: string;
+  allocationIsAnchor?: boolean;
   audioConnections?: Map<string, AudioConnection>;
   requestedProfile?: AgentProfile;
   principal: string;
@@ -58,6 +63,7 @@ type ConnectionRecord = {
   createdAt: string;
   expiresAt: string;
   readyDeadline: number;
+  readyLimit: number;
   readyTimer?: ReturnType<typeof setTimeout>;
   readinessAbort: AbortController;
   providerHealth: Map<string, AgentProviderHealth>;
@@ -68,6 +74,7 @@ type ConnectionRecord = {
   sessionScope: string;
   requestHash: string;
   readyAt?: string;
+  terminalAt?: number;
   lastForegroundActivityAt?: string;
   idleReleaseAt?: string;
   idleTimer?: ReturnType<typeof setTimeout>;
@@ -87,6 +94,7 @@ export type AgentConnectionApiResult = {
   replay?: boolean;
   location?: string;
   retryAfterSeconds?: number;
+  demandReplayUntil?: number;
 };
 
 export type VerifiedProviderToken = {
@@ -98,9 +106,10 @@ export type VerifiedProviderToken = {
 type IdempotencyEntry = {
   requestHash: string;
   result: Promise<AgentConnectionApiResult>;
-  expiresAt: number;
+  expiresAt?: number;
   connectionId?: string;
-  pruneWhileActive?: boolean;
+  timed?: boolean;
+  terminalSince?: number;
 };
 
 function error(code: string, message: string, status: number): AgentConnectionApiResult {
@@ -122,6 +131,8 @@ export function agentPrincipal(apiToken: string): string {
 export class AgentConnectionController {
   private readonly records = new Map<string, ConnectionRecord>();
   private readonly idempotency = new Map<string, IdempotencyEntry>();
+  private readonly renewalIdempotency = new Map<string, IdempotencyEntry>();
+  private readonly audioIdempotency = new Map<string, IdempotencyEntry>();
   private readonly background = new Set<string>();
   private readonly sessionLocks = new Map<string, Promise<void>>();
   private sequence = 0;
@@ -160,7 +171,6 @@ export class AgentConnectionController {
           description: profile.description,
           providers: profile.providers.map((provider) => ({
             name: provider.name,
-            ...(provider.description ? { description: provider.description } : {}),
             capability: provider.capability,
             protocol: provider.protocol,
             model: provider.publicModel,
@@ -231,7 +241,7 @@ export class AgentConnectionController {
     };
   }
 
-  listProfilesV3(profileId?: string): AgentConnectionApiResult {
+  listProfilesV3(profileId: string | undefined, requestUrl: string, includeContextCapacity = false): AgentConnectionApiResult {
     const catalog = this.options.getCatalog();
     if (!catalog) return error("agent_connections_not_configured", "agent connection catalog is unavailable", 503);
     const selector = profileId
@@ -248,6 +258,7 @@ export class AgentConnectionController {
       status: 200,
       body: {
         contractVersion: "agent-connection.v3",
+        services: controlCatalogServices(catalog, requestUrl),
         catalogRevision: this.options.getCatalogRevision(),
         defaultAgentProfile: catalog.defaultAgentProfile,
         ...(profileId ? { requestedProfile: profileId } : {}),
@@ -262,20 +273,49 @@ export class AgentConnectionController {
           ...(profile.idleRelease ? { idleRelease: this.publicIdlePolicy(profile) } : {}),
           providers: profile.providers.map((provider) => ({
             name: provider.name,
+            ...(provider.description ? { description: provider.description } : {}),
+            ...(systemOneApiInfo(provider.publicModel) ? { api: systemOneApiInfo(provider.publicModel) } : {}),
             capability: provider.capability,
             supportedCapabilities: provider.supportedCapabilities,
             protocol: provider.protocol,
             endpoint: agentProviderEndpoint(provider.protocol),
             model: provider.publicModel,
             ...(provider.embeddingSpace ? { embeddingSpace: provider.embeddingSpace } : {}),
+            ...(includeContextCapacity ? this.publicContextCapacity(provider) : {}),
             ...(provider.contextWindow ? { contextWindow: provider.contextWindow } : {}),
         ...(provider.chatInput ? { chatInput: this.publicChatInput(provider.chatInput) } : {}),
           })),
-          services: selector?.services ?? [],
+          services: (selector?.services ?? []).map((service) => ({ ...structuredClone(service), url: new URL(service.endpoint, requestUrl).toString() })),
         })),
         audiences: catalog.audiences.map((audience) => audience.id),
       },
     };
+  }
+
+  private contextFits(provider: AgentProfile["providers"][number], tokens: number): boolean {
+    const window = provider.contextWindow;
+    return Boolean(window && tokens <= window.maxTokens && tokens > window.outputReserveTokens + window.safetyMarginTokens);
+  }
+
+  private publicContextCapacity(provider: AgentProfile["providers"][number]) {
+    const choices = new Map<number, boolean>();
+    let defaultTokens: number | undefined;
+    for (const candidate of this.options.control.getRouteContextCandidates(provider.route)) {
+      if (!candidate.pools) continue;
+      for (const pool of candidate.pools.pools) {
+        if (!this.contextFits(provider, pool.maxTokens)) continue;
+        choices.set(pool.maxTokens, (choices.get(pool.maxTokens) ?? true) && candidate.fallback);
+      }
+      if (!candidate.fallback && defaultTokens === undefined && this.contextFits(provider, candidate.pools.defaultTokens)) {
+        defaultTokens = candidate.pools.defaultTokens;
+      }
+    }
+    return choices.size ? {
+      contextCapacity: {
+        ...(defaultTokens !== undefined ? { defaultTokens } : {}),
+        choices: [...choices].sort(([left], [right]) => left - right).map(([tokens, requiresFallback]) => ({ tokens, requiresFallback })),
+      },
+    } : {};
   }
 
   async create(
@@ -286,6 +326,7 @@ export class AgentConnectionController {
     personalStateAuthorized = false,
     waitMs = 0,
     backgroundOnly = false,
+    timedDemand = false,
   ): Promise<AgentConnectionApiResult> {
     const catalog = this.options.getCatalog();
     if (!catalog) return error("agent_connections_not_configured", "agent connection catalog is unavailable", 503);
@@ -306,11 +347,35 @@ export class AgentConnectionController {
     }
     const selectedProfile: AgentProfile = {
       ...structuredClone(profile),
-      providers: profile.providers.filter((provider) => requestedProviders?.has(provider.name) ?? true),
+      providers: structuredClone(profile.providers.filter((provider) => requestedProviders?.has(provider.name) ?? true)),
     };
+    const selectedContext = new Map<string, Map<string, number | undefined>>();
+    for (const provider of selectedProfile.providers) {
+      if (provider.protocol !== "openai.chat-completions.v1") continue;
+      const candidates = this.options.control.getRouteContextCandidates(provider.route);
+      if (!candidates.some(candidate => candidate.pools)) continue;
+      const eligible = new Map<string, number | undefined>();
+      for (const candidate of candidates) {
+        if (candidate.fallback && !request.allowFallback) continue;
+        if (!candidate.pools) {
+          if (request.contextTokens === undefined) eligible.set(candidate.runtimeId, undefined);
+          continue;
+        }
+        const tokens = request.contextTokens ?? candidate.pools.defaultTokens;
+        if (this.contextFits(provider, tokens) && candidate.pools.pools.some(pool => pool.maxTokens === tokens)) {
+          eligible.set(candidate.runtimeId, tokens);
+        }
+      }
+      if (!eligible.size) return error("context_capacity_unavailable", "requested context capacity is unavailable for this profile", 400);
+      selectedContext.set(provider.route, eligible);
+    }
+    if (request.contextTokens !== undefined && !selectedContext.size) {
+      return error("context_capacity_unavailable", "this profile does not offer selectable context capacity", 400);
+    }
+    const runtimeConstraints = new Map([...selectedContext].map(([route, candidates]) => [route, new Set(candidates.keys())]));
     const audioOnly = selectedProfile.providers.every(provider => independentAudio(provider.protocol));
     if (audioOnly && this.options.control.usage && !this.options.control.usage.independentAudio) {
-      return await this.options.control.usage.runIndependentAudio(() => this.create(request, principal, idempotencyKey, requestUrl, personalStateAuthorized, waitMs, backgroundOnly));
+      return await this.options.control.usage.runIndependentAudio(() => this.create(request, principal, idempotencyKey, requestUrl, personalStateAuthorized, waitMs, backgroundOnly, timedDemand));
     }
     if (!audioOnly) this.options.control.usage?.check();
     if (audioOnly) {
@@ -339,6 +404,7 @@ export class AgentConnectionController {
       audience: request.audience,
       ...(request.client ? { client: request.client } : {}),
       providers: selectedProviderNames,
+      ...(request.contextTokens !== undefined ? { contextTokens: request.contextTokens } : {}),
       ttlSeconds: request.ttlSeconds,
       allowFallback: request.allowFallback,
       deploymentPolicy: request.deploymentPolicy,
@@ -357,8 +423,12 @@ export class AgentConnectionController {
     ].join(":");
     return await this.idempotent(
       `${principal}:POST:/v1/agent-connections:${idempotencyKey}`,
-      requestHash,
+      hash(JSON.stringify({ requestHash, timedDemand })),
       async () => await this.withSessionLock(sessionScope, async () => {
+        const catalogRevision = this.options.getCatalogRevision();
+        if (request.expectedCatalogRevision && request.expectedCatalogRevision !== catalogRevision) {
+          return error("catalog_revision_mismatch", "expectedCatalogRevision does not match the active catalog", 409);
+        }
         if (selectedProfile.requestScheduling === "background-when-idle" && this.backgroundBlocked()) {
           return this.foregroundConflict();
         }
@@ -387,7 +457,7 @@ export class AgentConnectionController {
             const ttl = Math.max(request.ttlSeconds, Math.ceil((Date.parse(reusable.expiresAt) - this.now()) / 1_000));
             const renewed = this.options.control.renewAllocation(reusable.allocationId, ttl);
             if (renewed.status !== 200) return { status: renewed.status, body: renewed.body };
-            reusable.expiresAt = renewed.body.expiresAt;
+            this.updateExpiry(reusable, renewed.body.expiresAt);
             if (reusable.usesUsageProtection && this.options.control.usage) {
               this.options.control.usage.prepare(reusable.profile.usageProtection!.idleSeconds * 1_000)(true);
             }
@@ -400,34 +470,48 @@ export class AgentConnectionController {
             status: this.public(reusable).status === "ready" ? 201 : 202,
             body: this.public(reusable),
             location: `/v1/agent-connections/${reusable.id}`,
+            ...(timedDemand ? {
+              demandReplayUntil: agentConnectionIdleDeadline(reusable, reusable.usesUsageProtection
+                ? reusable.profile.usageProtection!.idleSeconds : reusable.profile.idleRelease?.idleSeconds ?? 0)
+                + this.options.idempotencyTtlMs,
+            } : {}),
           };
-        }
-        const catalogRevision = this.options.getCatalogRevision();
-        if (
-          request.expectedCatalogRevision
-          && request.expectedCatalogRevision !== catalogRevision
-        ) {
-          return error(
-            "catalog_revision_mismatch",
-            "expectedCatalogRevision does not match the active catalog",
-            409,
-          );
         }
         const requestedProfile = structuredClone(selectedProfile);
         const audioConnections = new Map<string, AudioConnection>();
+        const previous = [...this.records.values()].find(record => record.sessionScope === sessionScope
+          && record.requestHash === requestHash && record.status === "failed" && record.audioConnections?.size);
         const primaryAudio = audioOnly ? selectedProfile.providers[0] : undefined;
         const detachedAudio = selectedProfile.providers.filter(provider => independentAudio(provider.protocol) && provider !== primaryAudio);
+        const primaryProviders = selectedProfile.providers.filter(provider => !independentAudio(provider.protocol) || provider === primaryAudio);
+        const allocationRequest = {
+          requirements: primaryProviders.map(provider => ({ capability: provider.capability, route: provider.route })),
+          ...(request.client ? { client: request.client } : {}),
+          ttlSeconds: request.ttlSeconds,
+          allowFallback: request.allowFallback,
+          deploymentPolicy: request.deploymentPolicy,
+          priority: selectedProfile.schedulingPriority ?? 0,
+          capacityPolicy: "wait" as const,
+        };
+        const selection = this.options.control.resolveAllocationRequest(allocationRequest, runtimeConstraints);
+        if (!selection.ok && selection.result.body.error.code === "incompatible_runtimes") return selection.result;
         if (detachedAudio.length) {
           await Promise.all(detachedAudio.map(async provider => {
-            const childRequest = { ...request, providers: [provider.name], client: `larm-audio-${randomUUID()}` };
-            const result = await this.create(childRequest, principal, hash(`${idempotencyKey}:${provider.name}`), requestUrl, false, 0, true);
-            if (result.status !== 201 && result.status !== 202 && !(typeof result.body === "object" && result.body !== null && "id" in result.body)) {
+            const existing = previous?.audioConnections?.get(provider.name);
+            const owned = existing && this.records.get(existing.id);
+            const childRequest = owned?.parentConnectionId === previous?.id && existing
+              ? existing.request : { ...request, providers: [provider.name], client: `larm-audio-${randomUUID()}` };
+            // Context pools belong to the LLM; audio routes have no context selection.
+            delete childRequest.contextTokens;
+            const result = await this.create(childRequest, principal, hash(`${idempotencyKey}:${provider.name}`), requestUrl, false, 0, true, true)
+              .catch(() => undefined);
+            if (!result || !(typeof result.body === "object" && result.body !== null && "id" in result.body)) {
               audioConnections.set(provider.name, { id: "", request: childRequest });
               return;
             }
             audioConnections.set(provider.name, { id: (result.body as PublicAgentConnection).id, request: childRequest });
           }));
-          selectedProfile.providers = selectedProfile.providers.filter(provider => !independentAudio(provider.protocol) || provider === primaryAudio);
+          selectedProfile.providers = primaryProviders;
         }
         const usage = this.options.control.usage;
         const protection = usage?.canProtect && selectedProfile.usageProtection;
@@ -438,20 +522,16 @@ export class AgentConnectionController {
         if (foregroundCreation) this.foregroundCreations += 1;
         try {
           const allocatePrimary = async () => {
+            const selection = this.options.control.resolveAllocationRequest(allocationRequest, runtimeConstraints);
+            if (!selection.ok) return selection.result;
             if (protection) await this.options.control.activateUsageProtection(selectedProfile.schedulingPriority ?? 0);
             if (foregroundCreation) {
               const conflict = await this.preemptBackgroundConnections(selectedProfile.schedulingPriority ?? 0);
               if (conflict) return conflict;
             }
-            return await this.options.control.allocate({
-              requirements: selectedProfile.providers.map(provider => ({ capability: provider.capability, route: provider.route })),
-              ...(request.client ? { client: request.client } : {}),
-              ttlSeconds: request.ttlSeconds,
-              allowFallback: request.allowFallback,
-              deploymentPolicy: request.deploymentPolicy,
-              priority: selectedProfile.schedulingPriority ?? 0,
-              capacityPolicy: "wait",
-            }, { waitForSemanticReadiness: true, independentAudio: audioOnly });
+            return await this.options.control.allocate(allocationRequest, {
+              waitForSemanticReadiness: true, independentAudio: audioOnly, runtimeConstraints,
+            });
           };
           let primaryError: { code: string; message: string } | undefined;
           const allocated = await allocatePrimary().catch(error => {
@@ -463,17 +543,32 @@ export class AgentConnectionController {
             if (!audioConnections.size) return { status: allocated.status, body: allocated.body };
             primaryError = (allocated.body as { error: { code: string; message: string } }).error;
           }
-          const anchor = [...audioConnections.values()].map(child => this.records.get(child.id)).find(Boolean);
+          const anchor = [...audioConnections.values()].map(child => this.records.get(child.id)).find(child => {
+            if (!child) return false;
+            this.refreshLifecycle(child);
+            return !isTerminal(child.status);
+          });
           if (primaryError && !anchor) return { status: allocated.status, body: allocated.body };
           const allocation = primaryError ? {
             id: anchor!.allocationId, status: "failed", expiresAt: anchor!.expiresAt,
             catalogRevision: this.options.getCatalogRevision(),
           } : allocated.body as { id: string; status: string; expiresAt: string; catalogRevision?: string };
 
+          if (!primaryError) {
+            const bindings = this.options.control.getAllocation(allocation.id)?.bindings ?? [];
+            for (const provider of primaryProviders) {
+              const binding = bindings.find(item => item.route === provider.route && item.capability === provider.capability);
+              const tokens = binding && selectedContext.get(provider.route)?.get(binding.runtime);
+              if (tokens !== undefined && provider.contextWindow) {
+                provider.contextWindow = { ...provider.contextWindow, maxTokens: tokens };
+              }
+            }
+          }
           const now = this.now();
           const record: ConnectionRecord = {
             id: this.createId(),
             allocationId: allocation.id,
+            ...(primaryError ? { allocationIsAnchor: true } : {}),
             principal,
             bootEpoch: this.options.control.getBootEpoch(),
             catalogRevision: allocation.catalogRevision ?? this.options.getCatalogRevision(),
@@ -485,6 +580,7 @@ export class AgentConnectionController {
             createdAt: new Date(now).toISOString(),
             expiresAt: allocation.expiresAt,
             readyDeadline: Math.min(Date.parse(allocation.expiresAt), now + this.options.readyTimeoutMs),
+            readyLimit: now + this.options.readyTimeoutMs,
             ...(audioConnections.size ? { audioConnections, requestedProfile } : {}),
             providerHealth: new Map(),
             readinessAbort: new AbortController(),
@@ -499,9 +595,12 @@ export class AgentConnectionController {
             usesUsageProtection: Boolean(protection),
           };
           this.records.set(record.id, record);
-          for (const child of audioConnections.values()) {
+          for (const [name, child] of audioConnections) {
             const childRecord = this.records.get(child.id);
-            if (childRecord) childRecord.parentAllocationId = record.allocationId;
+            if (!childRecord) continue;
+            if (previous && previous.id === childRecord.parentConnectionId) previous.audioConnections?.delete(name);
+            childRecord.parentConnectionId = record.id;
+            childRecord.parentAllocationId = record.allocationId;
           }
           this.scheduleReadyDeadline(record);
           this.recordReadiness(record);
@@ -548,17 +647,20 @@ export class AgentConnectionController {
           if (!preparationTransferred) preparationComplete?.(false);
         }
       }),
-      true,
+      backgroundOnly ? this.audioIdempotency : this.idempotency,
     );
   }
 
   private async refreshAudioDemand(record: ConnectionRecord, principal: string, key: string): Promise<void> {
     await Promise.all([...(record.audioConnections ?? [])].map(async ([name, child]) => {
-      const result = await this.create(child.request, principal, hash(`${key}:${name}`), `${record.audience.baseUrl}/agent-connections`, false, 0, true);
+      const result = await this.create(child.request, principal, hash(`${key}:${name}`), `${record.audience.baseUrl}/agent-connections`, false, 0, true, true);
       if (result.status !== 201 && result.status !== 202 && !(typeof result.body === "object" && result.body !== null && "id" in result.body)) return;
       child.id = (result.body as PublicAgentConnection).id;
       const childRecord = this.records.get(child.id);
-      if (childRecord) childRecord.parentAllocationId = record.allocationId;
+      if (childRecord) {
+        childRecord.parentConnectionId = record.id;
+        childRecord.parentAllocationId = record.allocationId;
+      }
     }));
   }
 
@@ -612,7 +714,17 @@ export class AgentConnectionController {
     if ("body" in found) return found;
     const record = found;
     const child = record.audioConnections?.get(providerName);
-    if (child && record.status !== "released" && record.status !== "expired") return await this.providerHealth(child.id, providerName, principal);
+    if (child && record.status !== "released" && record.status !== "expired") {
+      const childId = child.id;
+      const result = await this.providerHealth(childId, providerName, principal);
+      this.refreshLifecycle(record);
+      if (record.audioConnections?.get(providerName)?.id !== childId
+        || this.records.get(childId)?.parentConnectionId !== record.id
+        || ["released", "expired"].includes(record.status)) {
+        return error("connection_inactive", "provider connection changed during its health check", 409);
+      }
+      return result;
+    }
     const usage = this.options.control.usage;
     if (record.profile.providers.every(provider => independentAudio(provider.protocol)) && usage && !usage.independentAudio) {
       return await usage.runIndependentAudio(() => this.providerHealth(id, providerName, principal));
@@ -628,9 +740,14 @@ export class AgentConnectionController {
       `provider ${providerName} does not exist`,
       404,
     );
+    const generation = record.generation;
     const health = isTerminal(record.status) || record.status === "pending"
       ? this.notReadyHealth(provider.name, provider.capability)
       : await this.options.semantic.check({ allocationId: record.allocationId, provider });
+    this.refreshLifecycle(record);
+    if (isTerminal(record.status) || record.generation !== generation) {
+      return error("connection_inactive", "connection changed during its health check", 409);
+    }
     return { status: health.ready ? 200 : 503, body: health };
   }
 
@@ -786,6 +903,8 @@ export class AgentConnectionController {
       if (provider.protocol === "larm.system-one.v1") {
         return {
           name: provider.name,
+          ...(provider.description ? { description: provider.description } : {}),
+          ...(systemOneApiInfo(provider.publicModel) ? { api: systemOneApiInfo(provider.publicModel) } : {}),
           capability: systemOneAgentProviderDescriptorSchema.shape.capability.parse(provider.capability),
           apiStyle: "larm-system-one" as const,
           protocol: "larm.system-one.v1" as const,
@@ -812,17 +931,46 @@ export class AgentConnectionController {
           },
         };
       }
-      if (provider.protocol === "larm.image-vectorization.v1") {
+      if (provider.protocol === "larm.visual-perception.v1") {
         return {
           name: provider.name,
-          capability: imageVectorizationAgentProviderDescriptorSchema.shape.capability.parse(provider.capability),
-          apiStyle: "larm-image-vectorization" as const,
-          protocol: "larm.image-vectorization.v1" as const,
+          capability: visualPerceptionAgentProviderDescriptorSchema.shape.capability.parse(provider.capability),
+          apiStyle: "larm-visual-perception" as const,
+          protocol: "larm.visual-perception.v1" as const,
           scheme,
           host: base.hostname,
           port,
           baseUrl: found.audience.baseUrl,
-          endpoint: `${base.origin}/v1/images/vectorize`,
+          endpoint: `${base.origin}/v1/vision/perceive`,
+          model: provider.publicModel,
+          health: {
+            url: `${found.audience.baseUrl}/agent-connections/${found.id}/providers/${provider.name}/health`,
+            kind: "semantic-inference" as const,
+            maxAgeMs: 10_000 as const,
+          },
+          credential: {
+            type: "bearer" as const,
+            token: this.providerToken(found, provider.name, provider.capability),
+            expiresAt: found.expiresAt,
+          },
+          configuration: {
+            kind: "larm-visual-perception-provider-v1" as const,
+            fields: { daemonURL: found.audience.baseUrl, model: provider.publicModel },
+            secretFields: { accessToken: "credential.token" as const },
+          },
+        };
+      }
+      if ((provider.protocol === "larm.image-vectorization.v1" || provider.protocol === "larm.image-vectorization.v2")) {
+        return {
+          name: provider.name,
+          capability: imageVectorizationAgentProviderDescriptorSchema.shape.capability.parse(provider.capability),
+          apiStyle: "larm-image-vectorization" as const,
+          protocol: provider.protocol,
+          scheme,
+          host: base.hostname,
+          port,
+          baseUrl: found.audience.baseUrl,
+          endpoint: `${base.origin}${provider.protocol === "larm.image-vectorization.v2" ? "/v2/images/vectorize" : "/v1/images/vectorize"}`,
           model: provider.publicModel,
           health: {
             url: `${found.audience.baseUrl}/agent-connections/${found.id}/providers/${provider.name}/health`,
@@ -895,52 +1043,72 @@ export class AgentConnectionController {
     ttlSeconds: number,
     principal: string,
     idempotencyKey: string,
+    timedReplay = false,
   ): Promise<AgentConnectionApiResult> {
     return await this.idempotent(
       `${principal}:POST:/v1/agent-connections/${id}/renew:${idempotencyKey}`,
-      hash(JSON.stringify({ ttlSeconds })),
+      hash(JSON.stringify({ ttlSeconds, timedReplay })),
       async () => {
         const found = this.owned(id, principal);
         if ("body" in found) return found;
         this.refreshLifecycle(found);
-        if (found.status === "expired") {
-          return error("connection_expired", `connection ${id} has expired`, 410);
-        }
-        if (isTerminal(found.status) && !found.audioConnections?.size) return error("connection_inactive", `connection ${id} is ${found.status}`, 409);
+        if (found.status === "expired") return error("connection_expired", `connection ${id} has expired`, 410);
         if (found.status === "released") return error("connection_inactive", "connection was released", 409);
-        let renewedAudio = 0;
+        const children: ConnectionRecord[] = [];
         for (const child of found.audioConnections?.values() ?? []) {
-          const childRenewal = await this.renew(child.id, ttlSeconds, principal, hash(`${idempotencyKey}:${child.id}`));
-          if (childRenewal.status === 200) renewedAudio += 1;
+          const record = this.records.get(child.id);
+          if (!record || record.parentConnectionId !== id || record.principal !== principal) continue;
+          this.refreshLifecycle(record);
+          if (!isTerminal(record.status)) children.push(record);
         }
-        if (found.status === "failed") {
-          if (!renewedAudio) return error("connection_inactive", "no audio providers remain active", 409);
-          found.expiresAt = new Date(this.now() + ttlSeconds * 1000).toISOString();
-          return { status: 200, body: this.public(found) };
-        }
-        const renewed = this.options.control.renewAllocation(found.allocationId, ttlSeconds);
+        const targets = isTerminal(found.status) ? children : [found, ...children];
+        if (targets.length === 0) return error("connection_inactive", "no providers remain active", 409);
+        const renewed = this.options.control.renewAllocations(targets.map(record => record.allocationId), ttlSeconds);
         if (renewed.status !== 200) return { status: renewed.status, body: renewed.body };
-        found.expiresAt = renewed.body.expiresAt;
-        this.scheduleCacheExpiry(found);
-        found.generation += 1;
-        found.tokenIssuedAt = Math.floor(this.now() / 1_000);
+        const expiry = renewed.body[0]!.expiresAt;
+        const issuedAt = Math.floor(this.now() / 1_000);
+        for (const record of targets) {
+          this.updateExpiry(record, expiry);
+          record.generation += 1;
+          record.tokenIssuedAt = issuedAt;
+        }
+        if (isTerminal(found.status)) found.expiresAt = expiry;
         return { status: 200, body: this.public(found) };
       },
+      this.renewalIdempotency, timedReplay,
     );
+  }
+
+  private updateExpiry(record: ConnectionRecord, expiresAt: string): void {
+    record.expiresAt = expiresAt;
+    if (record.status === "pending" || record.status === "probing") {
+      record.readyDeadline = Math.min(record.readyLimit, Date.parse(expiresAt));
+      this.scheduleReadyDeadline(record);
+    }
+    this.scheduleCacheExpiry(record);
   }
 
   async release(id: string, principal: string): Promise<AgentConnectionApiResult> {
     const found = this.owned(id, principal);
     if ("body" in found) return found;
-    for (const child of found.audioConnections?.values() ?? []) await this.release(child.id, principal);
-    if (found.status === "released" || found.status === "expired") return { status: 204, body: undefined };
-    found.preparationComplete?.(false); found.preparationComplete = undefined;
-    await this.options.control.releaseAllocation(found.allocationId);
-    this.clearIdleTimer(found);
-    found.status = "released";
-    found.releasedAt = new Date(this.now()).toISOString();
-    this.pruneHistory();
-    return { status: 204, body: undefined };
+    return await this.withSessionLock(found.sessionScope, async () => {
+      const releasePrimary = found.status !== "released" && found.status !== "expired";
+      if (releasePrimary) {
+        // Publish cancellation before child cleanup or allocation release can wake
+        // readiness work and make it mistake this release for an external failure.
+        found.status = "released";
+        found.releasedAt = new Date(this.now()).toISOString();
+        this.clearIdleTimer(found);
+        this.refreshLifecycle(found);
+      }
+      for (const child of found.audioConnections?.values() ?? []) {
+        if (this.records.get(child.id)?.parentConnectionId === id) await this.release(child.id, principal);
+      }
+      // Allocation release is idempotent, including retries after cleanup failed.
+      if (!found.allocationIsAnchor) await this.options.control.releaseAllocation(found.allocationId);
+      this.pruneHistory();
+      return { status: 204, body: undefined };
+    });
   }
 
   verifyProviderToken(token: string): VerifiedProviderToken {
@@ -1095,19 +1263,11 @@ export class AgentConnectionController {
       record.profile.requestScheduling === "background-when-idle"
       && (!isTerminal(record.status) || record.activeRequests.size > 0)
     );
+    const released = this.options.control.preemptAllocations(victims.map(record => record.allocationId), preemptingPriority);
+    if (released.status !== 200) {
+      return error("provider_conflict", "background work could not be preempted by the foreground request", 409);
+    }
     for (const record of victims) {
-      this.refreshLifecycle(record);
-      const released = await this.options.control.preemptAllocation(
-        record.allocationId,
-        preemptingPriority,
-      );
-      if (released.status !== 200) {
-        return error(
-          "provider_conflict",
-          "background work could not be preempted by the foreground request",
-          409,
-        );
-      }
       record.preparationComplete?.(false); record.preparationComplete = undefined;
       record.status = "failed";
       record.releasedAt ??= new Date(this.now()).toISOString();
@@ -1140,10 +1300,7 @@ export class AgentConnectionController {
     const health = await this.healthRecord(record);
     this.refreshLifecycle(record);
     if (isTerminal(record.status)) return false;
-    if (health.status === 200) {
-      this.markReady(record);
-      return true;
-    }
+    if (health.status === 200) return true;
     const providers = (health.body as AgentConnectionHealth).providers;
     const mismatch = providers.find((provider) => provider.reason === "provider_contract_mismatch");
     if (mismatch) {
@@ -1215,12 +1372,16 @@ export class AgentConnectionController {
   }
 
   private scheduleReadyDeadline(record: ConnectionRecord): void {
-    record.readyTimer = setTimeout(() => {
+    if (record.readyTimer) clearTimeout(record.readyTimer);
+    if (isTerminal(record.status) || record.status === "ready") return;
+    const timer = setTimeout(() => {
+      if (record.readyTimer !== timer) return;
       record.readyTimer = undefined;
       this.refreshLifecycle(record);
       if (!isTerminal(record.status) && record.status !== "ready") this.scheduleReadyDeadline(record);
     }, Math.max(1, record.readyDeadline - this.now()));
-    record.readyTimer.unref?.();
+    record.readyTimer = timer;
+    timer.unref?.();
   }
 
   private expireReadiness(record: ConnectionRecord): void {
@@ -1247,6 +1408,7 @@ export class AgentConnectionController {
   }
 
   private recordReadiness(record: ConnectionRecord): void {
+    if (isTerminal(record.status)) record.terminalAt ??= record.releasedAt ? Date.parse(record.releasedAt) : this.now();
     if (!this.options.onEvent) return;
     const allocation = this.options.control.getAllocation(record.allocationId);
     const wait = this.options.control.getAllocationWaitReason(record.allocationId);
@@ -1360,6 +1522,7 @@ export class AgentConnectionController {
           endpoint: agentProviderEndpoint(provider.protocol),
           model: provider.publicModel,
           ...(startupPolicy ? { startupPolicy } : {}),
+          ...(systemOneApiInfo(provider.publicModel) ? { api: systemOneApiInfo(provider.publicModel) } : {}),
           ...(provider.embeddingSpace ? { embeddingSpace: provider.embeddingSpace } : {}),
           ...(provider.contextWindow ? { contextWindow: provider.contextWindow } : {}),
         ...(provider.chatInput ? { chatInput: this.publicChatInput(provider.chatInput) } : {}),
@@ -1380,14 +1543,16 @@ export class AgentConnectionController {
       ...(record.releasedAt ? { releasedAt: record.releasedAt } : {}),
       ...(record.error ? { error: record.error } : {}),
     };
-    if (record.audioConnections?.size) {
-      const children = [...record.audioConnections.values()].map(child => {
+    if (record.requestedProfile) {
+      const children = [...(record.audioConnections?.values() ?? [])].map(child => {
         const childRecord = this.records.get(child.id);
         if (!childRecord) return undefined;
         this.refreshLifecycle(childRecord);
         return this.public(childRecord);
       });
-      result.expiresAt = new Date(Math.min(Date.parse(record.expiresAt), ...children.flatMap(child => child ? [Date.parse(child.expiresAt)] : []))).toISOString();
+      const expiries = children.flatMap(child => child && !isTerminal(child.status) ? [Date.parse(child.expiresAt)] : []);
+      if (!isTerminal(record.status) || !expiries.length) expiries.push(Date.parse(record.expiresAt));
+      result.expiresAt = new Date(Math.min(...expiries)).toISOString();
       const providers = [...result.providers, ...children.flatMap(child => child?.providers ?? [])];
       result.providers = record.requestedProfile!.providers.map(provider => providers.find(item => item.name === provider.name) ?? {
         name: provider.name, capability: provider.capability, supportedCapabilities: provider.supportedCapabilities,
@@ -1398,7 +1563,12 @@ export class AgentConnectionController {
         const statuses = [record.status, ...children.map(child => child?.status ?? "failed")];
         result.status = statuses.every(status => status === "ready") ? "ready"
           : statuses.some(status => status === "pending" || status === "probing") ? "probing" : "failed";
-        result.phase = result.status === "ready" ? "ready" : result.status === "failed" ? "terminal" : "probing";
+        const phases = [phase, ...children.map(child => child?.phase)];
+        // A ready subset remains claimable, but the whole connection still has
+        // to pass capacity admission and deployment before probing can finish.
+        result.phase = result.status === "ready" ? "ready" : result.status === "failed" ? "terminal"
+          : phases.includes("waiting-capacity") ? "waiting-capacity"
+          : phases.includes("deploying") ? "deploying" : "probing";
       }
     }
     return result;
@@ -1469,49 +1639,61 @@ export class AgentConnectionController {
     scope: string,
     requestHash: string,
     operation: () => Promise<AgentConnectionApiResult>,
-    pruneWhileActive = false,
+    entries = this.idempotency,
+    timed = false,
   ): Promise<AgentConnectionApiResult> {
-    this.pruneIdempotency();
-    const existing = this.idempotency.get(scope);
+    this.pruneIdempotency(entries);
+    const existing = entries.get(scope);
     if (existing) {
       if (existing.requestHash !== requestHash) {
         return error("idempotency_conflict", "Idempotency-Key was already used for a different request", 409);
       }
       return { ...(await existing.result), replay: true };
     }
-    if (this.idempotency.size >= this.options.idempotencyLimit) {
+    const limit = this.options.idempotencyLimit * (entries === this.audioIdempotency ? 8 : 1);
+    const count = entries === this.renewalIdempotency
+      ? [...entries.values()].filter(entry => Boolean(entry.timed) === timed).length : entries.size;
+    if (count >= limit) {
       return error("idempotency_capacity", "idempotency result capacity is temporarily exhausted", 503);
     }
-    const entry: IdempotencyEntry = {
-      requestHash,
-      result: Promise.resolve().then(operation),
-      expiresAt: this.now() + this.options.idempotencyTtlMs,
-      pruneWhileActive,
-    };
-    this.idempotency.set(scope, entry);
-    const result = await entry.result;
-    if (result.status < 200 || result.status >= 300) {
-      this.idempotency.delete(scope);
-    } else if (typeof result.body === "object" && result.body !== null && "id" in result.body) {
-      entry.connectionId = String((result.body as { id: unknown }).id);
-      const record = this.records.get(entry.connectionId);
-      if (pruneWhileActive && record?.profile.idleRelease?.enabled) {
-        // Keep the last demand's replay through automatic release and the
-        // configured retry window, while older periodic demands can be pruned.
-        const idleSeconds = record.usesUsageProtection
-          ? record.profile.usageProtection!.idleSeconds : record.profile.idleRelease.idleSeconds;
-        entry.expiresAt = Math.max(entry.expiresAt,
-          agentConnectionIdleDeadline(record, idleSeconds) + this.options.idempotencyTtlMs);
+    const entry: IdempotencyEntry = { requestHash, result: Promise.resolve().then(operation), timed };
+    entries.set(scope, entry);
+    try {
+      const result = await entry.result;
+      if (typeof result.body === "object" && result.body !== null && "id" in result.body) {
+        entry.connectionId = String(result.body.id);
+        entry.expiresAt = Math.max(this.now() + this.options.idempotencyTtlMs, result.demandReplayUntil ?? 0);
+        if (result.demandReplayUntil !== undefined) entry.timed = true;
+      } else if (entries.get(scope) === entry) {
+        entries.delete(scope);
       }
+      return result;
+    } catch (failure) {
+      if (entries.get(scope) === entry) entries.delete(scope);
+      throw failure;
     }
-    return result;
   }
 
-  private pruneIdempotency(): void {
+  private pruneIdempotency(entries: Map<string, IdempotencyEntry>): void {
     const now = this.now();
-    for (const [key, entry] of this.idempotency) {
-      const record = entry.connectionId ? this.records.get(entry.connectionId) : undefined;
-      if (entry.expiresAt <= now && (entry.pruneWhileActive || !record || isTerminal(record.status))) this.idempotency.delete(key);
+    for (const [key, entry] of entries) {
+      if (entry.expiresAt === undefined) continue;
+      if (!entry.timed) {
+        const record = entry.connectionId ? this.records.get(entry.connectionId) : undefined;
+        if (record) {
+          this.refreshLifecycle(record);
+          if (!isTerminal(record.status)) continue;
+          if ([...(record.audioConnections?.values() ?? [])].some(child => {
+            const candidate = this.records.get(child.id);
+            if (!candidate || candidate.parentConnectionId !== record.id) return false;
+            this.refreshLifecycle(candidate);
+            return !isTerminal(candidate.status);
+          })) continue;
+        }
+        entry.terminalSince ??= record?.terminalAt ?? now;
+        if (entry.terminalSince + this.options.idempotencyTtlMs > now) continue;
+      }
+      if (entry.expiresAt <= now) entries.delete(key);
     }
   }
 
@@ -1551,13 +1733,18 @@ export class AgentConnectionController {
       .sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt));
     for (const record of terminal.slice(0, Math.max(0, terminal.length - limit))) {
       this.clearIdleTimer(record);
+      for (const entries of [this.idempotency, this.renewalIdempotency, this.audioIdempotency]) {
+        for (const entry of entries.values()) {
+          if (entry.connectionId === record.id) entry.terminalSince ??= record.terminalAt ?? this.now();
+        }
+      }
       this.records.delete(record.id);
     }
   }
 
   private markReady(record: ConnectionRecord): void {
     this.refreshLifecycle(record);
-    if (isTerminal(record.status)) return;
+    if (record.status !== "probing") return;
     record.status = "ready";
     if (record.readyTimer) clearTimeout(record.readyTimer);
     record.readyTimer = undefined;

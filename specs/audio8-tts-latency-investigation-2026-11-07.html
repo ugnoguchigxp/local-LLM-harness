@@ -1,0 +1,499 @@
+<article lang="ja">
+  <h1>Audio8日本語TTSの生成遅延と高速化余地の実機調査</h1>
+  <p>
+    2026-11-07
+    JST。標準日本語TTSの生成が遅いという利用者の報告を受け、要求Profileから実際のProviderを確認し、
+    稼働中のHTTP生成と、同じモデル・参照声による隔離プロセスの実験を行った。
+    常駐中でも28文字で約8秒、63文字で約17秒を要し、主因は音声コード生成である。
+    隔離実験では完成音声をbyte一致させて約6秒・約12.6秒へ、演算融合を含めると約4.5秒・約9.1〜9.7秒へ短縮した。
+    後者は生成音声が変化するため、品質の再評価を要する。
+    初期調査ではサービス・公開API・標準モデルの変更や配備を行っていない。 その後の実装・試聴確認は<a
+      href="#implementation"
+      >実装の追記</a
+    >に記録する。
+  </p>
+  <section id="scope">
+    <h2>対象と確認した構成</h2>
+    <dl>
+      <dt>確認日とsource revision</dt>
+      <dd>
+        2026-11-07 JST、作業checkoutは
+        <code>ad375c68dffeeedcded438debfccab90d7fbc00a</code
+        >。既存の文書・AGENTS.mdの未コミット変更は維持する。
+      </dd>
+      <dt>初期調査時の配備済みrelease</dt>
+      <dd>
+        <code>bd5db2455d68671acbf46418713eaa0e95cfd7a7</code>、実体は
+        <code>/srv/ai/apps/larm-releases/bd5db2455d68</code>。
+      </dd>
+      <dt>有効catalog revision</dt>
+      <dd>
+        <code>73bfa004e4f37de8a989a756b5464a99b3d8143f13d907fb6e9364a2de74debf</code>。healthと公開v3 catalogの両方を取得した。
+      </dd>
+      <dt>解決経路</dt>
+      <dd>
+        公開selector <code>contextStill</code>、<code
+          >providers=["tts"]</code
+        >
+        → <code>contextstill-background</code> →
+        <code>tts-audio8</code> →
+        <code>audio8-tts-realistic</code> → systemd user scopeの
+        <code>audio8-tts.service</code>、内部8097。実ConnectionのclaimからAudio8
+        descriptorを取得し、公開gatewayで生成した。
+      </dd>
+      <dt>標準と明示選択の区別</dt>
+      <dd>
+        公開catalogの通常の日本語ttsはAudio8。<code>tts-expressive</code>はQwen、<code>tts-voicevox</code>はVOICEVOX。稼働中の別TTSやLLMを標準要求の解決先と取り違えない。
+      </dd>
+      <dt>モデルと声</dt>
+      <dd>
+        <code>Edge0/Audio8-TTS-Realistic-0.6b@1e857568bfd4f02931aca3988ee773a44d2d26d3</code>、BF16。既定声
+        <code>audio8-ja-butler-v1</code>、preset
+        <code>butler-chest-speed143-v1</code
+        >。参照コードは起動時に読み込み済みで、毎回参照音声を再エンコードする構成ではない。
+      </dd>
+      <dt>実行環境</dt>
+      <dd>
+        gnosis、Ryzen AI MAX+ 395、Radeon 8060S / gfx1151、RAM約121 GiB。PyTorch
+        <code>2.11.0+rocm7.13.0</code>、HIP
+        <code>7.13.99004</code>。Providerは4 threads、1
+        worker、同時生成1、warm最低数1。
+      </dd>
+      <dt>sourceと配備コードの照合</dt>
+      <dd>
+        Audio8
+        adapterのSHA-256が一致することを確認した。モデルとvoiceのmanifestも外部evidenceに保存し、実験時の通常ロードで固定assetの検証を通した。
+      </dd>
+    </dl>
+    <p>
+      SAAA
+      checkoutは3ファイルに未コミット変更があったため、pull・上書き・実装依存の調査は行っていない。
+      ユーザー画面からスピーカーまでの時間、consumerによる文のまとめ方・再試行・再生bufferは今回の測定範囲外である。
+      全文生成待ちだけで報告に相当する遅さが再現するが、consumer側の追加遅延がないと断定するものではない。
+    </p>
+  </section>
+  <section id="http-baseline">
+    <h2>稼働中Providerの再現測定</h2>
+    <p>
+      既定voice、WAV、速度指定なし。loopback HTTPで最初の1
+      byteと全文受信までを測り、各文2回を逐次実行した。
+      サービスを再起動せず、要求前のhealthでbusyではないことを確認した。音声は24 kHz・mono・PCM16。
+      RTFはHTTP完了時間を最終的な再生時間で割った値で、小さいほど速く、1を超えると再生より生成が遅い。
+    </p>
+    <table>
+      <caption>
+        現在のAudio8、実HTTP測定。各2回の範囲でありp95や性能保証ではない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">入力</th>
+          <th scope="col">音声長</th>
+          <th scope="col">生成完了</th>
+          <th scope="col">RTF</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">7文字「承知しました。」</th>
+          <td>0.709秒</td>
+          <td>1.622〜1.762秒</td>
+          <td>2.29〜2.48</td>
+        </tr>
+        <tr>
+          <th scope="row">28文字「お帰りなさいませ。本日も一日、お疲れさまでございました。」</th>
+          <td>4.029秒</td>
+          <td>8.152〜8.499秒</td>
+          <td>2.02〜2.11</td>
+        </tr>
+        <tr>
+          <th scope="row">63文字の予定案内</th>
+          <td>8.609秒</td>
+          <td>17.085〜17.853秒</td>
+          <td>1.98〜2.07</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      HTTP header・最初のbyte・全文の時刻差は微小で、音声が完成するまで応答を待つ。
+      <code>response_format="pcm"</code>にしても生成は同じで、現在のadapterは
+      <code>stream=true</code>を拒否する。 1.43倍速の処理は生成後のFFmpeg
+      atempoであり、モデルが生成するframe数は減らない。
+      このため生成速度を速くする設定ではなく、短くなった音声長に対してRTFは約1.43倍になる。
+    </p>
+    <table>
+      <caption>
+        実Connectionのclaimを使ったgateway経由と、直前のProvider直接呼出し。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">文</th>
+          <th scope="col">直接</th>
+          <th scope="col">gateway</th>
+          <th scope="col">完成WAV</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">7文字</th>
+          <td>1.470秒</td>
+          <td>1.578秒</td>
+          <td>完全一致</td>
+        </tr>
+        <tr>
+          <th scope="row">28文字</th>
+          <td>7.932秒</td>
+          <td>7.952秒</td>
+          <td>完全一致</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      これは各1回の逐次比較で、差をgateway固有の厳密なoverheadとは見なさない。
+      ただし直接呼出しでも数秒かかるため、ネットワークやLARM転送だけを最適化しても主要な待ち時間は解消しない。
+      試験用Connectionは解放し、terminal / releasedを確認した。LLM・ASRは試験要求に含めていない。
+    </p>
+  </section>
+  <section id="breakdown">
+    <h2>時間の内訳と処理上の要因</h2>
+    <p>
+      同じ配備済みadapterと固定モデルを別プロセスへ読み込み、各段階のGPU同期を入れて区切った。
+      モデルロード約5.6秒と初回の準備を、warm時の生成時間に混ぜない。
+      この隔離実験は公開Providerの変更ではなく、専用プロセスの終了時にGPU資源を解放する。
+    </p>
+    <table>
+      <caption>
+        通常実装、4 threads。codecは形状ごとの初回準備を含み得る各1回測定。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">文</th>
+          <th scope="col">入力準備</th>
+          <th scope="col">音声コード生成</th>
+          <th scope="col">codec</th>
+          <th scope="col">変換・EQ等</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">28文字 / 124 frames</th>
+          <td>0.0016秒</td>
+          <td>7.702秒</td>
+          <td>0.562秒</td>
+          <td>0.105秒</td>
+        </tr>
+        <tr>
+          <th scope="row">63文字 / 265 frames</th>
+          <td>0.0019秒</td>
+          <td>16.079秒</td>
+          <td>0.988秒</td>
+          <td>0.103秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <ul>
+      <li>
+        主な生成ループは約16 frames/s。1 frameは2048 / 44100秒で、1.43倍の再生に追いつくには約30.8
+        frames/sが必要になる。
+      </li>
+      <li>
+        Slow ARの24層と、1 frame内で10段階を処理するFast ARの4層を逐次呼び出す。BF16・GPU・inference
+        modeは既に使用済みである。
+      </li>
+      <li>
+        Semantic
+        tokenは実際には4096個とEOSしか選べないのに、155,776語のlogits全体を繰り返しsortしてtop-pを求める。候補外は負の無限大で埋められている。
+      </li>
+      <li>
+        Slow ARのKV cacheとattention maskは毎stepで2048
+        positionsを使う。実際に有効なprefixより長い部分も計算している。
+      </li>
+      <li>
+        GPU上の位置・温度・閾値の定数をCPU由来のtensorとして繰り返し作る箇所がある。GPU
+        graphへそのまま移すとhost-to-device copyでcaptureが失敗する。
+      </li>
+      <li>
+        最初のcapture失敗も保存した。graph用の定数準備と固定cacheの寿命管理が必要で、単に設定を1個追加するだけの改善とは扱わない。
+      </li>
+    </ul>
+    <p>
+      上限650 framesは打切り防止の最大値で、今回の終了は22 / 124 / 265 frames。
+      上限を下げても通常のEOSまでの計算は短くならず、読み落としを招く可能性がある。
+      同時生成数を増やしても単一要求の処理量は減らず、LLMとGPU・共有メモリを競合し得るため、会話の待ち時間対策の第一候補にしない。
+    </p>
+  </section>
+  <section id="experiments">
+    <h2>同一モデルによる高速化実験</h2>
+    <p>
+      乱数seed 42、同じモデル・参照コード・sampling設定・出力presetで比較した。 単純なGPU
+      graphよりも、Fast ARで繰り返し作る位置tensor・RoPE・causal maskを事前計算し、
+      温度・top-pの定数をGPU内で作る変更が有効だった。この変更だけで28文字の全文完成は約6秒になった。
+      以下は公開HTTPではなく、隔離プロセス内で入力準備から完成WAVまでの時間である。
+    </p>
+    <table>
+      <caption>
+        確認済みの最適化と、その効果の範囲。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">方法</th>
+          <th scope="col">測定結果</th>
+          <th scope="col">音声の照合と判定</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">CPU 4 → 1 threads</th>
+          <td>28文字のAR生成7.56〜7.63 → 6.79〜7.05秒。</td>
+          <td>生成コード一致。約7〜11%の改善だが、単独では会話待ちを解消しない。</td>
+        </tr>
+        <tr>
+          <th scope="row">Fast ARの定数・位置・maskを事前計算</th>
+          <td>28文字の全文完成6.03秒。別プロセスの再試験もwarmで6.13秒。</td>
+          <td>生成コード・完成WAV一致。通常実装の約8秒から約25%短縮する有力な小規模改修。</td>
+        </tr>
+        <tr>
+          <th scope="row">上記とFast / Slow ARのGPU graph</th>
+          <td>28文字5.980〜5.982秒、63文字12.575〜12.583秒。28文字RTF約1.48、63文字約1.46。</td>
+          <td>3文×2回の完成WAVが稼働Providerのものとbyte一致。事前計算からの追加効果は小さい。</td>
+        </tr>
+        <tr>
+          <th scope="row">Semantic top-pのsortを4097候補に限定</th>
+          <td>28文字5.99〜6.10秒、63文字12.68〜13.29秒。</td>
+          <td>
+            3文×2回で完成WAV一致。元のフル語彙の乱数消費を保った試作では、事前計算からの大きな追加改善は出ない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">上記とSlow AR cacheの有効長slice</th>
+          <td>28文字5.97〜6.09秒、長文は275 framesへ変わり13.25〜13.66秒。</td>
+          <td>
+            全3文で生成コードが変化。今回の試作には速度上の採用理由がなく、同一音声を維持する案にはしない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Fast ARをtorch.compile</th>
+          <td>28文字5.78〜5.89秒、63文字11.83〜11.93秒。初回のcodec形状準備を含む。</td>
+          <td>
+            同じ重み・声・sampling設定でも3文ともコードが変化。通常実装と同一音声を保つ案ではない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Fast / Slow ARをtorch.compile</th>
+          <td>
+            7文字0.925〜0.931秒、28文字4.483〜4.490秒、63文字9.104〜9.652秒。28文字RTF約1.10、63文字約1.07〜1.14。
+          </td>
+          <td>
+            3文×2回でEOSに到達し、最適化後の各文は再現するが、現行Providerのコード・WAVとは異なる。約45%の待ち時間短縮が見込める品質確認付き候補。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      graphの初回captureはFast約0.136秒、Slow約0.114秒を要した。Fastの初回は準備が乱数を消費して出力も変わったため、
+      captureを含む試行は通常のwarm比較から除き、準備後にseedを設定して再試験した。 GPU
+      graphのcache参照は固定アドレスに依存するため、実装する場合はrequest間の再確保、取消、slot解放と寿命管理を検証する。
+    </p>
+    <p>
+      約25%の短縮が可能でも、現在の1.43倍presetではまだ生成が再生に追いつかない。
+      compile後はAR部分が約30 frames/sになったが、必要な約30.8
+      frames/sに対する余裕がなく、codecと出力処理も加わる。
+      全生成RTFは1を超えるため、この結果だけでリアルタイム再生を保証しない。
+    </p>
+    <p>
+      compileの最初の試行ではgraph出力の再利用により、Slow ARからFast
+      ARへ渡すtensorが上書き済みというエラーで停止した。
+      実験v5ではcompile外で出力をcloneし、frame境界でgraph stepを明示して完走した。
+      fallback_randomを有効にしても元のコードは一致せず、演算とsamplingの差の内訳は未分離である。
+      初回Fast compileを含む短文は20.06秒、cache再利用の別プロセスでは4.44秒、続くSlow
+      compile込み短文は2.49秒だった。
+      これらは準備を含む値で、最適化後の通常生成や両方の完全cold-start値とは区別する。
+    </p>
+    <p>
+      別試行では事前計算だけの28文字が7.37秒、Fast-only graphが7.67秒という遅い例もあった。
+      表中の約6秒を常時保証するものではない。個々のraw記録を保持し、未測定のLLM競合や長時間運用へ一般化しない。
+      cProfileでは7文字の音声に約23.6万回の関数呼出しがあり、Fast / Slow
+      ARとその内部層が主なhost処理を占めた。
+      このprofile自体のoverheadを通常生成時間に混ぜず、CPU累積時間をGPU kernel占有率と解釈しない。
+    </p>
+  </section>
+  <section id="upstream">
+    <h2>上流の高速実装とストリーミング</h2>
+    <p>
+      2026-11-07に公式モデルカードとAudio8_TTS deployment guideを確認した。 SGLang Omniにはpaged
+      attention、dynamic batching、Fast AR固定cache、GPU graph、任意のSSE音声streamingがある。
+      ただし公表された0.691秒・RTF 0.116はNVIDIA H20、BF16、greedy、128
+      frames、warm条件の既存測定で、
+      このRadeon・採用中のsampling・Realisticの実測値ではない。Realisticの互換確認はH20の非streaming・compile/graph無効であり、同一モデルの高速化保証と解釈しない。
+    </p>
+    <p>
+      公式streamingはserver側の有効化を要し、既定chunkは12 frames、decoder context 128 frames、guard
+      1 frame。 現在のLARM Audio8 adapterは全文WAV/PCMのみで、SSE Base64
+      audioをそのまま既存PCM契約として流すことはできない。 Provider、gatewayのmedia
+      type、consumerの逐次再生・取消・bufferを揃えて実装する必要がある。
+      さらに現在の声は全文のRMS/peak正規化をテンポ変換後とEQ後に行うため、streamingでは音量・境界処理の再検証が必要になる。
+    </p>
+    <p>
+      streamingだけを入れても生成RTFが1を超えれば再生が追いつかれ、途中でbuffer切れが起きる。
+      先にコード生成を速くし、その上で最初の音声を早く返す順が適切である。
+      文単位で先行生成する方法は先頭待ちを減らすが、文ごとの参照処理・韻律・接続・取消を別途検証する。
+    </p>
+    <p>
+      現在の公式サイトはRealistic-Airという名称へredirectするが、実験は既存の固定revisionを使った。
+      公式のONNX
+      INT4はPreview用であり、採用中のRealisticをそのまま量子化して高速化したものではない。
+      音声モデル・声・品質が変わる候補として分けて扱う。
+    </p>
+    <p>
+      確認先は <code>https://huggingface.co/Edge0/Audio8-TTS-Realistic-Air</code>、
+      <code>https://github.com/Edge0-AI/Audio8_TTS/blob/master/guides/deployment.md</code>。 同じホストの過去測定には<a
+        href="./supertonic3-japanese-cpu-samples-2026-11-01.html"
+        >Supertonic 3 CPU</a
+      >、
+      <a href="./tts-multilingual-speed-benchmark-2026-10-12.html">VOICEVOX・Kokoro等</a>がある。
+      これらは別の声・corpus・時点の測定であり、今回の同文順位に混ぜない。
+      標準のAudio8と承認済み声の変更は今回行わない。
+    </p>
+  </section>
+  <section id="recommendation">
+    <h2>実装する場合の優先順と受入れ条件</h2>
+    <ol>
+      <li>
+        Fast ARの位置・RoPE・maskの事前計算を最初の小規模改修にする。
+        今回の同一PCMの短縮を基準に、短文・通常文・150文字・連続要求で回帰を確認する。
+        起動時は音声を合成せず、固定tensorの準備を行う。入力合成を伴うwarmupは明示試験に限る。
+      </li>
+      <li>
+        compileを追加する場合は別の実験設定として扱い、時間だけでなく、声の同一性・読み・語尾・抑揚を試聴する。
+        graph出力の寿命、request間のcache再初期化、初回compile時間もAPIの処理時間から区別する。
+      </li>
+      <li>
+        生成速度に余裕を作った後、先頭音声を返すstreamingを実装する。
+        対話用の仮目標は最初の再生可能PCMを0.5〜1秒以内、同時LLM負荷下の全生成RTFを0.7以下とし、
+        既存の1.43倍preset、buffer切れ、文の境界、途中取消を実測する。これは今回達成した値ではない。
+      </li>
+      <li>
+        同じ声で要求速度に届かなければ、同一モデルの別backendや量子化を独立評価する。
+        VOICEVOX・Supertonic等への変更は別声の選択であり、速度のために標準を黙って切り替えない。
+        Profile → route → runtimeの選択と、実プロセス・catalogの受入れを一緒に確認する。
+      </li>
+    </ol>
+    <p>
+      本番へ入れる際は、slot占有中の取消・期限切れ、GPU処理完了前のlock解放防止、LLM併走時の遅延、
+      通常readinessが音声を合成しないことを確認する。 GPU
+      cacheやgraphを共有する最適化を、同時生成数を増やす変更とまとめて導入しない。
+    </p>
+  </section>
+  <section id="implementation">
+    <h2>2026-11-07追記：カスタム声を維持する高速化の実装</h2>
+    <p>
+      利用者は約半分へ短縮する最適化の実施を認め、通常版と高速版の同文試聴に「気になる変化はない」と回答した。
+      同じGPU・重み・カスタム参照声・sampling設定・EQ・1.43倍テンポでFast / Slow
+      ARをcompileする実装を追加した。
+      カスタム音声を汎用声へ差し替えたり、参照データを再作成したりする変更ではない。
+      計算経路によって出力波形は変わるが、カスタム声が損なわれることと同義ではない。
+    </p>
+    <p>
+      実装は <code>apps/audio8-tts/audio8_optimization.py</code>。 AR
+      cacheを固定アドレスに保ち、毎要求の開始時に消去する。Fast headの位置・RoPE・maskを事前計算し、
+      可変長のprefillは元の実装、1 tokenずつのdecodeは固定長maskでcompileする。
+      graphの出力をcompile外でcloneし、frame境界を明示して上書きや要求間の漏れを防ぐ。
+    </p>
+    <p>
+      起動・health・claimのために音声を合成しない。最初の明示的な合成でcompileし、cacheは
+      <code>XDG_CACHE_HOME/audio8-tts/inductor</code> と
+      <code>XDG_CACHE_HOME/audio8-tts/triton</code>へ保存する。
+      既定の実行modeはcompiled。<code>AUDIO8_INFERENCE_MODE=eager</code>で元の実装、preparedでcompileなしの事前計算へ戻せる。
+      通常のcompiler非対応では、その要求を同じ参照・seedでpreparedから再実行する。取消・期限切れ後には再実行しない。
+      GPUのOOMやdevice faultをcompiler非対応として再試行しない。モデル・voice
+      manifestと公開API・route・warm方針は変更しない。
+    </p>
+    <table>
+      <caption>
+        実装したAPIをTestClientから実GPUへ接続した明示試験。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">文</th>
+          <th scope="col">初回の同形生成</th>
+          <th scope="col">声切替後の再生成</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">7文字</th>
+          <td>0.931秒</td>
+          <td>0.933秒</td>
+        </tr>
+        <tr>
+          <th scope="row">28文字</th>
+          <td>4.842秒</td>
+          <td>4.470秒</td>
+        </tr>
+        <tr>
+          <th scope="row">63文字</th>
+          <td>9.688秒</td>
+          <td>9.055秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      全9要求が成功し、legacy 01 /
+      02を選んでから既定の執事声に戻した3文は最適化後の完成WAVが完全一致した。
+      EOS未到達の部分音声は成功にしない既存の検証を維持する。 新規compile
+      cacheで最初の明示的な短文は33.43秒だった。起動は約5.82秒で、起動中の合成はない。
+      33.43秒を通常の生成時間へ混ぜず、初回準備のコストとして記録する。
+    </p>
+    <p>
+      APIの形式・取消・期限・枠保持・参照整合性と、新規のcache消去・graph出力寿命・compile失敗時の再実行をCPU試験で検証した。
+      再現用runnerは <code>benchmarks/tts/audio8/compare-optimization.py</code>。 引数modeでeager / prepared /
+      compiledを選び、出力先にはrepository外の新規directoryを指定する。 実GPUの証跡は
+      <code>/srv/ai/results/larm/tts/2026-11-07-audio8-optimized/compiled</code>。
+      この段階でsource実装・隔離API・利用者の試聴確認まで完了した。本番反映結果は以下に分ける。
+    </p>
+    <h3 id="deployment">本番反映と実Connectionでの受入れ</h3>
+    <p>
+      2026-11-07 JST 05:31。配備済みreleaseを基点に独立したsource
+      cloneを作り、今回の変更だけをcommit
+      <code>0d84aedf838469536f0585853b205ed7e4a164c6</code>として通常の署名builder / activatorで反映した。
+      install、依存audit、本番依存audit、全体check、coverageの必須release gateがすべて成功し、
+      <code>contract_verified / succeeded</code>と新しいreleaseのreadyを確認した。 catalog
+      revisionは <code>73bfa004e4f37de8a989a756b5464a99b3d8143f13d907fb6e9364a2de74debf</code>を維持する。
+    </p>
+    <p>
+      Audio8がbusyでないこととvoice manifest一致を確認し、user serviceを再起動した。
+      <code>contextStill</code>のtts
+      subsetから新しいConnectionとclaimを取得し、gatewayの実合成APIで検証した。
+      最初の短文はcache再利用の準備込み7.157秒、その後の7文字は0.950秒、28文字は4.882秒、63文字は9.685秒だった。
+      同形の音声処理も準備された次の要求では、28文字4.502秒、63文字9.116秒を確認した。
+      すべて試聴済みの高速版WAVとbyte一致し、preparedへ退避した通常版が応答している状態ではないことも確認した。
+    </p>
+    <p>
+      model / voice manifestとadapter /
+      optimizerのsource・配備ファイルhashは一致し、既定声・参照codes・EQ・1.43倍テンポを維持する。
+      検証用Connectionは解放済みで、最終healthはready、busy=false。 release
+      gate、<code>live-gateway.jsonl</code>、<code>live-warm.jsonl</code>、
+      <code>final-verification.json</code>を前述の外部保存先に保存した。
+      再起動直後の初回準備が加わる性質と、通常生成の高速化を区別する。
+    </p>
+  </section>
+  <section id="evidence">
+    <h2>証跡・再現と調査の限界</h2>
+    <p>
+      外部保存先は <code>/srv/ai/results/larm/tts/2026-11-07-audio8-latency</code>。
+      <code>environment.json</code
+      >にsource・配備release・catalog・hash・health、<code>corpus.json</code>に全文、
+      <code>http-baseline.jsonl</code
+      >と<code>http-gateway.jsonl</code>にHTTP時間、
+      <code>isolated*.jsonl</code
+      >に段階別時間・frame数・EOS・生成コードhash、<code>probe*.py</code>に実験手順を保存した。
+      WAV・ログ・モデル・追加実行環境をsource repositoryへ置かない。
+    </p>
+    <p>
+      warmの少数文を逐次測定した調査で、LLM同時生成・複数consumer・長時間運用・最大150文字・取消・OOM回復の受入れ試験ではない。
+      byte一致の確認を一般的な品質保証へ拡張しない。
+      初期調査の時点ではサービス再起動、標準routeやmanifestの変更、モデル更新・配備、SAAA変更、別声への切替は実施していない。
+      公開capability・契約・lifecycleを変更していないため、canonical
+      Pageのモデル一覧を書き換える変更はない。
+    </p>
+  </section>
+</article>

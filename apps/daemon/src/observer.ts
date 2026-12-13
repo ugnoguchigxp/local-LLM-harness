@@ -42,6 +42,11 @@ export class Observer {
     return this.snapshot;
   }
 
+  /** A completed lifecycle change makes the old observation unsafe for admission. */
+  invalidate(): void {
+    this.snapshot = { ...this.snapshot, generatedAt: new Date(0).toISOString() };
+  }
+
   monitoringSnapshot() { return new Map([...this.monitoring].map(([id, value]) => [id, { ...value }])); }
 
   tick(): Promise<ClusterState> {
@@ -61,6 +66,12 @@ export class Observer {
     });
     this.tickInFlight = tracked;
     return tracked;
+  }
+
+  /** Observe after a lifecycle change, without reusing a probe begun before it. */
+  async refresh(): Promise<ClusterState> {
+    if (this.tickInFlight) await this.tickInFlight;
+    return await this.tick();
   }
 
   private async observe(): Promise<ClusterState> {

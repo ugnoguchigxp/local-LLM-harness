@@ -65,7 +65,7 @@ test("live HTTP Provider smoke validates allocation-free JSON, SSE, ASR, and TTS
       });
       if (path === "/v1/models") return Response.json({
         object: "list",
-        data: ["coding-default", "qwen3-asr-1.7b", "voicevox-core"].map((id) => ({
+        data: ["coding-default", "qwen3-asr-1.7b", "miyabi-tts"].map((id) => ({
           id,
           object: "model",
           created: 0,
@@ -135,10 +135,10 @@ test("live HTTP Provider smoke validates allocation-free JSON, SSE, ASR, and TTS
         return Response.json({ text: "" }, { headers: { "x-larm-boot-epoch": "epoch-live" } });
       }
       if (path === "/v1/audio/voices") {
-        expect(new URL(request.url).searchParams.get("model")).toBe("voicevox-core");
+        expect(new URL(request.url).searchParams.get("model")).toBe("miyabi-tts");
         expect(request.method).toBe("GET");
         return Response.json({
-          voices: [{ name: "Kasukabe_Tsumugi", style_id: 8, credit: "VOICEVOX" }],
+          voices: [{ name: "lady", id: "lady" }],
         }, { headers: { "x-larm-boot-epoch": "epoch-live" } });
       }
       if (path === "/v1/audio/speech") {
@@ -173,7 +173,7 @@ test("live HTTP Provider smoke validates allocation-free JSON, SSE, ASR, and TTS
     audio: {
       asrModel: "qwen3-asr-1.7b",
       transcriptionValidated: true,
-      ttsModel: "voicevox-core",
+      ttsModel: "miyabi-tts",
       mediaType: "audio/wav",
       bytes: 46,
     },
@@ -305,7 +305,7 @@ test("live HTTP Provider smoke rejects speech hallucinated from silence", async 
       if (path === "/ready") return Response.json({ status: "ready" });
       if (path === "/v1/models") return Response.json({
         object: "list",
-        data: ["coding-default", "qwen3-asr-1.7b", "voicevox-core"].map((id) => ({
+        data: ["coding-default", "qwen3-asr-1.7b", "miyabi-tts"].map((id) => ({
           id,
           object: "model",
           created: 0,

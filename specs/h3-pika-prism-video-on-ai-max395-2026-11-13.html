@@ -1,0 +1,776 @@
+<article lang="ja">
+  <h1>MiniMax H3・Pika・Prismの動画生成：AI Max+ 395向けモデルと量子化の比較</h1>
+  <p>
+    調査日：2026-11-13 JST。Ryzen AI Max+ 395／Radeon 8060S／128GBでの試験候補は、 HyperFlow H3
+    Flash 14BのQ8_0を第一候補、同じモデルのQ5_K_Mを容量削減の比較候補とする。
+    指定されたモデルではMiniMax H3のpruned Q8_0を品質比較の基準とし、 Pika H3
+    Flexは同じH3基盤に公式adapterと専用6ステップ手順を適用して比較する。
+    Prismは独自Q6版まで存在を確認したが、AMDへの移植と速度・品質の不確実性から後順位とする。
+    これは実生成前の試験順序であり、当機での品質・速度の勝者はまだ決めていない。
+  </p>
+  <aside>
+    <p>
+      今回は一次資料、配布API、GGUF内部形式と実機の読み取り専用確認を実施した。
+      動画モデル一式の取得・動画生成・環境更新・サービス再起動・LARM登録は行っていない。
+      GGUFは6ファイルの先頭512KiBずつ、合計3MiBのみ取得してヘッダーを検査した。
+      全ファイルのSHA-256照合や生成結果の検証とは区別する。 source
+      revisionは80d1bbddc44d7369259f6c818668c84ac750c352。 deployed releaseとcatalog
+      revisionは今回確認していない。
+      公開能力・Profile・runtime対応・API・lifecycleを変更しない調査のため、正本Pageの能力一覧は更新しない。
+    </p>
+  </aside>
+  <p>
+    2026-11-14の<a href="./prism-hyperflow-local-trial-2026-11-14.html"
+      >PrismとHyperFlowの実機比較</a
+    >では、Prism Q6の標準50 stepsで480×480・音声付き5秒を生成した。全100 forwardと全50
+    stepsの数値検査に合格。 生成全体は約2時間2分、GPU peak 11.14GiB、RSS peak 41.55GiBだった。
+    歩行と顔向けは出たが毛・ひげの色にじみ、体型変化、非常に小さい音量があり、今回の構成は採用を勧めない。
+    元BF16や別解像度との比較は未実施で、Q6だけが原因とは断定しない。 HyperFlow Q4_K_Mは1
+    stepの数値検査に合格した段階で利用者指定により停止し、次候補として残す。
+  </p>
+
+  <p>
+    以下の未取得・未生成・未測定という記述は初回調査時点を示す。 利用者の追加依頼による後続作業は
+    <a href="./pika-h3-q6-local-trial-2026-11-13.html">Pika＋H3 Q6_Kの5秒動画実機試験</a
+    >へ記録する。後続試験ではPika＋Q6_Kで224×128・音声付き5秒を約3分12秒で生成した。 GPU
+    GTT最大18.88GiB、RSS最大38.91GiB。ただし色の帯があり映像品質は不合格で、Q6_Kが原因かは未分離。
+    224×128は公式の480p／768p bucket外であり、正常な基準出力と復元処理の比較も不足していた。
+    この試行をPikaやQ6_Kの画質・実用速度の評価基準として使わない。
+  </p>
+  <p>
+    2026-11-14の<a href="./pika-h3-q6-corrected-trial-2026-11-14.html">修正後の試験</a>では、
+    Q6_Kの値をBF16へ展開して全6
+    stepsの数値検査に合格し、計算と復元を分離して480×480・音声付き5秒を確認した。
+    本体計算約24分、別processの復元約3分、GPU GTT peakは46.93GiBと9.49GiB。
+    Q6_KのままGPUに保持した実測とは区別し、monolithicなCLIの復元切替時にはswap増加で保護停止したことも記録する。
+    Provider登録やQ8との画質比較は実施していない。
+  </p>
+  <section id="selection">
+    <h2>モデルごとの選択と実行上の条件</h2>
+    <table>
+      <caption>
+        公開資料に基づく候補。容量は生成器だけのファイルサイズで、実行時必要メモリではない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">候補</th>
+          <th scope="col">選ぶ構成</th>
+          <th scope="col">395で確かめる価値と未確認事項</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">MiniMax H3</th>
+          <td>FL2VA pruned Q8_0：21.44GB。軽量比較はQ6_K：16.59GB。</td>
+          <td>
+            テキスト・開始画像・開始終了画像から動画と音声を生成する基準候補。
+            公式33Bには事前計算できるAdaLN枝約13Bがあり、prunedはそれを曲線表へ置換した約20B構成。
+            当機のsd.cppには動画版の実装があるが、動画生成は未実施。 初期公開のfull
+            attentionは長い映像で計算量が大きい。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Pika H3 Flex</th>
+          <td>
+            同じH3 pruned Q8_0＋FL2VA用adapter。ComfyUI版adapterは1.96GB、
+            公式PEFT版は2.77GB。専用6ステップ。
+          </td>
+          <td>
+            別の小型基盤ではなくH3の蒸留・追加学習adapter。
+            step数削減は有望だが、公式Python環境の主検証対象はNVIDIA。
+            ComfyUIの公式手順を基準にROCm環境で互換性を確認する。
+            当機のsd.cppでadapterの適用と同じ計算手順が成立するかは未検証。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Prism preview alpha／beta</th>
+          <td>標準checkpointは各65.31GB。実験用atomtanstudio/Prism-Q6は52 shard合計約27.1GB。</td>
+          <td>
+            MOVAを基盤とする画像からの動画・音声生成。alphaとbetaは別checkpoint。
+            公式手順はCUDA／FlashAttentionを要求し、当機への適合は確認できていない。
+            Q6版も専用loaderを必要とするため、容量だけで導入可否を決めない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">追加候補：HyperFlow H3 Flash 14B</th>
+          <td>FL2VA Q8_0：14.93GB、Q5_K_M：10.28GB。まず公式既定の6ステップ。</td>
+          <td>
+            H3を圧縮・少step化した別checkpoint。既存sd.cppに専用4／6／8ステップpresetがあり、
+            既存エンコーダーを再利用できるため最初の実機試験に選ぶ。
+            モデル圧縮による品質差と量子化差は別に測る。
+            NVIDIAでの公開速度を8060Sの予測には使わない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      H3-ImageとH3動画版は別の重みとVAEを使う。
+      <a href="./minimax-h3-image-vs-qwen21-turbo-2026-11-12.html">H3-Imageの実機成功記録</a>
+      はエンジンと一部共有部品の根拠であり、動画の品質・速度・peak memoryの証明にはしない。
+      FL2VAとRef2VAも別checkpointなので、最初はテキスト／開始画像に必要なFL2VAだけを選ぶ。
+    </p>
+    <p>
+      Pikaのローカル公開範囲は480p／768pの動画・音声生成。 1080p／2K／4K仕上げ、音声stem分離、prompt
+      enhancement、hosted高速化を
+      ローカルadapterだけの能力として扱わない。H3の公式2K再生成経路も初期公開の範囲外。
+      音声VAEを省略してもjoint diffusion自体が消えるわけではない。
+    </p>
+  </section>
+
+  <section id="quantization">
+    <h2>ファイル名と内部量子化形式を照合した結果</h2>
+    <p>
+      revision固定のHTTP Rangeで各ファイルの先頭を取得し、GGUF v3の全tensor descriptorを解析した。
+      532または647 tensorを最後まで読めた。これは構造検査で、重み本体の健全性検査ではない。
+      Q8_0を低精度比較の基準にするのは128GBの容量を生かして誤差を抑えるための選択であり、
+      Q8がQ5より常に速い、または見た目が必ず優れると実証したものではない。
+    </p>
+    <table>
+      <caption>
+        取得したヘッダーと配布APIのサイズを照合。GBは10進、GiBは2進。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">生成器ファイル</th>
+          <th scope="col">bytes／GiB</th>
+          <th scope="col">検出した主なtensor型</th>
+          <th scope="col">比較での役割</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">leejet：minimax_h3_fl2va_pruned-Q4_K_M.gguf</th>
+          <td>11,420,663,904／10.637</td>
+          <td>Q4_K 208個、F32／F16／BF16も保持。</td>
+          <td>容量を優先する追加候補。最初からQ2／Q3へ落とさない。</td>
+        </tr>
+        <tr>
+          <th scope="row">unsloth：minimax_h3_fl2va_pruned-Q6_K.gguf</th>
+          <td>16,586,784,864／15.448</td>
+          <td>Q6_K 208個、F32／F16／BF16も保持。</td>
+          <td>H3 Q8との容量・画質・速度比較。</td>
+        </tr>
+        <tr>
+          <th scope="row">unsloth：minimax_h3_fl2va_pruned-Q8_0.gguf</th>
+          <td>21,437,786,208／19.965</td>
+          <td>Q8_0 210個、F32／F16／BF16も保持。</td>
+          <td>H3の基準候補。BF16原版に対する無損失の基準ではない。</td>
+        </tr>
+        <tr>
+          <th scope="row">HyperFlow：minimax_h3_fl2va_hyperflow_flash_14b-Q4_K_M.gguf</th>
+          <td>9,053,456,480／8.432</td>
+          <td>Q4_K 247個＋Q6_K 85個、F32／BF16も保持。</td>
+          <td>実際に混合量子化。Q5でも容量不足となる場合の追加候補。</td>
+        </tr>
+        <tr>
+          <th scope="row">HyperFlow：minimax_h3_fl2va_hyperflow_flash_14b-Q5_K_M.gguf</th>
+          <td>10,277,808,224／9.572</td>
+          <td>Q5_K 247個＋Q6_K 85個、F32／BF16も保持。</td>
+          <td>第一候補Q8から生成器ファイルを約31%減らす比較。</td>
+        </tr>
+        <tr>
+          <th scope="row">HyperFlow：minimax_h3_fl2va_hyperflow_flash_14b-Q8_0.gguf</th>
+          <td>14,929,689,696／13.904</td>
+          <td>Q8_0 332個、F32／BF16も保持。</td>
+          <td>最初の実機試験候補。容量と対応手順から選定し、品質順位は保留。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      低bitの名前だけで速さを判断しない。395ではbackendの展開・行列演算の実装と長いattentionの負荷が効く。
+      NVFP4／FP8／INT8 ConvRotのNVIDIA向け高速化をそのままAMDにも適用できるとは扱わない。
+      Q5を試す際も、エンコーダー・VAE・step数を同時に変えず、まず生成器の量子化だけを比較する。
+    </p>
+    <details>
+      <summary>AMD向けPika ROCmFPX配布の確認範囲</summary>
+      <p>
+        Harsha001/Pika-H3-Flex-ROCmFPXのAPIで、Q4_0_ROCMFP4 25,258,039,456 bytes、 FAST
+        24,631,842,976 bytes、Q6_K_ROCMFPX 30,267,611,680 bytes、 Q8_0_ROCMFPX 34,650,987,040
+        bytesの存在を確認した。
+        gated=autoで、READMEの匿名取得は401。重みの取得や利用条件への同意操作はしていない。
+        当機の既存sd.cppのggml型定義にROCMFPX型はなく、そのまま読み込めるとは扱わない。
+        専用fork、実量子化型、Pikaのsampling一致、395実測を確認してから追加比較する候補であり、
+        ファイル名のAMD表記だけで標準GGUFより優れるとは結論しない。
+      </p>
+    </details>
+  </section>
+
+  <section id="pika-lighter-quants">
+    <h2>Pikaをさらに軽くする量子化候補</h2>
+    <p>
+      利用者は、劣化が大きければQ8のままでよいという条件でPikaの軽量化を希望した。
+      Q8は比較の基準として選んだもので、Pikaにそれより軽い構成が存在しないという意味ではない。
+      今回確認できた方法は、H3のpruned Q6_K／Q5_0／Q4_K本体とPikaのFL2VA用adapterを組み合わせる案。
+      Pika adapterを適用済みの完成品GGUFとは区別し、対応loaderによる適用・生成手順の検証を残す。
+    </p>
+    <table>
+      <caption>
+        adapter・encoder・VAEを固定したPika候補。10進GB、保存容量の比較である。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">H3本体の量子化</th>
+          <th scope="col">本体のみ</th>
+          <th scope="col">Pika adapter・共有部品込み</th>
+          <th scope="col">Q8構成からの削減</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Q8_0</th>
+          <td>21.44GB</td>
+          <td>47.43GB</td>
+          <td>基準</td>
+        </tr>
+        <tr>
+          <th scope="row">Q6_K</th>
+          <td>16.59GB</td>
+          <td>42.57GB</td>
+          <td>4.85GB、約10.2%</td>
+        </tr>
+        <tr>
+          <th scope="row">Q5_0</th>
+          <td>13.92GB</td>
+          <td>39.91GB</td>
+          <td>7.51GB、約15.8%</td>
+        </tr>
+        <tr>
+          <th scope="row">Q4_K</th>
+          <td>11.42GB</td>
+          <td>37.41GB</td>
+          <td>10.02GB、約21.1%</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      本体はunsloth/MiniMax-H3-GGUFのFL2VA pruned版、adapterはComfy-OrgのBF16版1,956,172,304 bytes、
+      共有部品は本稿の標準構成と同じ24,031,128,328 bytesで計算した。
+      Q6とQ4は既取得のヘッダー検査を参照し、Q5は配布APIのファイル存在・サイズ確認にとどまる。
+      軽くしたい対象は本体の量子化だけとし、adapter強度、専用6ステップ、encoder、VAEは固定する。
+    </p>
+    <p>
+      Pikaを同条件でQ8／Q6／Q5／Q4比較した品質の一次測定は、今回確認した資料では得られなかった。
+      したがって「Q6は見分けが付かない」「Q4は必ず大きく劣化する」とは判断しない。
+      数値の差、映像の細部、運動の一貫性、音声、prompt追従を同条件で確認する必要がある。
+      保存容量の削減率を最大RAMや生成時間の改善率に置き換えない。
+      encoder段階がpeakを決める場合、本体だけの軽量化では全体のpeakがあまり下がらない可能性もある。
+    </p>
+    <p>
+      品質優先の現行判断はQ8を基準に残し、最初の軽量比較にQ6を追加すること。
+      同じ入力で劣化が問題にならず、実行時メモリまたは起動・生成時間に実益があればQ6を選ぶ。
+      その後にさらに削減が必要ならQ5、次いでQ4を評価する。
+      この追加調査でモデル取得・実生成・既存設定の変更はしていない。
+    </p>
+    <details>
+      <summary>別形式の4bitモデルをそのまま選ばない理由</summary>
+      <p>
+        FastVideo/Pika-H3-Flex-NVFP4-QADとFP4Attn-QAD版も確認した。 開発元はBF16
+        Flexからの量子化を意識した蒸留と品質改善を説明しているが、 配布runtimeのNVFP4 kernelsとFP4
+        attentionはNVIDIA Blackwellを要求する。 当機395で使える軽量版とは扱わない。
+        revisionは順に0434eb89466c15ab451cb92fdd20995b4a2d1f1aと
+        71da10bc1944eb4a1fdb181f54709dad57077026。APIとREADMEを調査記録へ保存した。
+      </p>
+      <p>
+        Harsha001のROCmFP4版25.26GBは、今回のpruned Q8本体21.44GB＋adapter1.96GBより大きい。
+        bit数の名前だけで、現在の候補より小さいと判断しない。 専用forkとPika
+        samplingの一致も引き続き確認事項とする。
+      </p>
+    </details>
+    <p>
+      根拠：<a href="https://huggingface.co/unsloth/MiniMax-H3-GGUF">H3 pruned各量子化の配布</a>、
+      <a href="https://docs.comfy.org/tutorials/video/pika/pika-h3-flex"
+        >Pikaの基盤・adapter・sampling手順</a
+      >、
+      <a href="https://huggingface.co/FastVideo/Pika-H3-Flex-NVFP4-QAD">NVFP4 QAD開発元の説明</a>、
+      <a href="https://huggingface.co/FastVideo/Pika-H3-Flex-NVFP4-FP4Attn-QAD"
+        >FP4 attention版の制約</a
+      >。
+    </p>
+  </section>
+
+  <section id="host">
+    <h2>実機と共有部品の確認</h2>
+    <p>
+      2026-11-13 21:52 JST、MemTotal 130,148,814,848 bytes（約121.21GiB）、 MemAvailable
+      88,485,830,656 bytes（約82.41GiB）。swapは8GiB中約7.05GiB使用。
+      /srv/aiを含むfilesystemの空きは初回観測で約558GiB。
+      これらは一時点の値で、既存Providerと動画生成の同時負荷を測ったものではない。
+    </p>
+    <p>
+      既存の独立CLIはstable-diffusion.cpp 32d516c0197ed5ca31305b8575e14eb1451fad33、ggml
+      d803c238f67915fb825a9aa4df27b99356d51597。
+      HIP・gfx1151、VMM無効のbuildで、今回のlist-devicesでもROCm0／Radeon 8060Sを確認した。
+      表示される102400MiBはGPU側の利用枠であり、現在の空きメモリではない。
+      既存ソースのH3動画実装とHyperFlow専用presetを確認したが、model loadと実生成は行っていない。
+    </p>
+    <table>
+      <caption>
+        初回比較で固定する共有部品。画像用VAEは動画用に流用しない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">部品</th>
+          <th scope="col">ファイル</th>
+          <th scope="col">サイズと確認状態</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">H3専用文章エンコーダー</th>
+          <td>qwen3vl_32b_minimax_h3-Q4_K_M.gguf</td>
+          <td>18,218,065,024 bytes。既存ファイルあり。過去のH3-Image試験でSHA-256照合済み。</td>
+        </tr>
+        <tr>
+          <th scope="row">動画VAE</th>
+          <td>minimax_h3_video_vae_fp16.safetensors</td>
+          <td>5,207,808,496 bytes。今回未取得。</td>
+        </tr>
+        <tr>
+          <th scope="row">音声VAE</th>
+          <td>minimax_h3_audio_vae_fp32.safetensors</td>
+          <td>605,254,808 bytes。今回未取得。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      この3部品は合計22.381GiB。生成器を加えた論理ファイル量はH3 Q8が42.346GiB、 H3
+      Q6が37.828GiB、HyperFlow Q8が36.285GiB、HyperFlow Q5が31.953GiB。 HyperFlow
+      Q8を新規に取得する量は、既存encoderを除いて20,742,753,000 bytes。 2つのHyperFlow量子化とH3
+      Q8の3生成器、共有動画・音声VAEでは新規約52.46GBとなる。
+      adapter、依存環境、出力保存領域は別途必要。
+    </p>
+    <p>
+      ファイル量はGPU peakやホストの物理占有量ではない。
+      attention、VAE、workspace、mmap、offloadとOSのpage cacheにより実行時の値は変わる。
+      共有メモリのRSS・GTT・VRAMは重複し得るため加算しない。
+      元モデルの33Bという値だけで128GBでは不可能と判断せず、pruned版と逐次offloadを評価する。
+      P-H3の4B encoder＋connectorやSol-H3-VAEも別途候補だが、最初は既存32B
+      encoderと通常動画VAEを固定する。
+    </p>
+  </section>
+
+  <section id="total-size-and-memory">
+    <h2>部品一式の保存容量と実行時メモリ</h2>
+    <p>
+      利用者の追加質問に合わせ、選択した部品一式の容量を10進GBで集計した。
+      以下の一式は生成器、文章エンコーダー、動画VAE、音声VAEの論理サイズで、
+      tokenizerなどの小さい設定、実行環境、取得中の一時領域、生成物は除く。
+      他の量子化やFL2VA／Ref2VAの全版を一括取得する容量ではない。
+      同じ共有部品は複数モデルのために重複保存する必要はない。
+    </p>
+    <table>
+      <caption>
+        選択構成の保存容量。必要RAMや実行時peakを表す表ではない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">構成</th>
+          <th scope="col">生成器・adapter</th>
+          <th scope="col">encoder・動画／音声VAE</th>
+          <th scope="col">一式</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">HyperFlow FL2VA Q5_K_M</th>
+          <td>10.28GB</td>
+          <td>24.03GB</td>
+          <td>34.31GB／31.95GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">HyperFlow FL2VA Q8_0</th>
+          <td>14.93GB</td>
+          <td>24.03GB</td>
+          <td>38.96GB／36.29GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">H3 FL2VA pruned Q6_K</th>
+          <td>16.59GB</td>
+          <td>24.03GB</td>
+          <td>40.62GB／37.83GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">H3 FL2VA pruned Q8_0</th>
+          <td>21.44GB</td>
+          <td>24.03GB</td>
+          <td>45.47GB／42.35GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">Pika Flex：H3 Q8＋ComfyUI adapter</th>
+          <td>23.39GB</td>
+          <td>24.03GB</td>
+          <td>47.43GB／44.17GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">Prism custom Q6</th>
+          <td>27.13GB</td>
+          <td>12.36GB</td>
+          <td>39.49GB／36.78GiB</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      H3系列の共有24.03GBはencoder 18.218GB、動画VAE 5.208GB、音声VAE 0.605GB。
+      Pika行はComfyUI版adapter 1.956GBを加えた比較候補の構成であり、 公式Python
+      CLIが取得するBF16一式とは異なる。 Prism Q6は52 shard合計27,133,612,000 bytesに、 MOVAのUMT5
+      encoder 11,361,851,208 bytes、動画VAE 253,806,966 bytes、 音声VAE 743,102,794
+      bytesを加算した。Q6 loaderはconfigから空の生成器を構築して
+      quantized重みを読み込むため、この論理合計に元の生成器重みは含めない。
+      専用loaderが必要とするsource/configの準備とAMDでの受入は未検証である。
+    </p>
+    <table>
+      <caption>
+        公開された実行時メモリの根拠。異なるGPU・重み・実装の値を395の実測値にしない。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象と測定条件</th>
+          <th scope="col">公開値</th>
+          <th scope="col">当機への適用限界</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">HyperFlow Q4_K_M、ComfyUI、1344×768・124フレーム・6 steps</th>
+          <td>RTX 5090でpeak VRAM 28GiB、24GB GPUで23GiB。別途host RAMを使用。</td>
+          <td>encoderはNVFP4 AWQ。今回選んだQ5／Q8＋GGUF encoderの395でのpeakは未測定。</td>
+        </tr>
+        <tr>
+          <th scope="row">Pika公式CLI、H100、480p・約5秒</th>
+          <td>samplingのGPU allocation約66〜69GiB。encoderとVAEの段階は別。</td>
+          <td>非GGUF構成の測定。上表のQ8候補が同じRAMを使うという意味ではない。</td>
+        </tr>
+        <tr>
+          <th scope="row">Pika公式CLI、768p・15秒、CPU offload</th>
+          <td>samplingのGPU allocation約29〜32GiB、page cacheを含むhost memory約94GiB。</td>
+          <td>
+            共有メモリ機の必要量として加算しない。長尺の公式環境を128GB機で共存できる保証はない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Prism Q6、RTX 5090、480p・121フレーム・50 steps</th>
+          <td>process RSS約44GB、GPU allocated 11.7GB／reserved 13.3GB。</td>
+          <td>作者のoffload実装による値。当機の統合メモリ使用量と対応可否は未測定。</td>
+        </tr>
+        <tr>
+          <th scope="row">H3／HyperFlow／Pikaの本稿GGUF候補、395</th>
+          <td>実行時追加メモリ・peakとも未測定。</td>
+          <td>重みの部品合計、画像版の実測、他GPUのVRAM表示を代用しない。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      実測前の短尺試験では、hostのMemAvailableが64GiB以上のときに1件ずつ開始する案とする。
+      これは最大のH3／Pika候補の論理重み約44GiBに対してworkspace等の余白を残す暫定的な開始条件であり、
+      必要RAMが64GiBと実証したものでも、その空きがあれば完走する保証でもない。
+      観測した空き約82GiBはこの開始条件を満たすが、同時推論・長尺・多参照の容量保証には使わない。
+      encoder・生成器・VAEを順に配置すれば全部品が同時常駐するとは限らず、
+      一方でoffloadによる重複、attentionとdecodeの一時領域によって論理重みを超えることもある。
+    </p>
+  </section>
+
+  <section id="on-demand-latency">
+    <h2>オンデマンド時の待ち時間</h2>
+    <p>
+      オンデマンドは要求された動画用構成だけを必要時に起動し、終了後にそのprocessとGPU割り当てを解放する案。
+      重みはローカルdiskへ事前配置し、初回downloadを毎回の待ち時間には含めない。 OSが重みのfile
+      cacheを保持していることと、モデルをGPUに常駐させることは別である。
+      今回はLARMへのruntime登録を行っていないため、実際の自動起動・停止が受入済みという意味ではない。
+    </p>
+    <p>
+      測る総時間は、要求待ち＋process起動＋重み読込・配置＋prompt処理＋動画／音声生成＋decode＋保存。
+      さらに要求時のqueue待ちと既存Providerによる競合を分ける。 モデル非稼働かつfile
+      cacheもcold、モデル非稼働だがfile cacheはwarm、
+      モデル常駐の3条件を測定する。単に2回目の生成をwarmと呼んで、
+      processを毎回起動するオンデマンドの値に流用しない。
+    </p>
+    <table>
+      <caption>
+        5秒程度の音声付き動画の公開時間。395のオンデマンド起動込み時間は全候補で未測定。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">測定者と構成</th>
+          <th scope="col">画面・動画尺</th>
+          <th scope="col">報告時間</th>
+          <th scope="col">読込の扱い</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">DanCard、8060S、H3 INT8＋4-step Turbo</th>
+          <td>512×288・5.17秒</td>
+          <td>96秒</td>
+          <td>モデル常駐済み。</td>
+        </tr>
+        <tr>
+          <th scope="row">同じ測定者・同じ系列</th>
+          <td>896×512・5.17秒</td>
+          <td>571秒（約9分31秒）</td>
+          <td>cold loadの分離計測なし。</td>
+        </tr>
+        <tr>
+          <th scope="row">同じ測定者・同じ系列</th>
+          <td>1344×768・5.17秒</td>
+          <td>56分47秒</td>
+          <td>cold loadの分離計測なし。</td>
+        </tr>
+        <tr>
+          <th scope="row">HyperFlow開発元、RTX 5090、Q4_K_M・6 steps</th>
+          <td>1344×768・5.2秒</td>
+          <td>99秒</td>
+          <td>encoder・生成・動画／音声decodeを含む。起動・cold load込みの保証なし。</td>
+        </tr>
+        <tr>
+          <th scope="row">Prism Q6配布者、RTX 5090＋CPU offload</th>
+          <td>480p・約5秒</td>
+          <td>約30分</td>
+          <td>cold loadの分離計測なし。</td>
+        </tr>
+        <tr>
+          <th scope="row">Pika Flex／HyperFlow／本稿のH3 Q8、当機395</th>
+          <td>480p・約5秒の計画</td>
+          <td>未測定</td>
+          <td>起動、cold／warm cache、生成を分けて測る必要がある。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      数値例として、34.31〜47.43GBの全部品をdiskから1回読むだけなら、実効1GB/sで約34〜47秒、
+      実効3GB/sで約11〜16秒となる。これは計算例であり当機のdisk速度・実際の読込量の測定ではない。
+      mmap、page cache、逐次読込、再読込、backend初期化・重み配置の時間を含まないため、
+      この秒数を起動待ち時間の確約や生成時間に加える固定値にしない。
+      GPU常駐での少数秒の広告値から、非稼働状態から同じ秒数で完成するとは判断しない。
+    </p>
+    <p>
+      現段階での395向け判断は、480p・約5秒を最初の性能測定にし、768pはその結果を見て拡大すること。
+      H3同型機の実測は解像度で時間が大きく変わっており、
+      Pikaのstep数やHyperFlowのparameter数の比だけで何分に短縮できるかは計算しない。
+      15秒はframe数が約3倍でもattentionとdecodeの負荷が同じ比率とは限らない。
+      速度・使用メモリの確定には、本稿の選択構成での実生成が残っている。
+    </p>
+  </section>
+
+  <section id="sampling">
+    <h2>PikaとHyperFlowの計算手順を区別する</h2>
+    <p>
+      Pikaの公式実装はknots 1000／750／500／250／100／40／0、video shift 12、audio shift 3で、
+      各step間に新しいnoiseを入れる。公式ComfyUI templateはLCM、CFG 1、adapter強度1、
+      ManualSigmasの1.0／0.972973／0.923077／0.8／0.571429／0.333333／0.0を使用する。
+      通常のEulerで単に6 stepsへ減らした結果を「公式Pikaと同じ」と比較しない。
+      sd.cppで実施する場合はadapterのtensor適用とこのschedule・renoiseの一致を先に検証する。
+    </p>
+    <p>
+      最初のHyperFlow試験は既存sd.cppのEuler、CFG 1、 sigmas hyperflow-h3-flash-6を用いる計画。
+      4／8ステップを試す際は専用presetへ切り替える。 Pika-Labs配布のTurbo
+      LoRAにも4／8ステップ版があるが、公式6ステップFlexとは異なる合成adapterであり、
+      二段目の別候補とする。公式Flexに無条件で追加LoRAを重ねる方法は基準比較に使わない。
+    </p>
+    <p>
+      Pikaが公開する「15秒動画を7秒」はhosted環境のDiT計算値。
+      公式ローカルCLIでもH100での480p／5秒samplingは約66〜69GiBを割り当てると報告され、
+      encoder・VAE段階はその値の範囲外である。 さらにCPU
+      offload時のhostとGPUの値を共有メモリ機の独立した容量として加算しない。 AMD MI350X向けのcontrib
+      branchもあるが、データセンターGPUでの移植はgfx1151での受入を意味しない。
+    </p>
+  </section>
+
+  <section id="prism">
+    <h2>Prism Q6を後順位にする根拠</h2>
+    <p>
+      公式Prismの推論目安は720pがNVIDIA 80GB GPU 1枚、1080p／2Kが80GB GPU 4枚以上。
+      これは公式実装での目安であり、量子化・offload後も同じ容量が必須という意味ではない。 preview
+      alpha／betaの公開とPrism-proの公開を区別する。
+    </p>
+    <p>
+      atomtanstudioのQ6版はGGUFではなくprism-custom-q6で、group 64のLinear重みを6bitで保持する。
+      sourceを確認すると各Linearを実行する際に浮動小数点へ展開し、行列演算後に保持しない構成だった。
+      転送・展開の追加処理があるため、27.1GBという小ささを速度向上の証明にしない。 配布者の単一RTX
+      5090＋CPU offload試験では、480p・121フレーム・50 stepsが約30分、 720p・61フレーム・50
+      stepsが約31〜34分と報告される。
+      制限された動作、口元の破綻、音声の歪みも配布者自身が記載している。
+    </p>
+    <p>
+      Q6の量子化処理はPyTorchで記述されるが、公開runtimeは公式Prismのforward、sparse attention、
+      schedulerを残している。Q6形式を読めることだけでAMDで動画生成まで成功するとは言えない。
+      AMD経路の確立、短尺生成、音声と動画の品質が確認できてから他候補と比較する。
+      RTXの時間を395へ比例換算せず、現時点で「動作不可」とも断定しない。
+    </p>
+  </section>
+
+  <section id="external-evidence">
+    <h2>同型機の公開実測と過去の不採用判断</h2>
+    <p>
+      DanCardの本人による8060S／128GB／ComfyUI＋ROCm 7.14の記録では、 H3 pruned INT8＋4-step
+      Turbo、124フレーム・音声付きで、512×288が約96秒、
+      896×512が約571秒、1344×768が約56分47秒だった。
+      当機の実測ではなく、backend・重み・VAE・常駐条件も異なるが、
+      容量に収まることと768p動画を快適に反復できることを分ける参考になる。
+      HyperFlowやPika、GGUF量子化の時間予測には流用しない。
+    </p>
+    <p>
+      <a href="./ltx-video-2b-local-trial-2026-10-20.html">過去のLTX-Video 2B試験</a>
+      では4本を生成できても、頭部から手が生える、車の前後と進行方向が逆転するなどの問題で利用者が不採用とした。
+      今回も正常終了・少ないメモリ・速さだけでは採用しない。
+      旧2Bの追加生成を再開する計画にはしない。
+    </p>
+  </section>
+
+  <section id="experiment">
+    <h2>実生成比較の具体案</h2>
+    <ol>
+      <li>
+        HyperFlow FL2VA Q8、同Q5、H3 FL2VA pruned Q8を順に試す。 H3
+        Q6はH3の速度・容量と品質に改善余地があるときに追加する。
+        Pikaは公式6ステップの再現とadapter適用が確認できた経路で同じH3 Q8基盤と比べる。
+        PrismはAMD互換性を確立してから独立した比較枠へ進める。
+      </li>
+      <li>
+        最初は動画1本、864×480、124フレーム、24fps、約5.17秒、音声付き、batch 1。
+        解像度・17n＋5のフレーム格子・保存後の実寸と尺を検証する。
+        Pikaの選択backendが別bucketを要求する場合は実寸を記録し、異なる解像度の性能を同条件と扱わない。
+        768p、15秒、upscale、補間、複数参照は基礎試験の後に分ける。
+      </li>
+      <li>
+        モデル比較は各モデルの正規scheduleで行う。量子化比較ではモデル・encoder・VAE・scheduleを固定する。
+        テキスト生成と開始画像付き生成を別にし、共通のprompt本文と開始画像を固定する。
+        seedは記録するが、モデル間で同じseedを使っても同じ運動や構図を保証するものではない。
+        prompt自動書換え・後処理は初回比較では使わない。
+      </li>
+      <li>
+        人物の歩行と停止、車の前向き走行と停止、波と固定建築物、短い文字入り商品のcamera移動を用いる。
+        基礎動作確認後に4場面×2 seedで評価し、身体構造、向き、接地、静動の切替、文字・形の保持、
+        ちらつき、音声の同期と歪みを動画全体で確認する。contact sheetだけで合否を決めない。
+      </li>
+      <li>
+        取得時間、読込、encoder、denoise、動画VAE、音声decode、保存、終了までの時間を分ける。
+        初回と準備後を区別し、成立した構成で性能測定を3回行って中央値と範囲を残す。
+        MemAvailable、RSS、GTT／VRAM、swap-out増分、既存workloadを記録する。
+        同一内容・量子化間で画質を確認し、サイズ削減と速度向上を別々に判断する。
+      </li>
+      <li>
+        専用runtime・重み・ログ・生成物をsource外へ置き、並行生成は1件とする。
+        既存Providerの停止、KV解放、swap設定変更、OS全体のcache解放は試験手順に含めない。
+        メモリ不足や既存workloadとの競合時は試験processを中断し、その条件での未完了として記録する。
+        当機の実測と利用者の動画確認が済むまでProfileへの標準採用を決めない。
+      </li>
+    </ol>
+  </section>
+
+  <section id="provenance">
+    <h2>一次資料と検証記録</h2>
+    <p>
+      調査記録の保存先は/srv/ai/data/benchmarks/video-model-survey-20261113/。
+      host-survey.json、source-manifest.json、配布APIのsnapshot、gguf-header-inspection.json、
+      取得したprefixと公式Pika workflowを保存した。動画生成結果は含まない。
+    </p>
+    <table>
+      <caption>
+        配布APIで確認したmodel repository revision
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">配布元</th>
+          <th scope="col">revision</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">leejet/MiniMax-H3-GGUF</th>
+          <td><code>d9c4c6312b4728a68a15a35626d84775a6523783</code></td>
+        </tr>
+        <tr>
+          <th scope="row">unsloth/MiniMax-H3-GGUF</th>
+          <td><code>babc040eff0084465460ead58fdb8ec44296f8dd</code></td>
+        </tr>
+        <tr>
+          <th scope="row">VideoRebirthAI/hyperflow-h3-flash</th>
+          <td><code>c8f74e481b9f7743cd91d2d3c4bf108eeb723748</code></td>
+        </tr>
+        <tr>
+          <th scope="row">Comfy-Org/MiniMax-H3</th>
+          <td><code>54472221d27c695fca9621b0c3ed52f06c4af707</code></td>
+        </tr>
+        <tr>
+          <th scope="row">Pika-Labs/Pika-H3-Flex</th>
+          <td><code>ca45d99f9b1d1859ffb9dc1cd6bfaaa994257f56</code></td>
+        </tr>
+        <tr>
+          <th scope="row">Harsha001/Pika-H3-Flex-ROCmFPX</th>
+          <td><code>df9545bbf8eec5bcf5b1698ac61caf951377840a</code></td>
+        </tr>
+        <tr>
+          <th scope="row">FrancisRing/Prism</th>
+          <td><code>b44b7eb26e9bfb0925a746f748431404f2cb3e51</code></td>
+        </tr>
+        <tr>
+          <th scope="row">atomtanstudio/Prism-Q6</th>
+          <td><code>2dbdbe53abc82fb1aeded8c7d9a5b952b9c8c4a4</code></td>
+        </tr>
+      </tbody>
+    </table>
+    <ul>
+      <li>
+        <a href="https://github.com/MiniMax-AI/MiniMax-H3"
+          >MiniMax公式：H3構成、AdaLN、encoder、公開範囲</a
+        >。
+      </li>
+      <li>
+        <a href="https://pika.art/pika-h3-flex">Pika公式：ローカル公開範囲とhosted機能の区別</a>。
+      </li>
+      <li>
+        <a href="https://github.com/Pika-Labs/Pika-H3-Flex">Pika公式コード</a>、<a
+          href="https://github.com/Pika-Labs/Pika-H3-Flex/blob/main/docs/hardware.md"
+          >hardware測定</a
+        >、<a href="https://huggingface.co/Pika-Labs/Pika-H3-Flex">adapter配布</a>。
+      </li>
+      <li>
+        <a href="https://docs.comfy.org/tutorials/video/pika/pika-h3-flex">ComfyUI公式Pika手順</a
+        >、<a
+          href="https://github.com/Comfy-Org/workflow_templates/blob/main/templates/video_pika_h3_flex_fl2va.json"
+          >LCMとManualSigmasを含む公式workflow</a
+        >。
+      </li>
+      <li>
+        <a href="https://huggingface.co/leejet/MiniMax-H3-GGUF">leejet量子化配布</a>、<a
+          href="https://huggingface.co/unsloth/MiniMax-H3-GGUF"
+          >Unsloth量子化配布</a
+        >、<a href="https://huggingface.co/Comfy-Org/MiniMax-H3">Comfy共通部品</a>。
+      </li>
+      <li>
+        <a href="https://huggingface.co/VideoRebirthAI/hyperflow-h3-flash"
+          >HyperFlow開発元の配布・制約・測定</a
+        >、<a
+          href="https://github.com/leejet/stable-diffusion.cpp/blob/32d516c0197ed5ca31305b8575e14eb1451fad33/docs/minimax_h3.md"
+          >当機の固定sd.cpp revisionのH3動画・HyperFlow手順</a
+        >。
+      </li>
+      <li>
+        <a href="https://huggingface.co/Pika-Labs/Pika-H3-Flex-Turbo-LoRA"
+          >Pika Turbo LoRA配布：公式6-step Flexと区別する追加候補</a
+        >。
+      </li>
+      <li>
+        <a href="https://huggingface.co/Harsha001/Pika-H3-Flex-ROCmFPX">AMD向けPika量子化配布</a
+        >。APIの存在とサイズのみ確認、本文・重みの取得は未完了。
+      </li>
+      <li>
+        <a href="https://github.com/Tencent-Hunyuan/Prism">Prism公式コード</a>、<a
+          href="https://huggingface.co/FrancisRing/Prism"
+          >Prism公式重み</a
+        >、<a href="https://huggingface.co/atomtanstudio/Prism-Q6"
+          >Prism Q6配布者の形式説明・本人測定・品質制約</a
+        >。
+      </li>
+      <li>
+        <a href="https://github.com/DanCard/minimax-h3-strix-halo">8060S上のH3測定者本人の記録</a
+        >。当機の測定と混同しない。
+      </li>
+    </ul>
+    <p>
+      H3・Pika・HyperFlowはMiniMax H3 Community License系列、Prismの公開表示はMIT。
+      実際の使用範囲は選んだcheckpointと部品の条件に従う。
+      今回のモデル比較は利用条件への同意や商用配備を実施したことを意味しない。
+    </p>
+  </section>
+</article>

@@ -1,8 +1,14 @@
 import { Observability } from "./observability";
+import { ComputeManager } from "./compute/manager";
+import { COMPUTE_LIMITS, computeEnvironmentSchema } from "@larm/core";
+import { LarmClient } from "../../../packages/client/src/index";
 import { InMemorySpanExporter } from "@opentelemetry/sdk-trace-base";
 import { expect, test } from "bun:test";
 import {
   API_OPERATIONS,
+  RURI_CONTEXT_MODEL,
+  RURI_CONTEXT_NETWORK,
+  RURI_CONTEXT_SCENARIO,
   agentConnectionClaimSchema,
   agentProviderEndpoint,
   agentConnectionHealthSchema,
@@ -12,6 +18,7 @@ import {
   publicClusterStateSchema,
   publicAgentConnectionSchema,
   publicAgentProfileListV3Schema,
+  meshGenerationRequestSchema,
   loadAgentConnectionCatalogForRegistry,
   loadRegistry,
   parseAgentConnectionCatalog,
@@ -26,6 +33,7 @@ import type { ArtifactManager, ArtifactOperation } from "./artifact-manager";
 import { ControlPlane, type ControlEvent, type ControlPlaneOptions } from "./controller";
 import { MetricsRegistry, RequestTracker } from "./metrics";
 import { Observer } from "./observer";
+import { ModelBroker } from "./model-broker";
 import type { RuntimeReleaseManager } from "./runtime-release-manager";
 import type {
   InferenceAuditFinish,
@@ -39,11 +47,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Other gateway fixtures use synthetic engines without the private cache protocol.
-// Authentication and retention are exercised by prompt-retention-integration.test.ts.
+// These catalog/lifecycle fixtures use stub engines without native KV state.
+// Retention authentication and forwarding have their own integration fixture.
 function loadStubRegistry(configDir: string): Registry {
   const registry = loadRegistry(configDir);
-  for (const runtime of registry.runtimes) { delete runtime.promptRetention; delete runtime.textInput; }
+  for (const runtime of registry.runtimes) { delete runtime.promptRetention; delete runtime.contextPools; delete runtime.textInput; }
   return registry;
 }
 
@@ -315,7 +323,8 @@ function validSemanticWavResponse(): Response {
 }
 
 async function validAgentProviderSemanticResponse(input: string | URL | Request, init?: RequestInit): Promise<Response> {
-  const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
+  const url = new URL(input instanceof Request ? input.url : input.toString());
+  const path = url.pathname;
   if (path.endsWith("/tokenize")) return Response.json({ contractVersion: "llama-chat-token-count.v1", promptTokens: 20, textTokens: 20, imageTokens: 0, imageCount: 0, engineBuild: "fixture" });
   if (path.endsWith("/v1/chat/completions")) return validLlmSemanticProbeResponse(init);
   if (path.endsWith("/v1/audio/transcriptions")) return Response.json({ text: "" });
@@ -330,7 +339,18 @@ async function validAgentProviderSemanticResponse(input: string | URL | Request,
     });
   }
   if (path.endsWith("/v1/systemone")) {
-    const request = JSON.parse(String(init?.body)) as { model: string };
+    const request = JSON.parse(String(init?.body)) as { model: string; questions: Record<string, { criteria: Record<string, string> }> };
+    if (request.model === RURI_CONTEXT_MODEL) {
+      return Response.json({ model: request.model, truncated: false,
+        routing: { head_revision: "fixture", calibration_revision: "unfitted-temperature-1-v1",
+          network: RURI_CONTEXT_NETWORK, scenario: RURI_CONTEXT_SCENARIO, precision: "fp32" },
+        answers: Object.fromEntries(Object.entries(request.questions).map(([name, question]) => {
+          const labels = Object.keys(question.criteria);
+          return [name, { type: "choice", choice: labels[0], confidence: 1 / labels.length,
+            probabilities: Object.fromEntries(labels.map(label => [label, 1 / labels.length])),
+            scores: Object.fromEntries(labels.map(label => [label, .2])) }];
+        })), usage: { input_tokens: 12, output_tokens: 0 } });
+    }
     return Response.json({
       model: request.model,
       answers: { emotion: {
@@ -345,8 +365,8 @@ async function validAgentProviderSemanticResponse(input: string | URL | Request,
       init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : String(init?.body),
     ) as { type: "query" | "passage" };
     return Response.json({
-      embeddings: [[1, ...Array.from({ length: 383 }, () => 0)]],
-      dimension: 384,
+      embeddings: [[1, ...Array.from({ length: url.port === "44513" ? 511 : 383 }, () => 0)]],
+      dimension: url.port === "44513" ? 512 : 384,
       count: 1,
       type: body.type,
       normalize: true,
@@ -387,11 +407,57 @@ function stubBackend(probes: Map<string, RuntimeHealth>, log: { ensure: string[]
   };
 }
 
+test("CPU compute authenticates, advertises v3 discovery and supports Eumenes client lifecycle", async () => {
+  const root = await mkdtemp(join(tmpdir(), "larm-compute-api-"));
+  const manager = new ComputeManager({ root, executor: {
+    environment: async () => computeEnvironmentSchema.parse({ protocol: "larm.compute.v1", python: "test", packages: [], accelerators: [],
+      limits: COMPUTE_LIMITS, environmentRevision: "test", sandbox: { kind: "bubblewrap", network: false, gpu: false,
+        subprocesses: false, userThreads: false, memoryAccounting: "address_space" } }),
+    execute: async () => ({ value: 2, stdout: "", stderr: "", stdoutTruncated: false, stderrTruncated: false,
+      artifacts: [{ name: "table.json", mime: "application/json", data: Buffer.from("[1,2]") }] }),
+  } });
+  await manager.initialize();
+  try {
+    const { app, log } = await makeApp(true, false, {}, { apiToken: agentApiToken,
+      connectionSigningKey: agentSigningKey, agentConnectionCatalog, computeManager: manager, computePublicOrigin: "https://control.example.invalid" });
+    expect((await app.request("/v1/compute/environment")).status).toBe(401);
+    expect((await app.request("/v1/compute/environment", { headers: { authorization: "Bearer larm_conn_v1.invalid" } })).status).toBe(401);
+    for (const query of ["", "?profile=ornith1.5Strix-vision"]) {
+      const discovery = publicAgentProfileListV3Schema.parse(await (await app.request(`/v3/agent-profiles${query}`, { headers: agentHeaders() })).json());
+      expect(discovery.profiles[0]!.services.some(service => service.protocol === "larm.compute.v1" && service.url === "https://control.example.invalid/v1/compute")).toBe(true);
+    }
+    const client = new LarmClient({ baseUrl: "http://larm.test", apiToken: agentApiToken, fetch: async (input, init) => app.request(String(input), init) });
+    expect((await client.compute.environment()).protocol).toBe("larm.compute.v1");
+    const receipt = await client.compute.submit({ code: "result=1+1" }, "stable-tool-execution");
+    expect(await client.compute.submit({ code: "result=1+1" }, "stable-tool-execution")).toEqual(receipt);
+    await expect(client.compute.submit({ code: "result=3" }, "stable-tool-execution")).rejects.toMatchObject({ code: "request_conflict", status: 409 });
+    let job = await client.compute.get(receipt.jobId);
+    for (let i = 0; i < 100 && job.status !== "completed"; i++) { await Bun.sleep(2); job = await client.compute.get(receipt.jobId); }
+    expect(job.result?.value).toBe(2);
+    const artifact = await client.compute.artifact(job.jobId, job.result!.artifacts[0]!.id);
+    expect(artifact.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(artifact.headers.get("content-disposition")).toStartWith("attachment;");
+    expect(await artifact.json()).toEqual([1, 2]);
+    expect((await client.compute.cancel(job.jobId)).status).toBe("completed");
+    expect(await client.compute.delete(job.jobId)).toBeUndefined();
+    await expect(client.compute.get(job.jobId)).rejects.toMatchObject({ code: "job_expired", status: 410 });
+    const invalid = await app.request("/v1/compute/jobs", { method: "POST", headers: { ...agentHeaders(), "content-type": "application/json" }, body: "{}" });
+    expect(invalid.status).toBe(400); expect((await invalid.json() as { error: { code: string } }).error.code).toBe("invalid_request");
+    expect(log.ensure).toEqual([]); expect(log.stop).toEqual([]);
+  } finally { await manager.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test("disabled CPU compute requires explicit Control auth even in development", async () => {
+  const { app } = await makeApp(true);
+  expect((await app.request("/v1/compute/environment")).status).toBe(503);
+});
+
 async function makeApp(
   generalHot: boolean,
   workerHot = false,
   controlOptions: ControlPlaneOptions = {},
   appOptions: Omit<Partial<AppDeps>, "registry" | "getState" | "control"> = {},
+  testRegistry = registry,
 ) {
   const probes = new Map<string, RuntimeHealth>([
     ["qwen-general", probe("qwen-general", generalHot)],
@@ -399,16 +465,16 @@ async function makeApp(
   ]);
   const log = { ensure: [] as string[], stop: [] as string[] };
   const backend = stubBackend(probes, log);
-  const observer = new Observer(registry, backend);
+  const observer = new Observer(testRegistry, backend, { now: controlOptions.now });
   await observer.tick();
-  const control = new ControlPlane(registry, backend, observer, {
+  const control = new ControlPlane(testRegistry, backend, observer, {
     idleTtlMs: 0,
     random: () => "fixed",
     onRouteShadowComparison: () => undefined,
     ...controlOptions,
   });
   const app = createApp({
-    registry,
+    registry: testRegistry,
     getState: () => observer.getState(),
     control,
     ...appOptions,
@@ -520,10 +586,10 @@ test("v3 public profile selectors return exact provider and service endpoints wi
       id: "contextstill-background",
       providers: [
         { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
-        { name: "embedding", endpoint: "/v1/embed", model: "multilingual-e5-small" },
+        { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "ornith1.5-strix-contextstill" },
         { name: "system-one", endpoint: "/v1/systemone", model: "laya-multilingual" },
-        { name: "tts", endpoint: "/v1/audio/speech", model: "voicevox-core" },
+        { name: "tts", endpoint: "/v1/audio/speech", model: "miyabi-tts" },
         { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
       services: [],
@@ -532,34 +598,34 @@ test("v3 public profile selectors return exact provider and service endpoints wi
       id: "saaa-conversation-gemma4-26b-voice",
       providers: [
         { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
-        { name: "embedding", endpoint: "/v1/embed", model: "multilingual-e5-small" },
+        { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "gemma4-26b-a4b" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
-        { name: "tts", endpoint: "/v1/audio/speech", model: "voicevox-core" },
+        { name: "tts", endpoint: "/v1/audio/speech", model: "miyabi-tts" },
         { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
-      services: [{ name: "image", endpoint: "/v1/images/generations", model: "qwen-image-2.1-turbo" }],
+      services: [{ name: "mesh", endpoint: "/v1/3d/generations", model: "trellis2-4b" }, { name: "image", endpoint: "/v1/images/generations", model: "minimax-h3-image" }],
     },
     "SAAA-w-music": {
       id: "saaa-conversation-gemma4-26b-voice",
       providers: [
         { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
-        { name: "embedding", endpoint: "/v1/embed", model: "multilingual-e5-small" },
+        { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "gemma4-26b-a4b" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
-        { name: "tts", endpoint: "/v1/audio/speech", model: "voicevox-core" },
+        { name: "tts", endpoint: "/v1/audio/speech", model: "miyabi-tts" },
         { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
-      services: [{ name: "music", endpoint: "/v1/music/generations", model: "ace-step-1.5" }],
+      services: [{ name: "mesh", endpoint: "/v1/3d/generations", model: "trellis2-4b" }, { name: "music", endpoint: "/v1/music/generations", model: "auto" }],
     },
     "ornith1.5Strix-vision": {
       id: "ornith1.5Strix-vision",
       providers: [
         { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
-        { name: "embedding", endpoint: "/v1/embed", model: "multilingual-e5-small" },
+        { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "ornith-1.5-strix-lean" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
-        { name: "tts", endpoint: "/v1/audio/speech", model: "voicevox-core" },
+        { name: "tts", endpoint: "/v1/audio/speech", model: "miyabi-tts" },
         { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
       services: [],
@@ -568,11 +634,11 @@ test("v3 public profile selectors return exact provider and service endpoints wi
       id: "ornith1.5Strix-game",
       providers: [
         { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
-        { name: "embedding", endpoint: "/v1/embed", model: "multilingual-e5-small" },
-        { name: "game-decision", endpoint: "/v1/systemone", model: "d1-2b-game" },
+        { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
+        { name: "game-decision", endpoint: "/v1/systemone", model: "d1-3b-game" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "ornith-1.5-strix-lean" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
-        { name: "tts", endpoint: "/v1/audio/speech", model: "voicevox-core" },
+        { name: "tts", endpoint: "/v1/audio/speech", model: "miyabi-tts" },
         { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
       services: [],
@@ -580,6 +646,23 @@ test("v3 public profile selectors return exact provider and service endpoints wi
   } as const;
 
   try {
+    // Control services must be discoverable from the saved origin without any
+    // Connection, including while selecting an unrelated conversation Profile.
+    for (const path of ["/v3/agent-profiles", "/v3/agent-profiles?profile=ornith1.5Strix-vision"]) {
+      const catalog = publicAgentProfileListV3Schema.parse(await (await fetch(baseUrl + path)).json());
+      expect(catalog.services).toHaveLength(4);
+      expect(catalog.services.find(s => s.capability === "media.video.generate")).toMatchObject({ model: "hyperflow-h3-flash", endpoint: "/v1/videos/generations" });
+      expect(catalog.services.filter((s) => s.capability === "media.mesh.generate")).toHaveLength(1);
+      const mesh = catalog.services.find((s) => s.capability === "media.mesh.generate" && s.protocol === "larm.mesh-generation.v1")!;
+      const image = catalog.services.find((s) => s.capability === "media.image.generate" && s.protocol === "larm.image-generation.v1")!;
+      if (!("model" in mesh) || !("model" in image)) throw new Error("media services require model identifiers");
+      expect(mesh.url).toBe(`${baseUrl}/v1/3d/generations`);
+      expect(mesh.description).toContain("512"); expect(mesh.description).toContain("12 steps");
+      expect(mesh.description).toContain("imageModel"); expect(mesh.description).toContain("20 MiB");
+      expect(catalog.services.every((s) => s.description && new URL(s.url).origin === baseUrl)).toBe(true);
+      expect(meshGenerationRequestSchema.safeParse({ model: mesh.model, source: { type: "prompt", prompt: "ロボット", imageModel: image.model }, resolution: 512 }).success).toBe(true);
+    }
+    expect(log.ensure).toEqual([]);
     for (const [requestedProfile, selected] of Object.entries(expected)) {
       const requestUrl = new URL("/v3/agent-profiles", baseUrl);
       requestUrl.searchParams.set("profile", requestedProfile);
@@ -600,6 +683,8 @@ test("v3 public profile selectors return exact provider and service endpoints wi
         .toEqual([...selected.providers]);
       expect(body.profiles[0]!.services.map(({ name, endpoint, model }) => ({ name, endpoint, model })))
         .toEqual([...selected.services]);
+      const advertised = publicAgentProfileListV3Schema.parse(body);
+      for (const service of advertised.profiles[0]!.services) expect(service.url).toBe(new URL(service.endpoint, baseUrl).toString());
     }
     for (const retired of ["deep-reasoning-35b", "saaa-qwen38", "saaa-conversation-gemma4",
       "saaa-conversation-ornith15-image", "saaa-conversation-ornith15-music",
@@ -624,8 +709,8 @@ test("E2E: explicit Ornith profile provide returns every live provider over a re
     "granite-asr",
     "kittentts-nano",
     "ruri-system-one",
-    "voicevox-tts",
-    "multilingual-e5-small",
+    "miyabi-tts",
+    "ruri-v3-130m",
   ]);
   const probes = new Map(productionRegistry.runtimes.map((runtime) => [
     runtime.id,
@@ -824,7 +909,7 @@ test("E2E: explicit Ornith profile provide returns every live provider over a re
   }
 });
 
-test("E2E: Gemma releases to ContextStill and then preempts its Strix runtime during replacement", async () => {
+test("E2E: Gemma releases to ContextStill and then preempts its Ornith runtime during replacement", async () => {
   const catalogRevision = "f".repeat(64);
   const configDir = join(import.meta.dir, "../../../config/local-node");
   const productionRegistry = loadStubRegistry(configDir);
@@ -943,7 +1028,7 @@ test("E2E: Gemma releases to ContextStill and then preempts its Strix runtime du
       }),
     });
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ dimension: 384, count: 1, type: "query" });
+    expect(await response.json()).toMatchObject({ dimension: 512, count: 1, type: "query" });
   };
   const release = async (connection: { id: string }) => {
     const response = await fetch(`${baseUrl}/v1/agent-connections/${connection.id}`, {
@@ -1003,7 +1088,7 @@ test("E2E: Gemma releases to ContextStill and then preempts its Strix runtime du
     const secondSaaaClaim = await claimConnection(secondSaaa);
     await infer(secondSaaaClaim);
     await embed(embeddingClaim);
-    expect(log.stop).not.toContain("multilingual-e5-small");
+    expect(log.stop).not.toContain("ruri-v3-130m");
     await release(secondSaaa);
     await embed(embeddingClaim);
     await release(embedding);
@@ -1075,34 +1160,25 @@ test("generated image artifact APIs fail closed when storage is unavailable", as
   expect((await app.request("/v1/image-artifacts")).status).toBe(503);
   expect((await app.request("/v1/image-artifacts/missing")).status).toBe(503);
   expect((await app.request("/v1/image-artifacts/missing/content")).status).toBe(503);
+  expect((await app.request("/v1/image-artifacts/missing/generation")).status).toBe(503);
   expect((await app.request("/v1/image-artifacts/missing", { method: "DELETE" })).status).toBe(503);
 });
 
-test("image import uses Control auth and the real route stack without starting a provider", async () => {
-  const { ImageArtifactManager } = await import("./image-artifact-manager");
-  const { default: sharp } = await import("sharp");
-  const root = await mkdtemp(join(tmpdir(), "larm-import-app-"));
-  const manager = new ImageArtifactManager(root);
-  await manager.initialize();
-  try {
-    const { app, log } = await makeApp(false, false, {}, { apiToken: "secret", imageArtifactManager: manager });
-    const bytes = await sharp({ create: { width: 12, height: 12, channels: 4,
-      background: { r: 1, g: 2, b: 3, alpha: 0.5 } } }).webp({ quality: 75 }).toBuffer();
-    const key = crypto.randomUUID();
-    const send = (encoding?: string) => {
-      const form = new FormData(); form.append("file", new File([bytes], "photo.webp", { type: "image/webp" }));
-      return app.request("/v1/image-artifacts/imports", { method: "POST", body: form,
-        headers: { authorization: "Bearer secret", "idempotency-key": key, ...(encoding ? { "content-encoding": encoding } : {}) } });
-    };
-    expect((await send("gzip")).status).toBe(415);
-    const response = await send(); expect(response.status).toBe(200);
-    const artifact = await response.json() as { id: string; contentUrl: string };
-    const content = await app.request(artifact.contentUrl, { headers: { authorization: "Bearer secret" } });
-    expect(Buffer.from(await content.arrayBuffer())).toEqual(bytes);
-    expect((await app.request(`/v1/image-imports/${key}`, { headers: { authorization: "Bearer secret" } })).status).toBe(200);
-    expect((await app.request(`/v1/image-imports/${key}`)).status).toBe(401);
-    expect(log.ensure).toEqual([]); expect(log.stop).toEqual([]);
-  } finally { manager.close(); await rm(root, { recursive: true, force: true }); }
+test("image prompt history requires the Control bearer and never starts a Provider", async () => {
+  let reads = 0;
+  const imageArtifactManager = { generation: async (id: string) => {
+    reads++; return { artifactId: id, generation: null };
+  } } as unknown as ImageArtifactManager;
+  const { app } = await makeApp(true, false, {}, { apiToken: "history-control-test", imageArtifactManager });
+  const path = "/v1/image-artifacts/image_01/generation";
+  expect((await app.request(path)).status).toBe(401);
+  expect((await app.request(path, { headers: { authorization: "Bearer wrong" } })).status).toBe(401);
+  expect(reads).toBe(0);
+  const response = await app.request(path, { headers: { authorization: "Bearer history-control-test" } });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  expect(await response.json()).toEqual({ artifactId: "image_01", generation: null });
+  expect(reads).toBe(1);
 });
 
 test("GET /v1/release-convergence exposes only strict root-authored convergence state", async () => {
@@ -1271,6 +1347,46 @@ test("service activity observes a live Gateway request until its response closes
   });
 });
 
+test("operator admission drain preserves active inference and rejects new mutations", async () => {
+  let started!: () => void, finish!: () => void;
+  const active = new Promise<void>(resolve => { started = resolve; });
+  const released = new Promise<void>(resolve => { finish = resolve; });
+  const tracker = new RequestTracker();
+  const { app, control } = await makeApp(true, false, {}, {
+    apiToken: "secret", managementToken: "manage", requestTracker: tracker,
+    gatewayFetch: async () => { started(); await released; return Response.json({ choices: [] }); },
+  });
+  const headers = { authorization: "Bearer secret", "content-type": "application/json" };
+  const operator = { ...headers, "x-larm-management-token": "manage" };
+  const drain = (body = "{}", withManagement = true, query = "") => app.request(`/v1/management/drain${query}`, {
+    method: "POST", headers: withManagement ? operator : headers, body,
+  });
+  expect((await drain("{}", false)).status).toBe(403);
+  expect((await drain('{"extra":true}')).status).toBe(400);
+  expect((await drain("[]")).status).toBe(400);
+  expect((await drain("{}", true, "?force=true")).status).toBe(400);
+  expect((await app.request("/v1/management/drain", { method: "POST", body: "{}" })).status).toBe(401);
+  const allocation = await (await app.request("/v1/allocations", {
+    method: "POST", headers, body: JSON.stringify({ requirements: [{ capability: "llm.general", route: "llm-default" }] }),
+  })).json() as { id: string };
+  const response = app.request("/v1/chat/completions", { method: "POST",
+    headers: { ...headers, "x-larm-allocation-id": allocation.id },
+    body: JSON.stringify({ model: "test", messages: [] }),
+  });
+  await active;
+  expect(await (await drain()).json()).toEqual({ state: "draining", activeRequests: 1 });
+  expect(control.isDraining()).toBeFalse(); // No active allocation or inference is aborted.
+  expect((await app.request("/ready")).status).toBe(503);
+  expect((await app.request("/v1/allocations", { method: "POST", headers, body: "{}" })).status).toBe(503);
+  finish();
+  expect((await response).status).toBe(200);
+  await (await response).body?.cancel();
+  expect(await (await drain()).json()).toEqual({ state: "draining", activeRequests: 0 });
+  expect(await (await app.request("/v1/activity", { headers })).json()).toMatchObject({ state: "draining", activeWorkloads: 0 });
+  const noManagement = (await makeApp(true, false, {}, { apiToken: "secret" })).app;
+  expect((await noManagement.request("/v1/management/drain", { method: "POST", headers, body: "{}" })).status).toBe(403);
+});
+
 test("GET /openapi.json exposes the machine-readable v1 contract", async () => {
   const { app } = await makeApp(true);
   const response = await app.request("/openapi.json");
@@ -1380,6 +1496,23 @@ test("GET /state exposes only capability-centered state", async () => {
   expect(body.runtimes[0]).not.toHaveProperty("endpoint");
   expect(body.runtimes[0]).not.toHaveProperty("backend");
   expect(body.runtimes[0]?.health).not.toHaveProperty("detail");
+  expect(res.headers.get("cache-control")).toBe("no-store");
+});
+
+test("ordinary API bearer observes public cold state without management access or starting a runtime", async () => {
+  const { app, log } = await makeApp(false, false, {}, { apiToken: "consumer", managementToken: "manage" });
+  const headers = { authorization: "Bearer consumer" };
+  expect((await app.request("/state")).status).toBe(401);
+  const state = await app.request("/state", { headers });
+  expect(state.status).toBe(200);
+  expect(state.headers.get("cache-control")).toBe("no-store");
+  const body = publicClusterStateSchema.parse(await state.json());
+  expect(body.online).toBe(true);
+  expect(body.runtimes.find(r => r.id === "qwen-general")).toMatchObject({ status: "COLD", observedAt: expect.any(String) });
+  expect((await app.request("/runtimes/qwen-general", { headers })).status).toBe(200);
+  expect((await app.request("/v1/inspection/runtimes", { headers })).status).toBe(403);
+  expect(log.ensure).toEqual([]);
+  expect(log.stop).toEqual([]);
 });
 
 test("management inspection preserves full runtime and state detail", async () => {
@@ -2004,6 +2137,40 @@ test("v1 admission enforces declared runtime allocation capacity", async () => {
   });
 });
 
+test("an incompatible runtime combination leaves an existing allocation and active request alone", async () => {
+  const config = structuredClone(registry);
+  for (const runtime of config.runtimes) runtime.policy.swapGroup = "workers";
+  const calls: string[] = [];
+  const backend: RuntimeBackend = {
+    list: async () => [probe("qwen-general", true), probe("qwen-worker", false)],
+    health: async id => probe(id, id === "qwen-general"),
+    ensure: async runtime => { calls.push(`start:${runtime.id}`); return probe(runtime.id, true); },
+    stop: async id => { calls.push(`stop:${id}`); },
+  };
+  const observer = new Observer(config, backend);
+  await observer.tick();
+  const control = new ControlPlane(config, backend, observer);
+  const requirement = { capability: "llm.general", route: "llm-default" };
+  const options = { allowFallback: false, deploymentPolicy: "existing-only" as const, ttlSeconds: 60 };
+  const existing = await control.allocate({ ...options, requirements: [requirement], priority: 0, capacityPolicy: "reject" });
+  expect(existing.status).toBe(200);
+  const id = (existing.body as { id: string }).id;
+  const signal = control.getAllocationSignal(id);
+  const requirements = [
+    { capability: "llm.reasoning", route: "llm-default" },
+    { capability: "llm.general", route: "llm-speed" },
+  ];
+  for (const capacityPolicy of ["reject", "wait"] as const) {
+    const rejected = await control.allocate({ ...options, requirements, priority: 3000, capacityPolicy });
+    expect(rejected).toMatchObject({ status: 409, body: { error: { code: "incompatible_runtimes" } } });
+    expect(control.getAllocations().map(value => ({ id: value.id, status: value.status }))).toEqual([{ id, status: "ready" }]);
+    expect(signal?.aborted).toBe(false);
+  }
+  await control.flush();
+  expect(calls).toEqual([]);
+  await control.releaseAllocation(id);
+});
+
 test("SAAA preempts ordinary foreground and background work and retains priority order", async () => {
   const priorityRegistry: Registry = {
     nodes: [{
@@ -2064,6 +2231,7 @@ test("SAAA preempts ordinary foreground and background work and retains priority
     ["resident", probe("resident", true)],
     ["contextstill", probe("contextstill", true)],
     ["nightworker", probe("nightworker", false)],
+    ["foreground", probe("foreground", false)],
     ["saaa", probe("saaa", false)],
   ]);
   const ensured: string[] = [];
@@ -2407,8 +2575,56 @@ test("exclusive Chat Completions requires the separate management credential", a
   expect(upstreamCalls).toBe(1);
 });
 
+test("broker replaces a shared expired lease while the old handle is still open", async () => {
+  let now = Date.now();
+  const { control } = await makeApp(true, false, { now: () => now });
+  const broker = new ModelBroker(control, agentConnectionCatalog, { now: () => now, leaseTtlSeconds: 2 });
+  const first = await broker.acquire("test-model", "openai.chat-completions.v1");
+  now += 2_100;
+  const next = await broker.acquire("test-model", "openai.chat-completions.v1");
+  try {
+    expect(next.allocationId).not.toBe(first.allocationId);
+    expect(first.lifecycleSignal?.aborted).toBe(true);
+    expect(next.lifecycleSignal?.aborted).toBe(false);
+    await first.close();
+    expect(control.getAllocation(next.allocationId)?.status).toBe("ready");
+  } finally { await next.close(); await first.close(); }
+});
+
+test("allocation renewals update the effective startup deadline within its absolute limit", async () => {
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const epoch = Date.now();
+  let now = epoch;
+  const { control } = await makeApp(true, false, {
+    now: () => now, startupTimeoutMs: 5_000,
+    withStartup: async (_runtime, _signal, work) => { started.resolve(); await resume.promise; return await work(); },
+  });
+  try {
+    const result = await control.allocate({
+      requirements: [{ capability: "llm.general", route: "llm-speed" }],
+      allowFallback: false, ttlSeconds: 1, deploymentPolicy: "existing-only", priority: 0, capacityPolicy: "reject",
+    });
+    if (result.status !== 202) throw new Error("expected pending allocation");
+    const { id, operationId } = result.body;
+    await started.promise;
+    expect(control.getOperation(operationId!)?.deadlineAt).toBe(new Date(epoch + 1_000).toISOString());
+    expect(control.renewAllocation(id, 20).status).toBe(200);
+    expect(control.getOperation(operationId!)?.deadlineAt).toBe(new Date(epoch + 5_000).toISOString());
+    now += 700;
+    expect(control.renewAllocation(id, 1).status).toBe(200);
+    expect(control.getOperation(operationId!)?.deadlineAt).toBe(new Date(epoch + 1_700).toISOString());
+    now += 1_001;
+    resume.resolve();
+    await control.flush();
+    expect(control.getOperation(operationId!)?.status).toBe("timed_out");
+  } finally { resume.resolve(); control.beginDrain(); await control.flush(); }
+});
+
 test("Qwen 3.8 requests disable implicit thinking and normalize named tool choice", async () => {
   let upstreamBody: Record<string, unknown> | undefined;
+  const qwenRegistry = structuredClone(registry);
+  qwenRegistry.runtimes[0]!.chatCompatibility = "qwen38-tool-choice-v1";
   const { app } = await makeApp(true, false, {}, {
     gatewayFetch: async (_input, init) => {
       upstreamBody = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)) as Record<string, unknown>;
@@ -2432,7 +2648,7 @@ test("Qwen 3.8 requests disable implicit thinking and normalize named tool choic
         }],
       });
     },
-  });
+  }, qwenRegistry);
   const allocation = await app.request("/v1/allocations", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -2474,20 +2690,20 @@ test("Qwen 3.8 requests disable implicit thinking and normalize named tool choic
     }),
   });
   expect(exact.status).toBe(200);
-  expect(upstreamBody).toMatchObject({
-    grammar: 'root ::= "OK"',
-    "speculative.n_max": 0,
-  });
+  expect(upstreamBody).not.toHaveProperty("grammar");
+  expect(upstreamBody).not.toHaveProperty("speculative.n_max");
 });
 
 test("Qwen 3.8 preserves explicit reasoning controls and rejects unknown named tools", async () => {
   let upstreamBody: Record<string, unknown> | undefined;
+  const qwenRegistry = structuredClone(registry);
+  qwenRegistry.runtimes[0]!.chatCompatibility = "qwen38-tool-choice-v1";
   const { app } = await makeApp(true, false, {}, {
     gatewayFetch: async (_input, init) => {
       upstreamBody = JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)) as Record<string, unknown>;
       return Response.json({ choices: [{ message: { role: "assistant", content: "OK" }, finish_reason: "stop" }] });
     },
-  });
+  }, qwenRegistry);
   const allocation = await app.request("/v1/allocations", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -2501,7 +2717,7 @@ test("Qwen 3.8 preserves explicit reasoning controls and rejects unknown named t
     body: JSON.stringify({ model: "qwen3.8", messages: [], reasoning_effort: "medium" }),
   });
   expect(reasoned.status).toBe(200);
-  expect(upstreamBody).toMatchObject({ reasoning_effort: "medium", chat_template_kwargs: { enable_thinking: true } });
+  expect(upstreamBody).not.toHaveProperty("chat_template_kwargs");
 
   const invalid = await app.request("/v1/chat/completions", {
     method: "POST",
@@ -5392,6 +5608,8 @@ test("LLM foreground fences ContextStill while independent audio leaves its back
   };
   try {
     const foreground = await ready("lfm2.5");
+    expect(foreground.claim.providers.some(provider => provider.name === "context-judgment")).toBe(false);
+    expect(log.ensure).not.toContain("ruri-context");
     const background = await ready("contextStill");
     const bg = chat(background.claim, "background-work"); await backgroundStart;
     const fg1 = chat(foreground.claim, "foreground-work");
@@ -5427,7 +5645,7 @@ test("LLM foreground fences ContextStill while independent audio leaves its back
     expect(control.getAllocation(resumed.connection.allocationId)).toMatchObject({ status: "released" });
     const again = await ready("contextStill");
     expect(again.connection.id).not.toBe(background.connection.id);
-    for (const runtime of ["ornith15-strix-conversation", "granite-asr", "voicevox-tts", "kittentts-nano"]) expect(log.stop).not.toContain(runtime);
+    for (const runtime of ["ornith15-strix-conversation", "granite-asr", "miyabi-tts", "kittentts-nano"]) expect(log.stop).not.toContain(runtime);
     expect(control.getAllocation(foreground.connection.allocationId)?.status).toBe("ready");
   } finally {
     foregroundReleases.forEach(release => release());
@@ -5439,7 +5657,7 @@ test("LLM foreground fences ContextStill while independent audio leaves its back
 test("claimed image preflight exposes exact contract and retention and never bypasses model or bearer scope", async () => {
   const dir=join(import.meta.dir,"../../../config/local-node");
   const production=loadStubRegistry(dir);const catalog=loadAgentConnectionCatalogForRegistry(dir,production);
-  const live = new Set(["ornith15-strix-conversation", "granite-asr", "kittentts-nano", "ruri-system-one", "voicevox-tts", "multilingual-e5-small"]);
+  const live = new Set(["ornith15-strix-conversation", "granite-asr", "kittentts-nano", "ruri-system-one", "miyabi-tts", "ruri-v3-130m"]);
   const probes=new Map(production.runtimes.map(runtime=>[runtime.id,probe(runtime.id,live.has(runtime.id))]));
   const log={ensure:[] as string[],stop:[] as string[]};const observer=new Observer(production,stubBackend(probes,log));await observer.tick();
   const control=new ControlPlane(production,stubBackend(probes,log),observer,{idleTtlMs:0});
@@ -5518,7 +5736,7 @@ test("game decision claims retain capability and forward inline images through t
     apiToken: agentApiToken, connectionSigningKey: agentSigningKey, agentConnectionCatalog: catalog,
     gatewayFetch: async (_input, init) => {
       observed = JSON.parse(init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : String(init?.body));
-      return Response.json({ model: "d1-2b-game", answers: { action: { type: "choice", choice: "right", confidence: .9 } },
+      return Response.json({ model: "d1-3b-game", answers: { action: { type: "choice", choice: "right", confidence: .9 } },
         usage: { input_tokens: 64, output_tokens: 0 } });
     } });
   const created = await app.request("/v1/agent-connections", { method: "POST",
@@ -5534,7 +5752,7 @@ test("game decision claims retain capability and forward inline images through t
     const claim = agentConnectionClaimSchema.parse(await response.json());
     expect(claim.providers).toHaveLength(1);
     const provider = claim.providers[0]!;
-    expect(provider).toMatchObject({ name: "game-decision", capability: "decision.game", apiStyle: "larm-system-one", model: "d1-2b-game" });
+    expect(provider).toMatchObject({ name: "game-decision", capability: "decision.game", apiStyle: "larm-system-one", model: "d1-3b-game" });
     const body = { model: provider.model, state: null, images: ["data:image/png;base64,YQ=="],
       questions: { action: { type: "choice", instructions: "Move toward target", criteria: { left: "left", right: "right" } } } };
     const inference = await app.request("/v1/systemone", { method: "POST",
@@ -5545,4 +5763,31 @@ test("game decision claims retain capability and forward inline images through t
   } finally {
     await app.request(`/v1/agent-connections/${connection.id}`, { method: "DELETE", headers: agentHeaders() });
   }
+});
+
+
+test("mesh library remains protected by Control credentials when discovery is anonymous", async () => {
+  const { app } = await makeApp(true, false, {}, { apiToken: agentApiToken, allowAnonymousAgentConnections: true });
+  expect((await app.request("/v1/3d/assets")).status).toBe(401);
+  expect((await app.request("/v1/3d/assets", { headers: { authorization: "Bearer larm_conn_v1.invalid" } })).status).toBe(401);
+  expect((await app.request("/v1/3d/assets", { headers: agentHeaders() })).status).toBe(503);
+});
+
+test("image imports require Control auth, reject Provider credentials, and never acquire a runtime", async () => {
+  const key = "9bcfdd0f-d2ee-4551-8080-761c04e634cc";
+  const receipt = { requestId: key, status: "pending", createdAt: "2026-10-18T00:00:00.000Z", expiresAt: "2026-10-25T00:00:00.000Z", statusUrl: `/v1/image-imports/${key}` };
+  let calls = 0;
+  const manager = { ready: true, import: async () => { calls++; return { status: 202, receipt }; }, receipt: async () => receipt } as unknown as import("./image-import-manager").ImageImportManager;
+  const { app, log } = await makeApp(true, false, {}, { apiToken: "control", imageImportManager: manager });
+  const upload = (token?: string) => {
+    const body = new FormData(); body.append("file", new Blob(["pixels"], { type: "image/webp" }), "private.webp");
+    return app.request("/v1/image-artifacts/imports", { method: "POST", headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), "idempotency-key": key }, body });
+  };
+  expect((await upload()).status).toBe(401); expect((await upload("larm_conn_v1.fake")).status).toBe(401);
+  expect((await upload("control")).status).toBe(202); expect(calls).toBe(1);
+  expect((await app.request(receipt.statusUrl)).status).toBe(401);
+  expect((await app.request(receipt.statusUrl, { headers: { authorization: "Bearer control" } })).status).toBe(200);
+  expect(log.ensure).toHaveLength(0);
+  const missingAuthConfig = (await makeApp(true, false, {}, { imageImportManager: manager })).app;
+  expect((await missingAuthConfig.request(receipt.statusUrl)).status).toBe(503);
 });

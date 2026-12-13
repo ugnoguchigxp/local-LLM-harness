@@ -6,6 +6,8 @@ import {
   type RuntimeDefinition,
 } from "@larm/core";
 import { LifecycleError, type RuntimeBackend } from "@larm/backends";
+import { withAbort } from "./http-body";
+import { ProviderRequestAdmissionError } from "./provider-request-admission";
 
 type RefKind = "allocation" | "request" | "mutation";
 
@@ -17,6 +19,7 @@ type ManagedInstance = {
   idleDeadline?: string;
   idleTimer?: ReturnType<typeof setTimeout>;
   stopWhenIdle?: boolean;
+  stopFailures?: number;
 };
 
 type EnsureFlight = {
@@ -37,6 +40,7 @@ export type ProviderInstanceInspection = {
 
 export class ProviderInstanceManager {
   private readonly stopping = new Map<string, Promise<boolean>>();
+  private closed = false;
   private retainedRuntimes = new Set<string>();
   private readonly profileManagedRuntimes = new Set<string>();
 
@@ -80,6 +84,7 @@ export class ProviderInstanceManager {
   }
   private readonly byRevision = new Map<string, ManagedInstance>();
   private readonly byId = new Map<string, ManagedInstance>();
+  private readonly managedRuntimeIds = new Set<string>();
   private readonly ensures = new Map<string, EnsureFlight>();
 
   constructor(
@@ -87,12 +92,36 @@ export class ProviderInstanceManager {
     private readonly options: {
       now?: () => number;
       idleTtlMs?: number;
+      withStartup?: <T>(runtime: RuntimeDefinition, signal: AbortSignal | undefined, work: () => Promise<T>) => Promise<T>;
       onEvent?: (name: string, labels: Record<string, string>) => void;
     } = {},
   ) {}
 
   hasRuntime(runtimeId: string): boolean {
     return [...this.byId.values()].some((record) => record.instance.runtimeId === runtimeId);
+  }
+
+  hasManagedRuntime(runtimeId: string): boolean {
+    // Retired runtimes must rebind even when an old probe still reports HOT.
+    return this.managedRuntimeIds.has(runtimeId);
+  }
+
+  isCurrentInstance(instanceId: string): boolean {
+    const record = this.byId.get(instanceId);
+    return Boolean(record && !record.stopFailures && !this.ensures.has(record.instance.revision) && this.isCurrent(record));
+  }
+
+  async reclaimIdle(runtimeId: string): Promise<boolean> {
+    const records = [...this.byId.values()].filter(record => record.runtime.id === runtimeId);
+    if (this.isRetained(runtimeId) || [...this.ensures.values()].some(f => f.runtimeId === runtimeId)) return false;
+    if (records.some(record => record.runtime.policy.class === "resident"
+      || managedWarmPolicy(record.runtime).minInstances > 0
+      || this.referenceCount(record) > 0 || record.warmRefs > 0)) return false;
+    for (const record of records) {
+      this.cancelIdle(record);
+      if (!await this.stopIfIdle(record.instance.id, record.instance.generation)) return false;
+    }
+    return true;
   }
 
   retainExisting(
@@ -102,6 +131,9 @@ export class ProviderInstanceManager {
   ): ProviderInstance | undefined {
     const record = [...this.byId.values()].find(
       (item) => item.instance.runtimeId === runtimeId
+        && !this.stopping.has(item.instance.id)
+        && !item.stopFailures
+        && !this.ensures.has(item.instance.revision)
         && ["STARTING", "HOT", "BUSY"].includes(item.instance.status)
         && (!providerRevision || item.instance.revision === providerRevision),
     );
@@ -122,117 +154,166 @@ export class ProviderInstanceManager {
     const revision = typeof runtimeRelease === "string" || runtimeRelease === undefined
       ? compileProviderRevision({ runtime, runtimeRelease })
       : compileProviderRevision({ runtime, release: runtimeRelease });
-    let record = this.byRevision.get(revision.revision);
-    if (record && this.backend.healthInstance && this.backend.ensureInstance) {
-      const observed = await this.backend.healthInstance(record.instance.id);
-      record.instance.status = observed.status;
-      if (!["STARTING", "HOT", "BUSY"].includes(observed.status)) {
-        record.instance = await this.backend.ensureInstance(revision, runtime, signal);
+    for (;;) {
+      signal?.throwIfAborted();
+      let record = this.byRevision.get(revision.revision);
+      const retirement = record && this.stopping.get(record.instance.id);
+      if (retirement) {
+        // A stop already sent to the backend cannot be undone by a healthy old
+        // listener. Wait for retirement, then resolve the revision again.
+        await (signal ? withAbort(retirement, signal) : retirement);
+        continue;
       }
-    }
-    if (record?.instance.status === "FAILED" && this.referenceCount(record) === 0 && record.warmRefs === 0) {
-      this.cancelIdle(record);
-      if (await this.stopIfIdle(record.instance.id, record.instance.generation)) {
+      let recovering: ManagedInstance | undefined;
+      if (record?.stopFailures) {
+        if (!await this.stopIfIdle(record.instance.id, record.instance.generation)) {
+          throw new LifecycleError("revision_conflict", `runtime ${runtime.id} has an unconfirmed stop`);
+        }
+        continue;
+      }
+      if (record && this.ensures.has(revision.revision)) {
         record = undefined;
+      } else if (record && this.backend.healthInstance && this.backend.ensureInstance) {
+        let observed;
+        try {
+          const health = this.backend.healthInstance(record.instance.id);
+          observed = await (signal ? withAbort(health, signal) : health);
+        } catch (error) {
+          if (!this.isCurrent(record)) continue;
+          throw error;
+        }
+        if (!this.isCurrent(record)) continue;
+        if (this.ensures.has(revision.revision)) continue;
+        signal?.throwIfAborted();
+        if (observed.service === "Stopped" && observed.status === "COLD") {
+          recovering = record;
+          record = undefined;
+        } else if (!["STARTING", "HOT", "BUSY"].includes(observed.status)) {
+          throw new LifecycleError("start_failed", `cannot confirm a healthy or stopped instance for runtime ${runtime.id}`);
+        } else {
+          record.instance.status = observed.status;
+        }
       }
-    }
-    if (record && !["STARTING", "HOT", "BUSY"].includes(record.instance.status)) {
-      throw new LifecycleError(
-        "revision_conflict",
-        `runtime ${runtime.id} revision ${revision.revision.slice(0, 12)} is ${record.instance.status}`,
-      );
-    }
-    if (!record) {
-      const conflictingFlight = [...this.ensures.values()].find(
-        (item) => item.runtimeId === runtime.id && item.revision !== revision.revision,
-      );
-      if (conflictingFlight) {
+      if (record?.instance.status === "FAILED" && this.referenceCount(record) === 0 && record.warmRefs === 0) {
+        this.cancelIdle(record);
+        if (await this.stopIfIdle(record.instance.id, record.instance.generation)) {
+          record = undefined;
+        }
+      }
+      if (record && !["STARTING", "HOT", "BUSY"].includes(record.instance.status)) {
         throw new LifecycleError(
           "revision_conflict",
-          `runtime ${runtime.id} is starting a different revision`,
+          `runtime ${runtime.id} revision ${revision.revision.slice(0, 12)} is ${record.instance.status}`,
         );
       }
-      const conflicting = [...this.byId.values()].find(
-        (item) => item.instance.runtimeId === runtime.id
-          && item.instance.revision !== revision.revision,
-      );
-      if (conflicting) {
-        if (this.referenceCount(conflicting) > 0 || conflicting.warmRefs > 0) {
+      if (!record) {
+        const conflictingFlight = [...this.ensures.values()].find(
+          (item) => item.runtimeId === runtime.id && item.revision !== revision.revision,
+        );
+        if (conflictingFlight) {
           throw new LifecycleError(
             "revision_conflict",
-            `runtime ${runtime.id} still has references to revision ${conflicting.instance.revision.slice(0, 12)}`,
+            `runtime ${runtime.id} is starting a different revision`,
           );
         }
-        this.cancelIdle(conflicting);
-        if (!await this.stopIfIdle(conflicting.instance.id, conflicting.instance.generation)) {
-          throw new LifecycleError(
-            "revision_conflict",
-            `runtime ${runtime.id} could not retire its previous revision`,
-          );
-        }
-      }
-
-      let flight = this.ensures.get(revision.revision);
-      if (!flight) {
-        const controller = new AbortController();
-        let createdFlight!: EnsureFlight;
-        const promise = (async () => {
-          const instance = this.backend.ensureInstance
-            ? await this.backend.ensureInstance(revision, runtime, controller.signal)
-            : await this.ensureLegacy(revision.revision, runtime, controller.signal);
-          const created: ManagedInstance = {
-            instance,
-            runtime,
-            refs: { allocation: new Set(), request: new Set(), mutation: new Set() },
-            warmRefs: 0,
-          };
-          this.byRevision.set(revision.revision, created);
-          this.byId.set(instance.id, created);
-          this.emit("provider_instance_ensured", created);
-          if (createdFlight.waiters.size === 0) this.scheduleIfIdle(created);
-          return created;
-        })().finally(() => {
-          createdFlight.settled = true;
-          if (this.ensures.get(revision.revision) === createdFlight) {
-            this.ensures.delete(revision.revision);
+        const conflicting = [...this.byId.values()].find(
+          (item) => item.instance.runtimeId === runtime.id
+            && item.instance.revision !== revision.revision,
+        );
+        if (conflicting) {
+          if (this.referenceCount(conflicting) > 0 || conflicting.warmRefs > 0) {
+            throw new LifecycleError(
+              "revision_conflict",
+              `runtime ${runtime.id} still has references to revision ${conflicting.instance.revision.slice(0, 12)}`,
+            );
           }
-        });
-        createdFlight = {
-          runtimeId: runtime.id,
-          revision: revision.revision,
-          controller,
-          promise,
-          settled: false,
-          waiters: new Set(),
-        };
-        flight = createdFlight;
-        this.ensures.set(revision.revision, flight);
-      }
+          this.cancelIdle(conflicting);
+          if (!await this.stopIfIdle(conflicting.instance.id, conflicting.instance.generation)) {
+            throw new LifecycleError(
+              "revision_conflict",
+              `runtime ${runtime.id} could not retire its previous revision`,
+            );
+          }
+        }
 
-      const waiter = Symbol(allocationId);
-      flight.waiters.add(waiter);
-      let completed = false;
-      try {
-        record = await this.waitForFlight(flight, signal);
-        completed = true;
-      } finally {
-        flight.waiters.delete(waiter);
-        if (!flight.settled && flight.waiters.size === 0) {
-          flight.controller.abort(new Error("provider ensure has no remaining waiters"));
-        } else if (!completed && flight.waiters.size === 0) {
-          const orphan = this.byRevision.get(flight.revision);
-          if (orphan) this.scheduleIfIdle(orphan);
+        let flight = this.ensures.get(revision.revision);
+        if (!flight) {
+          if (recovering) this.cancelIdle(recovering);
+          const controller = new AbortController();
+          let createdFlight!: EnsureFlight;
+          const promise = (async () => {
+            const load = () => this.backend.ensureInstance
+              ? this.backend.ensureInstance(revision, runtime, controller.signal)
+              : this.ensureLegacy(revision.revision, runtime, controller.signal);
+            const instance = await (this.options.withStartup?.(runtime, controller.signal, load) ?? load());
+            const created: ManagedInstance = {
+              instance,
+              runtime,
+              refs: { allocation: new Set(), request: new Set(), mutation: new Set() },
+              warmRefs: 0,
+            };
+            if (recovering?.instance.id === instance.id) {
+              // The backend re-observed the original service alive before loading.
+              recovering.instance = instance;
+              return recovering;
+            }
+            if (recovering) {
+              this.byId.delete(recovering.instance.id);
+              created.warmRefs = recovering.warmRefs;
+            }
+            this.byRevision.set(revision.revision, created);
+            this.byId.set(instance.id, created);
+            this.managedRuntimeIds.add(runtime.id);
+            this.emit("provider_instance_ensured", created);
+            return created;
+          })().finally(() => {
+            createdFlight.settled = true;
+            if (this.ensures.get(revision.revision) === createdFlight) {
+              this.ensures.delete(revision.revision);
+            }
+            const current = this.byRevision.get(revision.revision);
+            if (current && createdFlight.waiters.size === 0) this.scheduleIfIdle(current);
+          });
+          createdFlight = {
+            runtimeId: runtime.id,
+            revision: revision.revision,
+            controller,
+            promise,
+            settled: false,
+            waiters: new Set(),
+          };
+          flight = createdFlight;
+          this.ensures.set(revision.revision, flight);
+        }
+
+        const waiter = Symbol(allocationId);
+        flight.waiters.add(waiter);
+        let completed = false;
+        try {
+          record = await this.waitForFlight(flight, signal);
+          completed = true;
+        } finally {
+          flight.waiters.delete(waiter);
+          if (!flight.settled && flight.waiters.size === 0) {
+            flight.controller.abort(new Error("provider ensure has no remaining waiters"));
+          } else if (!completed && flight.waiters.size === 0) {
+            const orphan = this.byRevision.get(flight.revision);
+            if (orphan) this.scheduleIfIdle(orphan);
+          }
         }
       }
+      if (!this.isCurrent(record)) continue;
+      signal?.throwIfAborted();
+      this.cancelIdle(record);
+      record.stopWhenIdle = false;
+      record.refs.allocation.add(allocationId);
+      return record.instance;
     }
-    this.cancelIdle(record);
-    record.stopWhenIdle = false;
-    record.refs.allocation.add(allocationId);
-    return record.instance;
   }
 
   retainRequest(instanceId: string, requestId: string): void {
     const record = this.required(instanceId);
+    if (this.stopping.has(instanceId) || record.instance.status === "STOPPING") throw new ProviderRequestAdmissionError("provider_draining");
     this.cancelIdle(record);
     record.refs.request.add(requestId);
   }
@@ -253,19 +334,22 @@ export class ProviderInstanceManager {
   }
 
   releaseRequest(instanceId: string, requestId: string): void {
-    const record = this.required(instanceId);
+    const record = this.byId.get(instanceId);
+    if (!record) return;
     record.refs.request.delete(requestId);
     this.scheduleIfIdle(record);
   }
 
   retainMutation(instanceId: string, mutationId: string): void {
     const record = this.required(instanceId);
+    if (this.stopping.has(instanceId) || record.instance.status === "STOPPING") throw new ProviderRequestAdmissionError("provider_draining");
     this.cancelIdle(record);
     record.refs.mutation.add(mutationId);
   }
 
   releaseMutation(instanceId: string, mutationId: string): void {
-    const record = this.required(instanceId);
+    const record = this.byId.get(instanceId);
+    if (!record) return;
     record.refs.mutation.delete(mutationId);
     this.scheduleIfIdle(record);
   }
@@ -292,6 +376,7 @@ export class ProviderInstanceManager {
   }
 
   close(): void {
+    this.closed = true;
     for (const record of this.byId.values()) this.cancelIdle(record);
   }
 
@@ -320,18 +405,23 @@ export class ProviderInstanceManager {
     return record;
   }
 
+  private isCurrent(record: ManagedInstance): boolean {
+    return this.byRevision.get(record.instance.revision) === record
+      && !this.stopping.has(record.instance.id);
+  }
+
   private referenceCount(record: ManagedInstance): number {
     return record.refs.allocation.size + record.refs.request.size + record.refs.mutation.size;
   }
 
   private scheduleIfIdle(record: ManagedInstance): void {
+    if (this.closed || this.ensures.has(record.instance.revision)) return;
     if (this.isRetained(record.runtime.id)) return;
     if (this.referenceCount(record) > 0 || record.warmRefs > 0) return;
     this.cancelIdle(record);
-    const configured = managedWarmPolicy(record.runtime).idleTtlSeconds * 1_000;
-    // The Preferred grace period must not override an elastic runtime lifetime.
-    const ttl = record.stopWhenIdle ? 0 : record.runtime.policy.class === "preferred"
-      ? this.options.idleTtlMs ?? configured : configured;
+    const configured = managedWarmPolicy(record.runtime, this.options.idleTtlMs).idleTtlSeconds * 1_000;
+    const ttl = record.stopFailures ? Math.min(30_000, 500 * 2 ** (record.stopFailures - 1))
+      : record.stopWhenIdle ? 0 : configured;
     const expectedGeneration = record.instance.generation;
     record.idleDeadline = new Date(this.now() + Math.max(0, ttl)).toISOString();
     const stop = () => void this.stopIfIdle(record.instance.id, expectedGeneration);
@@ -354,9 +444,8 @@ export class ProviderInstanceManager {
     if (!record) return true;
     if (this.isRetained(record.runtime.id)) return false;
     if (record.instance.generation !== expectedGeneration) return false;
-    record.idleTimer = undefined;
-    record.idleDeadline = undefined;
-    if (this.referenceCount(record) > 0 || record.warmRefs > 0) return false;
+    this.cancelIdle(record);
+    if (this.referenceCount(record) > 0 || record.warmRefs > 0 || this.ensures.has(record.instance.revision)) return false;
     record.instance.status = "STOPPING";
     try {
       await this.backend.drainInstance?.(instanceId);
@@ -377,6 +466,8 @@ export class ProviderInstanceManager {
       return true;
     } catch {
       record.instance.status = "FAILED";
+      record.stopFailures = Math.min(7, (record.stopFailures ?? 0) + 1);
+      this.scheduleIfIdle(record);
       this.emit("provider_instance_stop_failed", record);
       return false;
     }

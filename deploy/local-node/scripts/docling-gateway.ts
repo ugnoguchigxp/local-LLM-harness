@@ -65,6 +65,12 @@ export function startDoclingGateway(config: DoclingGatewayConfig, client: Client
       let path: string;
       try { path = decodeURIComponent(url.pathname); } catch { return json("invalid_path", 400); }
       if (path.startsWith("/internal/")) return json("not_found", 404);
+      // Retirement happens before activity accounting and ready(): even a
+      // legacy Wiki request must never acquire or extend a Docling lease.
+      if (/^\/api\/wiki(?:\/|$)/.test(path)) return Response.json({
+        error: { code: "wiki_api_retired" }, service: "LARM",
+        discoveryPath: "/v1/docling/capabilities", documentsPath: "/v1/docling/documents",
+      }, { status: 410, headers: { "cache-control": "no-store" } });
       if (url.pathname === "/health/live") return Response.json({ status: "ready", service: "docling-gateway" });
       if (closed) return json("shutting_down", 503);
       active++; lastUse = Date.now();

@@ -1,0 +1,27 @@
+[Unit]
+Description=LARM independent CPU Router System One provider
+After=local-fs.target
+
+[Service]
+Type=simple
+User=ugnoguchi
+Group=ugnoguchi
+WorkingDirectory=/srv/ai/apps/larm-current/apps/router-system-one
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=TOKENIZERS_PARALLELISM=false
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=ROUTER_THREADS=4
+Environment=ROUTER_MODEL_ROOT=/srv/ai/models/router-xsmall-v2-int8
+Environment=ROUTER_MANIFEST=/srv/ai/models/router-xsmall-v2-int8.manifest.json
+ExecStart=/srv/ai/apps/router-system-one/.venv/bin/uvicorn router_api:app --host 127.0.0.1 --port 8098 --workers 1 --no-access-log
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=60
+TimeoutStopSec=30
+NoNewPrivileges=true
+MemoryMax=2G
+PrivateDevices=true
+PrivateTmp=true
+ProtectHome=read-only
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

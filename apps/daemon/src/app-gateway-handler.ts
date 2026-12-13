@@ -1,3 +1,5 @@
+import { DECISION_MODEL } from "@larm/core";
+import { DecisionError, type DecisionManager } from "./decision-manager";
 import { requestObservation } from "./observability";
 import type { PersonalStateScope } from "@larm/core";
 import type { Context } from "hono";
@@ -20,14 +22,15 @@ import type { LlamaPromptRetention } from "@larm/backends";
 
 export function createGatewayHandler(input: {
   deps: AppDeps;
+  decisionManager?: DecisionManager;
   identity: DaemonIdentity;
   executionGate: ExecutionGate;
   modelBroker?: ModelBroker;
   agentConnections?: AgentConnectionController;
   promptRetention?: LlamaPromptRetention;
-  requestPrincipal: (context: Context) => string;
   agentFeature: (context: Context) => AgentConnectionController | Response;
   principal: () => string;
+  requestPrincipal: (context: Context) => string;
   contextFeature: (context: Context) => ContextController | Response;
   personalStateFeature: (
     context: Context,
@@ -81,15 +84,20 @@ export function createGatewayHandler(input: {
       chatResponseFormat,
       speechRequest,
       speechRequestBytes,
-      voicevoxOnlyParameter,
       embeddingRequest,
       embeddingRequestBytes,
+      visualPerceptionRequest,
+      visualPerceptionRequestBytes,
       imageVectorizationRequest,
       imageVectorizationRequestBytes,
       systemOneRequest,
       systemOneRequestBytes,
     } = prepared;
     if (speechRequest) observation?.attribute("larm.input_characters", Array.from(speechRequest.input).length);
+    if (systemOneRequest?.model === DECISION_MODEL && systemOneRequest.adapter) {
+      if (!input.decisionManager) throw new DecisionError("decision_not_configured", 503);
+      input.decisionManager.validateAdapter(systemOneRequest);
+    }
     const brokeredResponse = await handleModelBrokerGateway({
       context: c,
       route: options,
@@ -132,7 +140,7 @@ export function createGatewayHandler(input: {
       scoped,
       capabilityHeader: c.req.header("x-larm-capability"),
       contextViewId,
-      voicevoxOnlyParameter,
+      speechRequest,
       metrics: deps.metrics,
       onEvent: deps.onEvent,
     });
@@ -186,7 +194,7 @@ export function createGatewayHandler(input: {
       allocationId,
       capability: selected.binding.capability,
       protocol: options.protocol,
-      bodyMode: options.bodyMode,
+      bodyMode: options.speechSocket ? "stream" : options.bodyMode,
       scoped,
       connections: agentConnections,
       control: deps.control,
@@ -194,13 +202,15 @@ export function createGatewayHandler(input: {
     });
     providerEnd?.();
     if (!gatewayRequest.ok) {
-      if (gatewayRequest.code === "foreground_active") c.header("retry-after", "1");
+      if (gatewayRequest.code === "foreground_active" || gatewayRequest.code === "provider_draining") c.header("retry-after", "1");
       return c.json(errorBody(
         gatewayRequest.code,
         gatewayRequest.code === "foreground_active"
           ? "background work must wait for foreground requests to finish"
           : gatewayRequest.code === "foreground_preemption_failed"
           ? "background work has not released its execution resources"
+          : gatewayRequest.code === "provider_draining"
+          ? "provider is waiting for existing requests to finish before stopping"
           : "agent connection is no longer active",
       ), 409);
     }
@@ -208,8 +218,10 @@ export function createGatewayHandler(input: {
     try {
       return await proxyGateway({
         request: c.req.raw,
-        ...((imageVectorizationRequestBytes ?? systemOneRequestBytes ?? embeddingRequestBytes ?? chatRequestBytes ?? speechRequestBytes)
-          ? { requestBody: imageVectorizationRequestBytes ?? systemOneRequestBytes ?? embeddingRequestBytes ?? chatRequestBytes ?? speechRequestBytes }
+        ...((imageVectorizationRequestBytes ?? visualPerceptionRequestBytes ?? systemOneRequestBytes ?? embeddingRequestBytes ?? chatRequestBytes ?? speechRequestBytes)
+          ? { requestBody: (systemOneRequest?.model === DECISION_MODEL
+              ? new TextEncoder().encode(JSON.stringify({ ...systemOneRequest, adapter: undefined, questionSet: undefined }))
+              : systemOneRequestBytes) ?? imageVectorizationRequestBytes ?? visualPerceptionRequestBytes ?? embeddingRequestBytes ?? chatRequestBytes ?? speechRequestBytes }
           : {}),
         ...(contextViewId
           ? {
@@ -227,6 +239,7 @@ export function createGatewayHandler(input: {
           : {}),
         chatInputWindow: scoped?.provider.contextWindow ?? deps.agentConnectionCatalog?.profiles.flatMap(profile => profile.providers).find(provider => provider.route === selected.binding.route && provider.publicModel === (chatRequest as { model?: string } | undefined)?.model)?.contextWindow,
         countChatInputOnly: options.countChatInputOnly,
+        contextTokens: scoped?.provider.contextWindow?.maxTokens,
         allocationId,
         protocol: options.protocol,
         upstreamPath: options.upstreamPath,
@@ -237,14 +250,15 @@ export function createGatewayHandler(input: {
         bootEpoch: identity.bootEpoch,
         executionGate,
         fetchImpl: deps.gatewayFetch,
+        speechSocket: options.speechSocket,
         ...(runtime.promptRetention && input.promptRetention && !options.countChatInputOnly ? {
           prepareUpstreamHeaders: (binding, requestId, signal, metadata) => input.promptRetention!.headers({
-            cacheKey: metadata.promptCacheKey,
+            cacheKey: metadata.promptCacheKey, contextTokens: metadata.contextTokens,
             principal: scoped?.record.principal ?? input.requestPrincipal(c), connection: scoped?.record.id ?? `allocation:${allocationId}`,
             epoch: identity.bootEpoch,
-            instance: [binding.runtime, binding.endpoint, runtime, release, selected.binding.instanceId, selected.binding.instanceGeneration, selected.binding.providerRevision],
+            instance: [binding.runtime, binding.endpoint, runtime, release, selected.binding.instanceId, selected.binding.instanceGeneration, selected.binding.providerRevision, metadata.contextTokens],
             expiresAt: scoped ? Date.parse(scoped.record.expiresAt) : Date.parse(allocation.expiresAt),
-            now: (deps.now ?? Date.now)(), requestId, endpoint: binding.endpoint, policy: runtime.promptRetention!, signal,
+            now: (deps.now ?? Date.now)(), requestId, endpoint: binding.endpoint, policy: runtime.promptRetention!, contextPools: runtime.contextPools, signal,
             ...(!scoped ? { scopeSignal: deps.control.getAllocationSignal(allocationId) } : {}),
             runtimeId: binding.runtime, providerId: selected.binding.instanceId,
           }),
@@ -297,7 +311,12 @@ export function createGatewayHandler(input: {
           ? { validateEmbeddingResponse: { request: embeddingRequest, space: runtime.embedding } }
           : {}),
         ...(imageVectorizationRequest ? { validateImageVectorizationResponse: { request: imageVectorizationRequest } } : {}),
-        ...(systemOneRequest ? { validateSystemOneResponse: { request: systemOneRequest } } : {}),
+        ...(visualPerceptionRequest ? { validateVisualPerceptionResponse: { request: visualPerceptionRequest } } : {}),
+        ...(systemOneRequest ? { validateSystemOneResponse: {
+          request: systemOneRequest,
+          ...(systemOneRequest.model === DECISION_MODEL && input.decisionManager
+            ? { transform: (response: import("@larm/core").SystemOneResponse) => input.decisionManager!.apply(systemOneRequest, response) } : {}),
+        } } : {}),
         revalidate: () => {
           if (providerToken && agentConnections) {
             try {

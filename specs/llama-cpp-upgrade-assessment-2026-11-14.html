@@ -1,0 +1,689 @@
+<article lang="ja">
+  <h1>Ryzen AI MAX+ 395でのllama.cpp更新候補：2026-11-14調査</h1>
+  <p>
+    2026-11-14 JSTに、実機のエンジン・実効設定と、公式リリース・変更内容を読み取り確認した。
+    最初の調査と全起動定義の引数解析はモデル未読込みで実施し、その後、Ornith
+    Q5版の短いテキスト・画像入力を別プロセスで検証した。
+    ビルド、本番モデル切替、サービス再起動、配備、設定変更は実施していない。
+    Q5版の短い確認以外の推論互換性、長文・並列・LARM保持機能の受入、速度比較は未実施。
+  </p>
+  <section id="section-conclusion" aria-labelledby="conclusion">
+    <h2 id="conclusion">判定</h2>
+    <p>
+      <strong
+        >改善を期待できる変更はあるが、現在の主要構成をそのまま置き換えられる、受入確認済みの純粋なアップグレードは見つかっていない。</strong
+      >
+      公式の比較候補はv1.0.0のVulkan版。現在のOrnithと高速QwenはROCmFPX固有の量子化形式を含み、
+      さらに会話保持・入力token数算定などのLARM拡張があるため、公式バイナリへの一括交換は互換にならない。
+    </p>
+    <p>
+      優先度が高いのは、Qwen系のVulkan concat転置処理の改善と、checkpointをコピーせず共有する改善。
+      主系は既存の量子化・LARM拡張を保って変更を移植する候補として扱い、
+      通常GGUFを使うworker等はv1.0.0 Vulkanを別配置して比較する候補として扱う。
+      いずれも現在の重み、context上限、並列数、キャッシュ契約での受入確認が必要。
+    </p>
+  </section>
+  <section id="section-environment" aria-labelledby="environment">
+    <h2 id="environment">確認した実機と配備</h2>
+    <table>
+      <caption>
+        2026-11-14時点の読み取り確認
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">確認値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">CPU・GPU</th>
+          <td>
+            AMD Ryzen AI MAX+ 395、16 cores / 32 threads、Radeon 8060S、gfx1151 / Strix Halo。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">メモリ</th>
+          <td>128 GB構成、OSのMemTotalは約121 GiB。GPUと共有するUMA構成。</td>
+        </tr>
+        <tr>
+          <th scope="row">GPU実装</th>
+          <td>
+            主要LLMの起動引数はVulkan0。vulkaninfoはRADV STRIX_HALO、Mesa 26.0.8-1ubuntu0.3、Vulkan
+            device API 1.4.335。ROCm 10.0.0も存在するが、現在の主要LLMをHIP実行とは扱わない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">調査元source revision</th>
+          <td>
+            <code>80d1bbddc44d7369259f6c818668c84ac750c352</code
+            >。調査開始時点で動画関係の未コミット変更あり。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">配備release</th>
+          <td>
+            <code>7ddf90bc984835634f44e287e0b24b7f5b5a5e30</code
+            >。larm-currentの参照先とdaemonの/healthで確認。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">実効catalog revision</th>
+          <td>
+            <code>8c3f9226e700746351d8f5f68cd0075afbbe95deb06f94ea4b4a36e9c6b262db</code
+            >。/healthのconfigRevisionと/v1/agent-profilesのcatalogRevisionが一致。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">実効provider設定</th>
+          <td>
+            <code>/var/lib/larm/provider-config/llama-swap.yaml</code
+            >。source設定と配備releaseの設定を区別して確認した。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      既定Agent Profileは名前がlfm2.5でも、sourceと配備設定の解決は
+      <code>lfm2.5 → llm-lfm25 → ornith15-strix-conversation → llama-swap</code>。 確認時の常駐プロセスはOrnith
+      STRIX_LEANだった。これは設定から解決されるruntimeに対応し、
+      Profile名だけを根拠にモデルの不一致やdriftとは判定しない。
+      現在処理中の個別要求や、それを発行したconsumerは本調査では特定していない。
+    </p>
+  </section>
+  <section id="section-installed" aria-labelledby="installed">
+    <h2 id="installed">単一バージョンではなく複数エンジンを併用</h2>
+    <table>
+      <caption>
+        バイナリの--version、対応checkout、manifestの確認
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">用途・配置</th>
+          <th scope="col">現在の版・revision</th>
+          <th scope="col">更新時の扱い</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">主会話：larm-on-demand-kv-runtime-20261101-v1</th>
+          <td>
+            version 244、ROCmFPX <code>0fc9568e07ccc8553010864cb8db1957e629cbfa</code>、base
+            commitは2026-08-17。11月の独自改修を含む。
+          </td>
+          <td>量子化、保持、context pool、KVの必要時拡張・idle解放を維持する必要がある。</td>
+        </tr>
+        <tr>
+          <th scope="row">通常worker等：llama.cpp/build-vulkan/bin</th>
+          <td>
+            公式0.3.0-dev、build 10655、<code>cb300598d5f90189cb69d2702f4930aaf99d32a2</code>、2026-08-27。
+          </td>
+          <td>通常のQwen・Gemma等を扱う公式Vulkan系列。v1.0.0の比較候補。</td>
+        </tr>
+        <tr>
+          <th scope="row">高速Qwen：larm-qwen38-mtp-120141f-v3</th>
+          <td>
+            0.6.0-dev、build 12501、ROCmFPX
+            <code>120141f1f9da0a82bb109135c82cd173107fac25</code>、2026-10-17。保持・MTP境界修正あり。
+          </td>
+          <td>
+            2026-11-14確認時のROCmFPX/mainと同じbase
+            revision。mainの更新だけで得られる新しい版はなかった。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">LFM会話：larm-lfm-retention-d05706b-v1</th>
+          <td>0.7.0-dev、<code>d05706b4f32a545814856e98ca518292585443b9</code>。</td>
+          <td>
+            保持拡張あり。定義が存在しても、そのProfileが現在このruntimeへ解決されるとは限らない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">LFM3-VL：larm-lfm3-vl-19cce69-v1</th>
+          <td>
+            0.7.0-dev、build 11938、<code>19cce6919992fdffd92e0ac152caaf1e2b8f254e</code>、2026-10-27。
+          </td>
+          <td>
+            CPU実行、8K・1並列。画像を含む入力token数算定の拡張を維持する必要があり、Vulkanの高速化を直接の更新理由にはしない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      主会話プロセスの実行中exeのSHA-256は
+      <code>30f1731436a51a23552d9cb1b64e0a71dc4819ebade8675804be91c3195a9e65</code>で、配備manifestの値と一致。
+      旧いbaseの版表示だけから、現在のLARM改修を未反映とは判断しない。
+      各行はファイル・設定の確認であり、未起動runtimeの推論成功を示していない。
+    </p>
+  </section>
+  <section id="section-releases" aria-labelledby="releases">
+    <h2 id="releases">公式最新版と選択</h2>
+    <ul>
+      <li>
+        <a href="https://github.com/ggml-org/llama.cpp/releases/tag/v1.0.0">安定版v1.0.0</a
+        >：2026-11-13 19:20
+        JST公開。tagの実commitは<code>b1b770d90d94cad9e9ea5b993bdbc383a522fb28</code>。対応nightlyはb12359。release
+        APIのtarget_commitishをtagの実commitと取り違えない。
+      </li>
+      <li>
+        <a href="https://github.com/ggml-org/llama.cpp/releases/tag/b12375">nightly b12375</a
+        >：2026-11-14 13:14
+        JST公開、<code>9d25e0014c4b4b316873c01f4938c0e3c687287d</code>。pre-release。v1.0.0より16 commits先。
+      </li>
+      <li>
+        <a href="https://github.com/ROCmFPX/ROCmFPX">ROCmFPX/main</a
+        >：<code>120141f1f9da0a82bb109135c82cd173107fac25</code>のまま。公式llama.cppの11月の高速化が自動的に入る状態ではない。
+      </li>
+    </ul>
+    <p>
+      通常GGUFの更新比較は、まずv1.0.0 Vulkanを基準にする判断。
+      b12375にはVulkanの任意keepalive等があるが、現在の構成で安定版を飛び越す決め手は確認できなかった。
+      ソース更新・バイナリ取得・切替は実施していない。
+    </p>
+  </section>
+  <section id="section-candidates" aria-labelledby="candidates">
+    <h2 id="candidates">このPCで価値を期待できる変更</h2>
+    <table>
+      <caption>
+        上流の測定と、このPCでの適用可能性を区別する
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">候補</th>
+          <th scope="col">根拠</th>
+          <th scope="col">この構成での判定</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">
+            <a href="https://github.com/ggml-org/llama.cpp/pull/30591"
+              >#30591：Qwenのconcat転置用Vulkan shader</a
+            >
+          </th>
+          <td>
+            11月10日merge、v1.0.0に収録。上流の8060S測定でQwen3.6-35B Q4_K_Mの入力処理が1242.8 →
+            1643.7 token/s（+32.3%）、Qwen3.8-27B Q4_K_Mが236.1 →
+            275.6（+16.7%）。生成速度はそれぞれ+0.6%、−0.2%。
+          </td>
+          <td>
+            <strong>最有力のGPU改善候補。</strong>OrnithのGGUF
+            architectureもqwen35moe。ただし上流はpp2048・ubatch 2048、主会話はubatch
+            512、高速Qwenは256で量子化も異なる。上流の比率を現在のOrnithや本機の改善率として約束しない。shader・登録処理等の移植または新エンジン比較が必要。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">
+            <a href="https://github.com/ggml-org/llama.cpp/pull/30137"
+              >#30137：checkpointの参照共有</a
+            >
+          </th>
+          <td>
+            11月5日merge、v1.0.0に収録。checkpointのdeep
+            copyを参照共有にする。別機の上流試験では、checkpointが8〜9個ある要求の最初の表示tokenが1345.8
+            → 532.2 ms、peak RSSが4209.6 → 3197.8 MiB。
+          </td>
+          <td>
+            <strong>長い会話とキャッシュ保持で有力。</strong>主会話は8 checkpointsとRAM
+            cacheを利用しており適用動機がある。測定元はIntel/SYCLで、本機の値ではない。独自保持のclone・解放・TTL・予算計上との整合を確認して移植する必要がある。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">
+            <a href="https://github.com/ggml-org/llama.cpp/pull/30280"
+              >#30280：RDNA3/4のSplit-K最適化</a
+            >
+          </th>
+          <td>
+            11月5日merge、v1.0.0に収録。特定の行列サイズでGPUの空きを減らす、5行追加の変更。RX 7900
+            XTXや9070 XTの入力処理で改善例あり。一部は横ばい・微減。
+          </td>
+          <td>
+            小さい移植候補。既存主系のSplit-K関数には、この追加のRDNA条件がない。8060Sでの効果は未確認。適用条件に入る行列サイズで比較する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">
+            <a href="https://github.com/ggml-org/llama.cpp/pull/30541"
+              >#30541：量子化KVのdevice stateコピー修正</a
+            >
+          </th>
+          <td>
+            q4_0/q8_0等でblock数と要素数を取り違えて一部しかコピーしない問題の修正。v1.0.0に収録。
+          </td>
+          <td>
+            速度より正しさの候補。現在のq4_0
+            KVと独自resize実装に、修正対象の経路が存在するかを追加確認してから採用を判断する。現在の本番で当該不具合が発生しているとは断定しない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      #30591の数値は上流による同じ量子化を使った変更前後の測定。
+      8月の本機エンジンからv1.0.0へ更新した場合の全体差分の測定ではない。
+      入力処理の高速化を、生成速度や要求全体の同率の高速化とも扱わない。
+    </p>
+  </section>
+  <section id="section-compatibility" aria-labelledby="compatibility">
+    <h2 id="compatibility">単純な公式版交換が成立しない根拠</h2>
+    <ol>
+      <li>
+        実GGUFのheaderとtensor一覧だけを読み、主会話のOrnith STRIX_LEANにはtype 100が52
+        tensors、type 101が389 tensors、 高速Qwenにはtype 101が505
+        tensorsあることを確認した。ROCmFPXではそれぞれROCmFP4とROCmFP4_FAST。
+        <a href="https://github.com/ggml-org/llama.cpp/blob/v1.0.0/ggml/include/ggml.h"
+          >公式v1.0.0の型定義</a
+        >はGGML_TYPE_COUNT=44で、これらを含まない。
+        公式のMXFP4/NVFP4対応は同形式の対応ではなく、既存重みのままの交換は成立しない。
+      </li>
+      <li>
+        公式v1.0.0の/tokenizeはcontent入力からtokensを返す実装。 LARMが追加したmessages・画像・chat
+        templateを使う<code>llama-chat-token-count.v1</code>応答とは異なる。
+        同じURLがあっても入力容量の事前算定契約を代替できない。
+      </li>
+      <li>
+        LARMの保持policy、context pool選択、必要時KV resize、補助KVのidle解放は独自拡張。
+        公式のcheckpoint最適化だけで同じ機能になるわけではない。 v1.0.0ではdeprecated C
+        API削除等もあり、既存patchの再適用とビルド互換性を確認する必要がある。
+      </li>
+      <li>
+        ROCmFPX/mainは高速Qwenが既に使うbaseと同じで、新しい安定リリースも確認できなかった。
+        旧い主会話baseからmainへの更新も、LARM拡張を移植した上での候補であって、完成済みの上位互換バイナリではない。
+      </li>
+    </ol>
+  </section>
+  <section id="section-model-compatibility" aria-labelledby="model-compatibility">
+    <h2 id="model-compatibility">追加確認：そのまま交換すると動かなくなるモデル</h2>
+    <p>
+      <strong>公式v1.0.0への全エンジン一括交換は不可。</strong>
+      llama-swapの全20起動定義について、現在の引数のままでは13件が解析を通過し、7件が解析段階で失敗した。
+      別枠のllama-server.serviceも引数解析で失敗した。
+      起動引数を直しても、ROCmFPX重みとLARM専用契約の非互換は残る。
+    </p>
+    <p>
+      使用したのは公式v1.0.0から案内されるb12359のUbuntu x64 Vulkan配布物。
+      --versionは1.0.0-dev、build 12359、commit b1b770d90。
+      archiveのSHA-256は<code>19b60f00395a3f4954e46a5037695bc1d843404fc9d3124f82a612ecd8fbe9f0</code>で、GitHub release
+      APIのdigestと一致した。
+      /tmp配下に展開し、既存バイナリは変更していない。実モデルのパスを存在しない検査用パスに置き換え、
+      --helpを末尾に追加して引数解析だけを行った。正常例はhelpを表示してexit 0、失敗例はinvalid
+      argumentでexit 1。 モデル読込み・サーバー待受・推論は行っていない。
+    </p>
+    <table>
+      <caption>
+        実効llama-swap設定の全20定義と、追加のsystemd・画像説明用途
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">モデル・起動定義</th>
+          <th scope="col">現行引数の解析</th>
+          <th scope="col">交換した場合の判定</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">lfm3-vl-2b：LFM3-VL-2B</th>
+          <td>通過</td>
+          <td>
+            重み形式は対応。ただし専用/tokenize応答がなくなり、LARMの入力確認で503になるため、そのまま利用不可。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">qwen-agent：Qwen3.8-27B UD-Q4_K_XL</th>
+          <td>通過</td>
+          <td>主重み・MTP sidecarのarchitectureと量子化型は対応。MTPを含む推論は未確認。</td>
+        </tr>
+        <tr>
+          <th scope="row">qwen-agent-efficientthink：EfficientThink Q3</th>
+          <td>通過</td>
+          <td>主重み・MTP sidecarのarchitectureと量子化型は対応。MTPを含む推論は未確認。</td>
+        </tr>
+        <tr>
+          <th scope="row">qwen-fast：Qwen3.8-27B Q4_0</th>
+          <td>通過</td>
+          <td>主重み・MTP sidecarのarchitectureと量子化型は対応。MTPを含む推論は未確認。</td>
+        </tr>
+        <tr>
+          <th scope="row">qwen-contextstill-64k：Qwen3.8-27B Q4_0</th>
+          <td>通過</td>
+          <td>同上。64K側も別定義として解析した。</td>
+        </tr>
+        <tr>
+          <th scope="row">qwen35-decision：Qwen3.5-2B Q4_K_M</th>
+          <td>通過</td>
+          <td>architectureと量子化型に非互換は見つからず。分類用JSON出力を含む推論は未確認。</td>
+        </tr>
+        <tr>
+          <th scope="row">lfm25-backchannel-jp：LFM2.5-1.2B-JP</th>
+          <td>通過</td>
+          <td>architectureと量子化型に非互換は見つからず。schema付き出力は未確認。</td>
+        </tr>
+        <tr>
+          <th scope="row">gemma3-backchannel：Gemma 3 1B</th>
+          <td>通過</td>
+          <td>architectureと量子化型に非互換は見つからず。推論は未確認。</td>
+        </tr>
+        <tr>
+          <th scope="row">gemma4-conversation：Gemma 4 E4B</th>
+          <td>通過</td>
+          <td>architectureと量子化型に非互換は見つからず。長文・推論は未確認。</td>
+        </tr>
+        <tr>
+          <th scope="row">gemma4-26b-conversation：Gemma 4 26B-A4B</th>
+          <td>通過</td>
+          <td>architectureと量子化型に非互換は見つからず。4並列・長文・推論は未確認。</td>
+        </tr>
+        <tr>
+          <th scope="row">ornith15-strix-conversation：Ornith STRIX_LEAN</th>
+          <td>失敗：--no-mmap。置換後は-cpentも失敗</td>
+          <td>type 100/101非対応。専用token算定・保持・context pool・KV拡張もないため利用不可。</td>
+        </tr>
+        <tr>
+          <th scope="row">ornith15-conversation：Ornith Q5_K_M</th>
+          <td>失敗：--no-mmap</td>
+          <td>
+            通常Q5重みとBF16 projectorを使う別プロセスで4K・1並列のテキストと画像入力が成功。
+            この定義の本来の長文設定とLARM経由の動作は未確認。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">qwen36-35b：Qwen3.6-35B-A3B</th>
+          <td>通過</td>
+          <td>architectureと量子化型に非互換は見つからず。推論は未確認。</td>
+        </tr>
+        <tr>
+          <th scope="row">ornith15-35b：Ornith Q5_K_M</th>
+          <td>失敗：--no-mmap</td>
+          <td>
+            同じ通常Q5重みで4K・1並列のテキストと画像入力が成功。本来の長文設定とLARM経由は未確認。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">ornith15-35b-speed：Ornith ROCmFP4</th>
+          <td>失敗：--no-mmap</td>
+          <td>type 100/101非対応。引数を直しても現重みを読めない。</td>
+        </tr>
+        <tr>
+          <th scope="row">ornith-contextstill：Ornith ROCmFP4</th>
+          <td>失敗：--no-mmap</td>
+          <td>同じ非対応重み。4並列定義としても交換不可。</td>
+        </tr>
+        <tr>
+          <th scope="row">ornith15-35b-agent：Ornith ROCmFP4</th>
+          <td>失敗：--no-mmap</td>
+          <td>同じ非対応重み。agent用64K定義としても交換不可。</td>
+        </tr>
+        <tr>
+          <th scope="row">lfm25-conversation：LFM2.5-24B-A2B</th>
+          <td>通過</td>
+          <td>
+            通常Q4_0型でarchitectureも対応。ただし専用保持機能がないためLARMは利用を拒否する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">lfm3-conversation：LFM3-1.7B</th>
+          <td>通過</td>
+          <td>
+            通常Q4_0型でarchitectureも対応。ただし専用保持機能がないためLARMは利用を拒否する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">qwen38-rocmfp4-fast-conversation：高速Qwen</th>
+          <td>失敗：--no-spec-mtp-strict-qwen</td>
+          <td>type 101非対応。専用保持もなく、そのまま交換不可。</td>
+        </tr>
+        <tr>
+          <th scope="row">別枠：ornith-general / llama-server.service</th>
+          <td>失敗：--no-mmap</td>
+          <td>
+            Ornith
+            ROCmFP4の同じ非対応重みを使う。unitが存在することを現在の利用や推論成功とは扱わない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">別枠：visual-perception / LFM3-VL画像説明</th>
+          <td>同じCPUエンジンと対応形式を使用</td>
+          <td>
+            配備済みserver.pyが専用token算定応答を必須とする。stock版ではexecution_metadata_invalidとなり、画像説明を処理できない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      起動引数の比較では<a href="https://github.com/ggml-org/llama.cpp/blob/v1.0.0/common/arg.cpp"
+        >公式の引数定義</a
+      >も照合した。 --no-mmapは--load-mode
+      none、-cpentは--checkpoint-min-stepへ置換すると当該解析エラーは解消する。
+      --no-spec-mtp-strict-qwenは公式版にない下流固有指定であり、検査で取り除いて解析が通ってもMTPの意味的互換を保証しない。
+      検査上の引数置換は一時的な検査用argvのみで、本番設定には反映していない。
+    </p>
+    <p>
+      全20個の一意なGGUFファイル（主モデル16、MTP sidecar 2、projector
+      2）が存在し、headerとtensor一覧を読み取れた。
+      主モデルのarchitectureはqwen35、qwen35moe、gemma3、gemma4、lfm2、lfm2moe、lfm3で、
+      <a href="https://github.com/ggml-org/llama.cpp/blob/v1.0.0/src/llama-arch.cpp">v1.0.0の登録</a
+      >にすべて残っている。
+      architecture削除による非対応は見つからず、量子化型の非対応は3つの一意なROCmFPX主GGUFに限定された。
+      これは全tensor形状やprojector固有のロード条件、実データの正しさを検証した結果ではない。
+    </p>
+    <p>
+      LARM側の拒否動作は実通信なしの模擬応答でも確認した。stock /tokenize相当の{"tokens":[]}を渡すと
+      chat_token_count_unavailable / HTTP
+      503、専用propsのない応答を保持adapterに渡すとprompt_retention_capability_mismatch。
+      したがって保持が単に無効になるだけでなく、LFM会話等の要求自体が止まる。
+      入力算定・保持・gatewayの既存テスト31件も成功した。これらは契約の検証であって実モデル推論の合格ではない。
+    </p>
+    <p>
+      Profileの表示名と実モデルは分けて扱う。既定lfm2.5とcontextstill-backgroundは現在Ornith STRIX
+      runtimeへ解決され、
+      上表のLFM2.5専用runtimeの判定をそのまま適用しない。lfm3.1.7bはLFM3の保持拡張が必要。
+      Profileから現在参照されない起動定義も表には含めたが、それを稼働中または現在の公開選択肢とは扱わない。
+    </p>
+    <p>
+      追加確認終了時の/healthでは配備releaseが<code>49b6de4840338dac102a14bf53d7db474679e1c0</code>となっていた。
+      catalog revisionは引き続き<code>8c3f9226e700746351d8f5f68cd0075afbbe95deb06f94ea4b4a36e9c6b262db</code>。
+      最新配備のruntime・route・Agent
+      Profileと実効llama-swap設定を調査用snapshotと再照合し、変更がないことを確認した。
+      この調査では配備操作を実施していない。
+    </p>
+    <p>
+      Granite ASRは専用transcribe.cppとlibtranscribe.soを利用し、Whisperはwhisper.cpp、
+      Ruri・Router・EmbeddingはONNX系、d1や他の音声モデルは別の実行環境を使用する。
+      今回確認したllama-server実行ファイルだけの更新では、これらの別環境を更新対象に含めない。
+      既存エンジンと依存ライブラリを残し、通常GGUF系だけを別配置で比較する方式なら、非互換モデルの既存実行経路を維持できる。
+    </p>
+  </section>
+  <section id="section-q5-smoke" aria-labelledby="q5-smoke">
+    <h2 id="q5-smoke">追加実機確認：Ornith 1.5 35B Q5とQwenの用途の区別</h2>
+    <p>
+      <strong
+        >通常形式のOrnith-1.5-35B-Q5_K_M.ggufは、このPCの公式v1.0.0
+        Vulkanで短いテキスト・画像入力に成功した。</strong
+      >
+      STRIX_LEANと同じOrnith 1.5 35B系列の別の量子化版で、ROCmFPX独自形式ではない。 既存Ornith
+      STRIXを維持して別portで検証し、検証プロセスは完了後に停止した。本番Profileへの採用は行っていない。
+    </p>
+    <table>
+      <caption>
+        2026-11-14 16:57 JSTの隔離試験
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">結果・条件</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">エンジン・重み</th>
+          <td>
+            公式b12359、v1.0.0-dev、commit
+            b1b770d90。保存済みOrnith-1.5-35B-Q5_K_M.ggufとmmproj-Ornith-1.5-35B-BF16.ggufを使用。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">設定</th>
+          <td>
+            Vulkan0、全層GPU、load-mode none、context 4096、1並列、q8_0 KV、batch/ubatch
+            512、image-max-tokens 256、reasoning off、MTPなし。LARM独自拡張なし。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">テキスト</th>
+          <td>
+            「1+1はいくつですか。数字だけで答えてください。」に「2」、finish_reason
+            stop。入力26・出力2 tokens。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">画像</th>
+          <td>
+            128×128の赤一色PNGについて色を質問し、「赤」、finish_reason stop。入力42・出力2 tokens。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">資源・終了</th>
+          <td>
+            起動約12.08秒、試験全体約13.13秒。監視したMemAvailableの最小は約62.25
+            GiB。検証プロセスはexit 0で停止。本番のPID 2474692と実行ファイルは維持。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">配備識別</th>
+          <td>
+            前後ともrelease <code>49b6de4840338dac102a14bf53d7db474679e1c0</code>、catalog
+            <code>8c3f9226e700746351d8f5f68cd0075afbbe95deb06f94ea4b4a36e9c6b262db</code>、同じbootEpoch、health ok。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      開始前のLARM activeWorkloadsは0、既存3 slotsも非処理中だった。
+      本番処理が始まるかMemAvailableが32 GiB未満になれば中止する監視条件を設けた。
+      バイナリSHA-256は<code>cf07a7d6b6d2c61064105cc0a81360cb5830aacd3d1a949b80eaea3a96fa409f</code>。
+      証跡は<code>/srv/ai/evidence/llama-v1-ornith-q5-20261114/</code>のresults.json、text.json、image.json、server.logに保存した。
+    </p>
+    <p>
+      Q5重みは約23.61 GiB、現行STRIX_LEANは約17.74 GiBで、重みファイルだけで約5.87 GiB増える。
+      この試験は短い2-token応答の基本確認で、速度比較、長文容量、並列処理、LARMの会話保持を検証していない。
+      単色画像の成功をOCRや複雑な画像理解の評価として扱わない。
+      画像処理時にfind_slotのnon-consecutive token
+      position警告も記録されたが、要求は正常完了して正答した。詳細画像と長い会話での影響は未評価。
+    </p>
+    <table>
+      <caption>
+        「高速Qwen」という略称で混同しないモデル
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">識別</th>
+          <th scope="col">用途とエンジン</th>
+          <th scope="col">今回の更新との関係</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Qwen3.8-27B-ROCmFP4-FAST</th>
+          <td>会話・推論・coding用LLM。llama.cpp / ROCmFPX。</td>
+          <td>
+            前段で「高速Qwen」と呼んだ対象。独自量子化が公式版に非対応。現在のAgent
+            Profileからはこのruntimeを参照していない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">qwen-fast / Qwen3.8-27B Q4_0</th>
+          <td>worker・ContextStill用の別LLM定義。通常形式のGGUF。</td>
+          <td>ROCmFP4-FASTとは別。引数解析と型の確認は通過したが、v1.0.0での推論は未実施。</td>
+        </tr>
+        <tr>
+          <th scope="row">Qwen-Image-2.1-Turbo</th>
+          <td>画像生成。専用stable-diffusion.cpp / sd-server。</td>
+          <td>llama-server更新対象ではない。Qwen3-VL encoderも専用エンジンの構成部品。</td>
+        </tr>
+        <tr>
+          <th scope="row">Qwen3-TTS-12Hz-0.6B-CustomVoice</th>
+          <td>音声合成。qwen3-tts-expressiveとして専用Python環境を使用。</td>
+          <td>llama-server更新対象ではない。</td>
+        </tr>
+        <tr>
+          <th scope="row">Qwen3-ASR-1.7B</th>
+          <td>音声認識。qwen-asr.serviceの専用Python環境。</td>
+          <td>llama-server更新対象ではない。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      用途の区別は現行設定の読み取りによる整理で、画像・音声モデルを今回起動・再配備したという意味ではない。
+      画像用はimage-models.json、音声用は各systemd unitと専用adapterで確認した。
+    </p>
+  </section>
+  <section id="section-not-counted" aria-labelledby="not-counted">
+    <h2 id="not-counted">現在のままの改善として数えない項目</h2>
+    <ul>
+      <li>
+        <a href="https://github.com/ggml-org/llama.cpp/pull/31957">iGPUのmmap/lazy-mode修正</a
+        >には8060Sでの改善例があるが、現在の主会話はno-mmap、LFM定義はload-mode
+        none。高速Qwenも明示mmapを指定していない。明示mmap条件の改善率を加算しない。
+      </li>
+      <li>
+        <a href="https://github.com/ggml-org/llama.cpp/pull/31587"
+          >AMD proprietary driverのlarge tile再有効化</a
+        >は、このPCのRADVが対象ではない。Windows Adrenalinの結果を流用しない。
+      </li>
+      <li>
+        <a href="https://github.com/ggml-org/llama.cpp/pull/31526">coopmat2のKV最適化</a
+        >やCUDA/Metalの高速化は、現在の8060S・RADVの改善としてそのまま数えない。
+      </li>
+      <li>
+        <a href="https://github.com/ggml-org/llama.cpp/pull/31660">MTP conv snapshot改善</a
+        >の上流測定ではQwen3.8-27Bの速度は横ばい。GLMの+7〜11%をQwenや、MTPを無効にした主会話へ転用しない。
+      </li>
+      <li>
+        FP8 KVは量子化・精度・対応backendを変える選択肢。現在のq4_0
+        KVより省メモリとは限らず、同一条件の更新として採用しない。
+      </li>
+      <li>
+        <a href="https://github.com/ggml-org/llama.cpp/pull/29267">nightlyのVulkan keepalive</a
+        >は既定無効で、Intel/Windowsのidle eviction調査が動機。このPCで必要性を確認していない。
+      </li>
+    </ul>
+    <p>
+      公開issueも検索した。
+      <a href="https://github.com/ggml-org/llama.cpp/issues/30688"
+        >#30688はVulkanとdraft-mtpの大幅な速度低下の未解決報告</a
+      >だが、 報告環境はメモリ上限近くのR9700で、現行8060Sに同じ問題がある証明ではない。
+      更新候補のMTP有効・無効とメモリ圧迫条件を個別比較すべき根拠として扱う。
+      issueが未解決であることも、v1.0.0でその症状を再現した証明ではない。
+    </p>
+  </section>
+  <section id="section-acceptance" aria-labelledby="acceptance">
+    <h2 id="acceptance">次に更新を判断するための比較条件</h2>
+    <ol>
+      <li>
+        既存実行ファイルを残し、別配置の候補を作る。主要系はROCmFPXと全LARM契約を維持して#30591を優先検討し、#30280と#30137は効果・移植範囲を分けて比較する。
+      </li>
+      <li>
+        同じ重み・量子化・chat
+        template・KV形式・batch/ubatch・context上限・並列数で、短い入力、長い入力、cache
+        hit、RAM復元、複数会話を比較する。current
+        processだけでなく、検証対象Profileから解決したruntimeを使う。
+      </li>
+      <li>
+        入力token数の一致、画像入力、会話の分離、保持キー、checkpoint復元、context
+        pool切替、補助KVの必要時確保とidle解放を検証する。高速QwenはMTP受入率・rollback・境界stateも比較する。
+      </li>
+      <li>
+        初回応答時間、入力処理速度、生成速度、peak RSS/GPU
+        memory、待機時の負荷を複数回測定する。改善とばらつきを分け、現在の長文容量や並列利用を削らないことを受入条件にする。
+      </li>
+    </ol>
+    <p>
+      以上は今後の検証条件であり、今回実施した試験ではない。
+      調査による公開能力、Profile選択、model/runtime対応、API、lifecycle policyの変更はなく、
+      canonical Pageの能力一覧を変更する対象はない。 関連する既存の保持契約は
+      <a href="./prompt-cache-retention-design-2026-10-23.html">会話キャッシュ保持設計</a>、
+      <a href="./qwen38-fast-input-cache-e2e-2026-10-29.html">高速Qwenの保持・MTP修正</a
+      >を参照する。
+    </p>
+  </section>
+</article>

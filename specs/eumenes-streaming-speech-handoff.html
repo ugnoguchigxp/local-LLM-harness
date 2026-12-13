@@ -1,0 +1,119 @@
+<article lang="ja">
+  <h1>Eumenesでみやびの音声を逐次再生するための実装依頼</h1>
+  <p>
+    2026年12月13日にLARMのリリース <code>17adecf751db7db90e96f87edc4c3745bb030569</code> と実効カタログ
+    <code>41278033a62da0c31fa49113c154a02fcd8a696ce271b2f986199aafdd018a09</code> を確認した。LARMの実合成結果は<a
+      href="./miyabi-tts-api.html#verification"
+      >みやびの音声合成API</a
+    >に記載した。 Eumenesは <code>main</code> の
+    <code>41e656674c12575438da14270f5d5c781cee7be8</code>
+    を参照した。以下はEumenes側への実装案で、同製品の稼働環境での動作は未確認。
+  </p>
+  <section id="prompt">
+    <h2>実装担当に渡すプロンプト</h2>
+    <p>
+      Eumenesの通常音声対話と、チャット回答の自動読み上げを、LARMの日本語TTS「みやび」に対応させてください。最優先は体感遅延です。回答の生成中に、読み上げが確定した最初の句から音声を受け取り、句全体の合成が終わる前にブラウザーで再生してください。ユーザーが割り込んだら、古い音声を即座に止めてください。
+    </p>
+    <h3>現状と変更範囲</h3>
+    <p>
+      LARM側は2026年12月13日に配備済みです。日本語の既定は一時的にみやび（miyabi-tts）、セカンダリはVOICEVOX（voicevox-core）です。この名称は動作確認の目安です。Eumenesにモデル名、Profile名、ホストやポートを固定しないでください。LARMの再配備やモデルの追加学習は不要です。
+    </p>
+    <p>
+      まずEumenesのAGENTS.md、docs/larm.md、spec/sdk-refactoring-2026-12-13/voice.md と
+      audio.md、現行の実装を確認してください。音声対話、通常回答の読み上げ、取消、再生完了の流れを追い、既存の設計で対応できる部分から進めてください。公開条件や配信契約の変更が必要な部分は設計案と影響範囲を先に示し、プロジェクトの合意手順に従って実装・検証してください。Live音声の別経路、英語音声、他の推論サービスの選択は維持してください。
+    </p>
+    <h3>接続と声の選択</h3>
+    <p>
+      保存済みのLARM設定、catalog、音声用Agent Connectionのclaimを再利用し、speech.tts
+      のProviderを使ってください。接続の更新・再取得に合わせて音声一覧とソケットを更新してください。内部Profile名の
+      tts-default、tts-miyabi、tts-voicevox は公開selectorに指定できません。
+    </p>
+    <p>
+      合成先はclaimの configuration.fields.baseURL と同じclaimの model を確認して組み立て、/v1
+      の重複を避けてください。REST合成とWebSocketの接続時には、backendから Authorization: Bearer
+      &lt;TTS用credential.token&gt;
+      をヘッダーで送ります。HTTPはWS、HTTPSはWSSに対応します。秘密値はブラウザー、URL、ログに出さず、既存の接続先検証を通してください。
+    </p>
+    <p>
+      GET /v1/audio/voices?model=&lt;取得したモデル名をURLエンコード&gt;
+      で声の一覧を取得します。みやびの女性声は lady（既定）、男性声は dandy です。どちらも24,000
+      Hz、モノラル、符号付き16ビット・リトルエンディアン、1.4倍速適用済みです。再生側の速度は1.0にしてください。
+    </p>
+    <p>
+      保存済みの旧話者IDやスタイル、話速、ピッチ、抑揚が現在の声で有効か照合してください。旧設定は保持し、互換性のない値を送らないでください。現在の声の選択がなければ
+      default_voice を使います。みやびでは speed、pitch_scale、intonation_scale、style
+      は省略できます。値が固定された調整項目は声一覧の capabilities に従って無効化してください。
+    </p>
+    <h3>会話中のWebSocket</h3>
+    <p>
+      EumenesのbackendからLARMの /v1/audio/speech/stream
+      に接続します。現行のclaimや声一覧にはWebSocket対応を保証するフラグがありません。モデル名からの推測は避け、現在の日本語音声接続でWebSocketを選べるようにし、start
+      に対する ready で利用可否を確認してください。従来のREST専用接続も使えるようにしてください。
+    </p>
+    <p>
+      以下はメッセージ例です。送信する model と voice
+      は取得した実値に置き換え、発話ごとに一意のidを付けてください。
+    </p>
+    <pre><code>送信  {"type":"start","id":"u1","model":"&lt;claimのmodel&gt;","voice":"&lt;選択したvoice.id&gt;","sample_rate":24000}
+受信  ready の id、model、voice、sample_rate=24000、channels=1、format=s16le、speed=1.4 を確認
+送信  {"type":"text","id":"u1","text":"お前の前にいるのは、"}
+受信  バイナリPCMが届いたら、この時点から順次再生
+送信  {"type":"text","id":"u1","text":"千年以上生きた魔法使いだ"}
+送信  {"type":"finish","id":"u1"}
+受信  残りのPCMと done。正常終了時は総バイト数が samples × 2 と一致することを確認</code></pre>
+    <p>
+      送受信は並行させ、次の文字を送るために音声到着を待たないでください。読み上げ用に確定した差分だけを順に送り、累積本文の再送、ツール出力や未確定文の読み上げを防いでください。句読点で合成が始まります。途中で読みを確定するときだけ
+      {"type":"flush","id":"u1"}
+      を使い、トークンごとのflushは避けてください。1発話は合計4,096文字以内で、次の句を待つ時間は30秒です。
+    </p>
+    <p>
+      同時合成はRESTとWebSocketで合計1件です。既存の合成順と権限を守り、読み方辞書、日英の区間分割、句ごとの採用・配信記録を維持してください。PCMには句番号が付きません。既存の句と発話の対応が必要なら、1確定区間を1発話にして同じソケットを再利用し、発話ごとに新しいidを使ってください。1フレームを1句として扱わないでください。
+    </p>
+    <h3>ブラウザーへの配信と割り込み</h3>
+    <p>
+      api/domains/larm/service/speech.ts の完成WAV取得、inference の speech-lane.ts、voice-dialogue
+      の speech-queue.ts、synthesis.ts、run-speech-session.ts と、Web側の
+      chunk-player.ts、play-clause.ts、audio/live-pcm.ts
+      を確認してください。ファイルが移動している場合は現行の対応箇所を追ってください。
+    </p>
+    <p>
+      backendが全音声を蓄積すると初動が遅れます。既存の認証済みAPIと画面所有権を使い、再生を許可した区間のPCMを届いた順にWebへ渡してください。最初の配信前と配信中に、権限、要求ID、世代、取消状態を確認します。既存のSSE、WAV、clientの互換性を守り、旧形式の音声と二重再生しないでください。
+    </p>
+    <p>
+      Web Audioで24
+      kHzのPCMを連続再生し、受信ごとの再生機器の初期化や無制限な先読みを避けます。字幕・口の動き・再生済み通知は実際の再生位置に同期します。done
+      は合成終了です。最後のサンプルを再生してから再生完了を通知してください。音を出すのは所有権のあるユーザーのWeb画面だけです。
+    </p>
+    <p>
+      割り込み、停止、回答の世代交代、画面切断では、再生中と予約済みの音を直ちに停止し、旧世代のキューを破棄してください。合成中なら
+      {"type":"cancel","id":"u1"} を送り、以後の旧PCMを捨てます。done、cancelled、error
+      のいずれかを受けるまで同じ接続で次のstartを送らず、終端を確認できない場合は接続を破棄します。古い音声を次の回答に混ぜないでください。接続が認証の期限を迎えたら既存の再claim手順で新しい資格情報を取得し、ソケットも張り直してください。
+    </p>
+    <h3>RESTとの使い分け</h3>
+    <p>
+      全文がある試聴や従来の読み上げは POST /v1/audio/speech を使用できます。基本の要求は下記です。
+    </p>
+    <pre><code>{"model":"&lt;claimのmodel&gt;","voice":"&lt;選択したvoice.id&gt;","input":"実際に飛ぶ前に様々な計算が必要で...","response_format":"wav"}</code></pre>
+    <p>
+      みやびのHTTP逐次出力は response_format を pcm に変更し、stream を true
+      にします。受信境界に余った1バイトは次に繰り越してください。VOICEVOXは明示選択された既存のREST経路を維持し、別モデルの資格情報を流用しないでください。HTTP
+      429、busy、切断、認証失効で別の声に自動変更したり、途中まで再生した文を先頭から再送したりしないでください。
+    </p>
+    <h3>受入条件と報告</h3>
+    <ul>
+      <li>
+        固定試験で、先頭のPCMを配信するまで後続の音声とdoneを保留し、それでも再生が始まることを確認してください。累積本文の重複、割り込み後の遅延PCM、再接続、二画面の重複、旧設定、日英混在、busyも試験してください。
+      </li>
+      <li>
+        実接続では両声の24
+        kHzと話速、最初の句だけで音声が届くこと、取消後に次の発話が正常に始まることを確認してください。RESTの既存経路も回帰確認してください。
+      </li>
+      <li>
+        対象domainのverifyと消音したブラウザーE2Eを実行し、読み上げ可能な文字の確定、LARM送信、最初のPCM受信、Web再生開始、割り込みから停止までの時間を分けて報告してください。本文、音声、秘密値を診断ログに残さないでください。
+      </li>
+      <li>
+        変更ファイル、設定方法、試験結果、切り戻し方法、未確認事項を報告してください。固定試験、LARM実接続、ブラウザー試験、実機器での3往復の結果を区別してください。
+      </li>
+    </ul>
+  </section>
+</article>

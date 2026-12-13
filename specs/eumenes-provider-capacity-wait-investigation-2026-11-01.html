@@ -1,0 +1,345 @@
+<article lang="ja">
+  <h1>EumenesのProvider準備待ちと接続保持枠の調査</h1>
+  <p>
+    2026年11月1日JST。容量契約の不一致はEumenes側で修正済みという利用者の報告を前提に、08:24–08:29のProvider準備待ちを本番journal、Connection、allocation、稼働Providerと照合した。主200000の明示要求、補助131072の省略時確保、200k×1・128k×2の生成枠を維持する。
+  </p>
+  <section id="conclusion">
+    <h2>結論</h2>
+    <p>
+      直接原因は<code>runtime_capacity</code>である。対象runtimeの<code>maxConcurrentAllocations=4</code>を既存の接続保持allocationが使い切っていた。メモリー不足、実際の生成3枠の混雑、モデルの起動失敗ではない。ただし、再レビューでLARM側の状態表示と正常取消の不具合を2件再現し、修正した。「LARM側に修正不要」という初回結論は撤回する。保持上限4件の妥当性も、現行実装どおりであることとは別に評価する必要がある。
+    </p>
+    <p>
+      08:29:11.484と08:29:11.487に旧接続2件がidleSeconds=300で自動解放され、その直後に待機allocationが昇格した。Eumenes再起動が直接復旧させたとの結論にはしない。再起動後の旧接続が、最後のProfile要求から300秒残ったことが復旧時刻を決めている。
+    </p>
+  </section>
+  <section id="larm-rereview">
+    <h2>LARM側の修正点を先に確認した結果</h2>
+    <p>
+      利用者の「まずはそれを確認して」という指示に従い、実装変更の前に既存fixtureへ期待値を追加して再現した。以下の2件は推測ではなく、修正前のコードで試験が失敗することを確認した不具合である。再現用patchと出力はrepository外の<code>/srv/ai/logs/larm-canary/provider-wait-rereview-20261101.icp4pm0p</code>へ保存し、一時的なassertionは試験後に取り除いた。この初回確認では本番を変更していない。その後の修正と本番受入は以下に記録する。
+    </p>
+    <table>
+      <caption>
+        LARM側で確認した問題と最小修正の方針
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">問題</th>
+          <th scope="col">再現と影響</th>
+          <th scope="col">修正と検証の要件</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">複数Providerの容量待ち表示</th>
+          <td>
+            agent-connection-readiness.test.tsの「full LLM KV allocation capacity does not block
+            audio allocation or revoke audio on LLM
+            timeout」で、LLMのallocationがruntime_capacity待ち、ASR/TTSがreadyでも、公開phaseはwaiting-capacityではなくprobingになる。controllerのpublic()が子接続を集約する際、元のphaseを一律probingへ上書きするためである。対象2件目と同じ構造であり、consumerは容量待ちを疎通確認中と誤認し得る。
+          </td>
+          <td>
+            子接続を含む集約で容量待ち・起動中・実際のprobeを区別し、既存phaseの意味を維持する。親LLM待ち・音声ready、親ready・子待ち、実際のprobe、期限到達を検証する。ASR/TTSの独立claimを維持する。詳細なruntime_capacity理由は現在公開Connectionに含まれず、必要な情報公開は別途契約として設計する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">正常取消の異常解放扱い</th>
+          <td>
+            agent-connection-controller-lifecycle.test.tsの「pending connection health reports its
+            providers as not ready and release cancels the
+            wait」で、正常release後のstatusはreleasedだが、errorにallocation_releasedと「owned
+            allocation was released
+            unexpectedly」が残る。release()がallocation解放をawaitしてからConnectionをterminalにするため、その間に待機処理が解放を異常検出する。対象1件目の保存済み応答にも同じエラーがある。
+          </td>
+          <td>
+            意図的な取消を、非同期cleanupが他処理へ観測される前にConnectionへ反映する。待機・probe・子接続の取消と競合を試験し、正常取消に異常解放エラーが付かないこと、実際の外部解放は引き続き検出できること、取消後にreadyへ戻らないことを確認する。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      別の設計上の見直し点は保持上限4件である。この値は2026年10月13日の設定から引き継がれ、2026年10月31日の生成3枠・context
+      pool導入時にも維持されている。実行枠はgateway側で別に制御されるため、生成が空いていても旧接続の300秒idle猶予で新接続を止める。今回の主1・補助2・追加確認や再起動の構成に4件が適切という資源上の根拠は、今回確認できていない。値の単純増加や無制限化を決めず、保持するmetadata・cacheの予算、待機数、公平性、旧接続と新需要の共存、生成キュー上限を評価して適正化する。これは再現済み2件とは区別した設計評価事項である。
+    </p>
+    <p>
+      この2件の修正だけで保持上限による待機そのものが解消するとは判断しない。Eumenesに一方的な変更を求める前に、LARMの表示・取消を修正し、保持制限の方針を明確にする。初回35件の成功は既存の保持制限と昇格動作の検証であり、今回追加した期待値や保持上限の妥当性まで検証していたわけではない。
+    </p>
+  </section>
+  <section id="larm-fix">
+    <h2>既存契約内の修正と回帰試験</h2>
+    <p>
+      複数Providerの公開phaseは、全体readyならready、進行中の接続がなければterminal、それ以外は親・子のphaseからwaiting-capacity、deploying、probingの順に選ぶ。容量待ちや起動待ちが残っているのに、接続全体を疎通確認中と表示しない。既存statusの集約規則、Provider別readinessと独立claim、公開schemaは維持する。
+    </p>
+    <p>
+      明示releaseは、子接続やallocationの非同期cleanupより先に親Connectionをreleasedへ更新し、準備処理を中断して期限timerを解除する。正常取消にallocation_releasedを付与せず、遅れて完了したprobeでもreadyへ戻さない。allocation
+      cleanupは冪等処理を再実行でき、途中失敗後のDELETE再試行でも解放を完了できる。Connection経由ではない外部allocation解放は従来どおり異常として検出する。既に発生していた実際のエラーを一律に消去する修正ではない。
+    </p>
+    <p>
+      関連41試験が成功した。容量待ちの親とreadyな音声、readyな親と容量待ちの音声、cold起動と音声ready、実際のprobe、容量待ち期限到達、取消と子cleanup・遅延probeの競合、cleanup失敗後の再試行、外部allocation解放を検証した。主200000・補助131072の選択、生成poolの分離、保持上限とidle解放からの待機昇格も引き続き成功した。実機受入で見つかった音声へのcontextTokens伝播についても、明示200kと音声の同時確保・claim・同一接続の再需要を追加検証した。
+    </p>
+    <p>
+      保持上限4件、生成枠200k×1・128k×2、300秒idleとready期限、モデル選択は変更しない。保持制限による待機そのものを解消したとは報告しない。本番適用と実接続の最終受入は以下に記録する。
+    </p>
+  </section>
+  <section id="explicit-context-audio-fix">
+    <h2>本番受入で見つかった音声子接続への容量指定伝播</h2>
+    <p>
+      最初の修正版7f2228ed961da8a2ee4d92cd23e8ae216dc0e80dを09:46:57
+      JSTに本番適用した。全体検査・coverageは1138成功、10skip、失敗0。主200000・補助131072を2本、計3本の同時確保と各JSON/SSEの初回推論が成功した。追加の容量待ちConnectionは公開phase=waiting-capacityとなり、正常DELETE後にallocation_releasedも付かなかった。
+    </p>
+    <p>
+      ただし、追加Connectionで明示contextTokens=200000とASR/TTSを組み合わせると音声がreadyにならず、10秒の受入条件で試験を中止して自分の接続を解放した。70秒維持と保持後の推論はこの試行では未実施であり、受入全体の成功とは扱わない。Eumenesから新たな需要も到着しており、解放後にその待機allocationが昇格した。
+    </p>
+    <p>
+      原因はLARMの内部子要求へのcontextTokensの複写である。音声専用の子要求にはcontext
+      poolがないため、主LLM用の200000指定で容量選択の検証に失敗する。mixed
+      poolを持つfixtureでも音声readinessがfailedになることを再現した。独立音声への子要求を作る際にcontextTokensを取り除き、親LLMの200000指定は維持する最小修正を追加した。Eumenesに音声を含む明示200k要求を避けさせる変更は求めない。
+    </p>
+  </section>
+  <section id="production-final">
+    <h2>追加修正版の本番反映と最終受入</h2>
+    <p>
+      2026年11月1日09:53:40 JST、3件の修正を含むcommit
+      <code>0b314b7c1590de11198592b399f556212f07a5c0</code>が署名releaseのcontract_verified /
+      succeededに到達した。適用直前はactivity=idle・activeWorkloads=0を3回確認した。frozen
+      install、開発・本番依存のaudit、全体検査とcoverageがすべて成功し、試験結果は1139成功・10skip・失敗0だった。
+    </p>
+    <p>
+      09:55:05
+      JSTに実機受入が成功した。主200000明示・補助は容量指定省略で131072を2本、計3本を同時に保持した。各接続でJSONとSSEを実行し、75秒経過後に同じIDで両形式を再実行した。計12要求がHTTP
+      200かつ応答契約の検証に成功し、3本とも約83.3秒維持した。
+    </p>
+    <table>
+      <caption>
+        最終受入のConnection。共通prefixはaconn_epoch-983cf509-3b6a-48a9-8f77-0484e56162fc_
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">用途</th>
+          <th scope="col">ID suffix</th>
+          <th scope="col">結果</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">主</th>
+          <td>823aec31-572c-494c-b4e0-49da59c10a00</td>
+          <td>200000、JSON/SSEを保持前後に成功</td>
+        </tr>
+        <tr>
+          <th scope="row">補助1</th>
+          <td>1f26c64a-6993-4b80-88fd-1a842fd49f9c</td>
+          <td>省略時131072、JSON/SSEを保持前後に成功</td>
+        </tr>
+        <tr>
+          <th scope="row">補助2</th>
+          <td>2f631137-8425-4699-ba1d-0d26e028ae8d</td>
+          <td>省略時131072、JSON/SSEを保持前後に成功</td>
+        </tr>
+        <tr>
+          <th scope="row">容量待ち取消</th>
+          <td>e20687d8-8f60-4eb8-8549-73007a06dd2b</td>
+          <td>
+            主200000明示、LLM waiting・ASR/TTS
+            ready、音声個別claim成功、正常取消後released・errorなし
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      追加した容量待ちConnectionの公開phaseはwaiting-capacityを保った。200000指定が音声へ伝播せず、ASR/TTSがreadyになり、2本の個別claimも成功した。DELETE後はreleased・terminalとなり、allocation_releasedエラーは付かなかった。試験中に他consumerの接続も到着しており、この容量待ちは試験接続3本を含む保持上限4件の状態での検証である。08:24の障害が自然再発した証拠として扱わない。試験で作った接続だけを解放し、他consumerの接続は解放していない。
+    </p>
+    <p>
+      受入の前後でreleaseCommit・bootEpochが一致し、configRevisionは調査時と同じ<code>4e3761479cea399d2d3c3e2e577d99741546d221338b760337ddddb2f3c929bf</code>だった。最終health・readyはHTTP
+      200、activityはidle。native
+      slotsも200000・131072・131072の3本で、観測時はすべて非実行だった。証跡はrepository外の<code>/srv/ai/logs/larm-canary/provider-wait-final-20261101.ki67i2tg</code>に保存する。
+    </p>
+  </section>
+  <section id="identity">
+    <h2>要求と稼働版</h2>
+    <p>
+      3件はいずれもProfile <code>lfm2.5</code>からroute
+      <code>llm-lfm25</code>、runtime
+      <code>ornith15-strix-conversation</code>、release
+      <code>ornith15-strix-conversation-mixed-p3-retention-v7</code
+      >へ解決されている。daemonのreleaseCommitは<code>5e86dbd4e1e7348df449db1f3d5a861b65e63158</code>、bootEpochは<code>epoch-6a71e801-778f-4c8e-b469-eaf5668e85c2</code>である。要求名と実行モデルの文字列の差をdriftとは扱わない。
+    </p>
+    <p>
+      08:35のinspectionで当該ProviderはHOT、allocation参照3、実行中request参照0、warm参照1だった。起動済み実機のslotsを読み取り、n_ctxが200000・131072・131072の3本であることも確認した。この現在のsnapshotだけを過去の状態の証拠には使わず、過去の待ち理由はjournalと当時のallocation遷移から確定した。
+    </p>
+  </section>
+  <section id="timeline">
+    <h2>指定された3接続の時系列</h2>
+    <table>
+      <caption>
+        時刻はすべて2026年11月1日JST
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">遷移</th>
+          <th scope="col">判定</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">d4e20672-1881-48bb-bc5f-2ee9c2dc0ed8</th>
+          <td>
+            08:27:41.146にpending / allocation
+            waiting、理由runtime_capacity。readyDeadlineは08:32:41.146。08:28:41.125に要求側から解放され、08:28:44.813にreleasedが観測された。
+          </td>
+          <td>約59.98秒で待機を打ち切った。モデル起動の中断ではなく、保持枠待ちの取消である。</td>
+        </tr>
+        <tr>
+          <th scope="row">4de63d25-d2c1-40e0-8161-779e2fd85c0f</th>
+          <td>
+            08:25:18.531にruntime_capacity。08:29:11.485にallocation admitted /
+            ready、08:29:11.680にConnection ready。
+          </td>
+          <td>
+            約233.15秒、同じConnectionで待ってから成功。ASR・TTSは独立allocationなので先にreadyになった。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">87da43a1-8751-4f23-a375-a8aa7a1881bb</th>
+          <td>
+            08:29:04.858にruntime_capacity。08:29:11.487にallocation admitted /
+            ready、08:29:11.680にConnection ready、08:29:11.732にclaim 200、08:29:16.970に推論HTTP
+            200。
+          </td>
+          <td>約6.88秒でclaim成功。旧接続の解放時刻と一致し、新モデルの起動完了が転機ではない。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      Connection
+      IDの共通prefixは<code>aconn_epoch-6a71e801-778f-4c8e-b469-eaf5668e85c2_</code>。対応allocationは順に<code>aeb60cdc-30f1-4e20-8c89-dcdbe9f3cdae</code>、<code>c713a187-01eb-481b-ba43-57fb55662560</code>、<code>1b4436cf-d263-44a9-8776-e50c65bd0ffa</code>であり、allocationの共通prefixも同じepochを持つ。
+    </p>
+    <p>
+      08:29:11.775のgateway
+      outcome=pendingは正式入力計数の要求に対応する経路のeventであり、その後08:29:16.970の生成要求はHTTP
+      200で終わっている。outcome文字列だけを生成障害と判定しない。
+    </p>
+  </section>
+  <section id="holders">
+    <h2>上限4件を占めたallocation</h2>
+    <table>
+      <caption>
+        08:24:41から待機を生んだ4件。IDは共通prefixを省略
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">allocation / Connection</th>
+          <th scope="col">最後のProfile要求</th>
+          <th scope="col">その後</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">c8cf6508 / a4fae111</th>
+          <td>08:24以降も約30秒ごとに継続</td>
+          <td>
+            需要が継続する保持接続。少なくとも08:33:35まで再要求されているので、放置された接続とは呼ばない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">07d3da22 / 955dad61</th>
+          <td>08:24:11.482</td>
+          <td>
+            08:29:11.484にallocation
+            released、08:29:11.486にagent_connection_idle_released。idleSeconds=300。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">ad924eb1 / 1d1ff6d0</th>
+          <td>08:24:11.484</td>
+          <td>
+            08:29:11.487にallocation
+            released、08:29:11.488にagent_connection_idle_released。idleSeconds=300。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">fbf04000 / 55860a15</th>
+          <td>08:24:13.778</td>
+          <td>
+            08:29:13.778にallocation releasedとagent_connection_idle_released。idleSeconds=300。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      07d3da22・ad924eb1には対象journal内で生成要求がなく、fbf04000の最後の生成完了は08:23:20.735。08:24–08:29の当該runtimeで観測したexecution_requestは疎通probeの開始・終了で、生成要求のqueue_full・queue_timeoutやメモリー拒否は観測していない。
+    </p>
+    <p>
+      旧2件のallocation解放と待機昇格の順序は、07d3da22を08:29:11.484に解放 →
+      c713a187を.485に昇格、ad924eb1を.487に解放 →
+      1b4436cfを同じ.487に昇格である。単にreleasedを見つけたのではなく、先行する4件の保持、待ち理由、idle原因と期限、昇格までを照合した。
+    </p>
+  </section>
+  <section id="contracts">
+    <h2>接続保持と生成枠の契約</h2>
+    <p>
+      packages/core/src/admission.tsは、同じruntimeにbindingされたpending / ready
+      allocationを数えてmaxConcurrentAllocationsで制限する。接続を保持したまま生成していないallocationも数える。これは新しいモデルを4本起動する意味でも、4本の生成枠を持つ意味でもない。
+    </p>
+    <p>
+      apps/daemon/src/gateway.tsとexecution-gate.tsは、生成要求のときだけ全体3本とcontext
+      poolの200k×1・128k×2を確保し、処理終了時に解放する。接続の保持数制限とは独立である。主1・補助2に加えて疎通確認用の接続を1本保持すれば上限4件に達し、さらに全Provider接続や再起動後の別client接続を作ると、生成がidleでも接続準備がwaitingになり得る。
+    </p>
+    <p>
+      音声以外のembedding・LLM・system-oneは同じ親allocationにまとめられていたため、LLMのruntime_capacityで親がwaitingになると、ほかの2
+      Providerもwaitingと表示される。各モデルが個別に停止・故障したという意味ではない。ASR・TTSは独立した子allocationによりreadyを保てる。
+    </p>
+    <p>
+      接続作成の202とphase=waiting-capacityは、受理した同一IDで待機している状態である。ただし、調査時の版では音声子接続を含む場合にphaseがprobingへ上書きされる不具合があり、修正版で是正した。各応答のreadyDeadlineを基準にGETで追跡し、terminal状態または利用者の取消まで同じConnectionを扱う。今回の本番期限は300秒。60秒で必ずDELETEして新規作成する契約ではない。
+    </p>
+    <p>
+      新しいIdempotency-Keyで同じprincipal・profile・audience・client・Provider
+      subsetと同じ要求をPOSTすると、既存Connectionを再利用し、新しいProfile需要としてidle期限を延長する。同じkeyの単なるreplay、GET、claim、renewはidle期限を延長しない。clientやsubsetが異なると別allocationになり得る。異なる容量などのoptionsを同じsessionに要求すると409になる。
+    </p>
+  </section>
+  <section id="consumer-actions">
+    <h2>Eumenes側で確認する事項</h2>
+    <p>
+      LARM側の不具合と保持制限の評価を踏まえて照合する確認項目であり、Eumenesだけに原因や修正責任があるとの結論ではない。
+    </p>
+    <ol>
+      <li>
+        主・補助・監視・全Provider接続の所有者と実際のConnection
+        IDを管理し、同じ用途の接続を二重に確保しない。正常終了・再設定・再起動の終了処理で、不要になるready
+        /
+        pending両方の所有Connectionを明示DELETEし、確認済みの結果を記録する。ほかの用途で利用中の接続まで解放しない。
+      </li>
+      <li>
+        再接続時は安定した用途別client identityと既存Connection
+        IDで再利用可能性を確認する。主200000と省略時の補助131072を区別し、容量・subsetを変える場合は既存の所有接続を安全に終了してから新規確保する。clientを毎回変えて残存allocationを増やさない。
+      </li>
+      <li>
+        準備処理の60秒は利用者向けの進捗通知に使ってもよいが、waiting-capacityを自動解放・再作成する固定期限にしない。返却済みreadyDeadlineまで同一IDをpollし、capacity待ち・起動中・probe待ちを区別して表示する。readyDeadline到達時はconnection_capacity_timeout
+        / connection_ready_timeout等のterminal結果を受け取り、無限再試行しない。
+      </li>
+      <li>
+        生成のPOSTは接続準備の再試行と分離する。今回の調査を根拠に、不明な生成POSTを再送しない。主を常に200kへ寄せたり、補助も200kへ変更したり、別モデルへ切り替えたりしない。
+      </li>
+    </ol>
+    <p>
+      検証では主200k・補助128k×2と通常の接続確認を保持してから、正常終了と再起動後の残存allocation数を観測する。旧用途のConnectionが明示解放され、新しい同一用途が1本に収まり、LLM保持数が上限4件を超えないことを確かめる。強制終了ではDELETEが届かないことを前提に、300秒idle猶予内でも同一IDを追跡できることを確認する。
+    </p>
+  </section>
+  <section id="verification">
+    <h2>回帰試験と実機受入</h2>
+    <p>
+      agent-connection-controller-lifecycle.test.tsへ、200k・128kの保持allocation4件で待機し、別waiterを60秒で取り消しても既存4件の占有は変わらず、300秒idle解放後に継続中の同一Connectionがready・claim可能になる回帰試験を追加した。音声の独立準備、context
+      pool生成枠の分離を含む関連35件と型検査が成功した。実装の仕様変更ではなく、今回の事象と既存契約の固定である。
+    </p>
+    <p>
+      本番受入は既存consumerのConnectionを解放せず、主200kと補助128kを順次確認して成功した。主はcontextTokens=200000を明示し、Connection
+      <code>aconn_epoch-6a71e801-778f-4c8e-b469-eaf5668e85c2_55c7ac33-ab86-44de-87e0-a711c80b2510</code
+      >を約81.8秒保持した。補助はcontextTokensを省略して131072を確保し、Connection
+      <code>aconn_epoch-6a71e801-778f-4c8e-b469-eaf5668e85c2_0e93d713-7e47-4f31-b39b-be400e2e6e9e</code
+      >を約82.7秒保持した。両接続とも保持前後のJSON・SSEがすべてHTTP
+      200・契約検証成功で、同じIDを維持してから自分の接続だけを解放した。releaseCommit・bootEpochは前後で一致した。3本の生成を同時に実行した結果ではなく、既存利用者を維持した役割ごとの受入である。
+    </p>
+    <p>
+      原journalと実機受入の証跡はrepository外の<code>/srv/ai/logs/larm-canary/provider-wait-20261101.rySFaN</code>へ保存する。会話本文・credentialは調査文書と受入結果へ記録しない。
+    </p>
+  </section>
+</article>

@@ -1,0 +1,168 @@
+<article lang="ja">
+  <h1>Ruri v3 130m Embedding APIとツールチェーンの統一</h1>
+  <p>
+    2026年11月21日、利用者の指定によりEmbeddingをmultilingual E5 smallから
+    cl-nagoya/ruri-v3-130mへ移行する。ContextStillで運用している約5000スキルの環境はこの端末から
+    参照せず、LARMのAPIとして提供する。別端末のモデル・入力処理・ベクトル値の一致は未検証であり、
+    同じ次元数だけでは互換と判定しない。既存スキル本文・索引・DBの再取得や移行は行っていない。
+  </p>
+  <section id="space">
+    <h2>公開する意味空間</h2>
+    <table>
+      <caption>
+        検索用Embeddingの固定契約
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">model</th>
+          <td>cl-nagoya/ruri-v3-130m、公開名 ruri-v3-130m</td>
+        </tr>
+        <tr>
+          <th scope="row">revision</th>
+          <td>e3114c6ee10dbab8b4b235fbc6dcf9dd4d5ac1a6（指定 e3114c6e の解決結果）</td>
+        </tr>
+        <tr>
+          <th scope="row">形式</th>
+          <td>独自変換 ONNX、FP32、opset 18。量子化なし。CPUExecutionProviderのみ</td>
+        </tr>
+        <tr>
+          <th scope="row">出力</th>
+          <td>512次元。attention mask付きmean pooling後のL2正規化</td>
+        </tr>
+        <tr>
+          <th scope="row">query prefix</th>
+          <td><code>検索クエリ: </code>（末尾の半角空白を含む）</td>
+        </tr>
+        <tr>
+          <th scope="row">passage prefix</th>
+          <td><code>検索文書: </code>（末尾の半角空白を含む）</td>
+        </tr>
+        <tr>
+          <th scope="row">tokenizer</th>
+          <td>固定tokenizer.jsonのSentencePiece Unigram。最大8192 tokens、末尾を切り詰める</td>
+        </tr>
+        <tr>
+          <th scope="row">入力</th>
+          <td>
+            1〜64件のプレーンテキスト。Gatewayが前後空白を除去し、Providerがtypeに応じたprefixを付ける。呼出側はprefixを付けない
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">tokenizer SHA-256</th>
+          <td>0a94ac9a0a02c067bdef25b72ae9f4ee33f48f552e55988d444f6d25eeb1d062</td>
+        </tr>
+        <tr>
+          <th scope="row">ONNX SHA-256</th>
+          <td>9c380ddb8785aac9dafab90d075516ab435f02a718eedc1a74aa781fabc27d01</td>
+        </tr>
+        <tr>
+          <th scope="row">snapshot digest</th>
+          <td>d54a6f15699221b4683b5c121c8fc9ab54982fc8cbacb363d0f2b6aa1ebfdffb</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      正式なdescriptorはapps/embedding-provider/assets.jsonとGET
+      /v3/agent-profilesのembeddingSpace。
+      raw意味類似用のprefixなしモードやトピック分類用モードは今回追加しない。
+      E5の384次元索引とRuriの512次元索引は別の意味空間であり、連結・ゼロ埋め・同一索引への混在をしない。
+      異なる変換ツールを使った既存Ruri索引についても、revision、prefix、tokenizer、pooling、正規化、
+      truncation、元の文章構成と代表入力の数値誤差を照合するまでは互換性を確認済みとしない。
+    </p>
+  </section>
+  <section id="api">
+    <h2>利用方法と解決経路</h2>
+    <p>
+      公開APIは既存のlarm.embedding.v1を維持する。GET /v3/agent-profiles?profile=embeddingCanaryで
+      contextstill-embeddingのdescriptorを確認し、POST
+      /v1/agent-connectionsで同selectorの接続を取得する。 ready後、POST
+      /v1/agent-connections/{id}/claimにformat=larm-embedding-provider-v1を指定し、
+      返却endpointと期限付きBearer credentialを使ってPOST
+      /v1/embedを呼ぶ。継続利用はrenewし、終了時はreleaseする。
+    </p>
+    <pre><code>{
+  "texts": ["返品と返金の条件を教えてください"],
+  "type": "query",
+  "normalize": true,
+  "priority": "normal"
+}</code></pre>
+    <p>
+      応答はembeddings、dimension=512、count、type、normalize=true、queueWaitMs、encodeMsを返す。
+      passage生成はtypeだけをpassageへ変更する。モデル名はリクエスト本文で選ばず、Profileと解決したProviderで固定する。
+      通常会話・ContextStill等の全embedding Providerはembedding-ruri-v3-130m routeから ruri-v3-130m
+      runtime、user scopeのlarm-ruri-embedding.serviceへ解決する。 port
+      44513はloopback専用の内部実行状態であり、consumerは固定しない。
+    </p>
+    <p>
+      同時実行1、待ち行列32、priority順（同順位は到着順）。要求期限は待機込み30秒。
+      timeoutや切断で実行中のnative推論を強制終了せず、実際に終了するまで実行枠を占有する。
+      最大長・大量batchの30秒以内の完了は保証しない。minInstances=1でwarmを保持するが、
+      PreferredとしてLARMの資源・lease方針に従う。最大長入力での一時メモリを考慮し推定予約は16GBとする。
+      E5の低位runtime・route・元資産はrollback用に残し、warm予約を0にする。公開ProfileからのE5選択は終了する。
+    </p>
+  </section>
+  <section id="toolchain">
+    <h2>再取得と再現</h2>
+    <p>
+      Python 3.13の新しい仮想環境を作り、uv.lockで全依存のversionと配布hashを固定した。
+      exporterはtorch 2.11.0+cpu、transformers 5.17.0、onnx 1.23.2、onnxruntime 1.30.0、 tokenizers
+      0.23.2、numpy 2.5.3、huggingface-hub 1.33.0を使用する。
+      稼働環境はexport環境と分け、Torch・Transformers・ONNX変換器をロードしない。
+      起動時は全artifactのsizeとSHA-256を検証してから、query・passageの実推論を行う。
+      downloadや変換を稼働Providerの起動時に行わない。
+    </p>
+    <pre><code>bash deploy/local-node/scripts/prepare-ruri-embedding-runtime.sh
+bash deploy/local-node/scripts/export-ruri-embedding.sh /srv/ai/models/ruri-embedding-rebuild
+PYTHONDONTWRITEBYTECODE=1 /srv/ai/runtimes/larm-ruri-embedding/.venv/bin/python \
+  -m unittest discover -s apps/embedding-provider -p 'test_*.py'
+bun run smoke:embedding</code></pre>
+    <p>
+      model manifestはHFの固定source snapshotを登録する。独自変換済みONNXはHFの同リビジョンから
+      downloadできると偽装せず、export scriptで外部model rootへ生成する。
+      apps/embedding-provider/assets.jsonに生成物とexport.jsonのhashを固定し、export.jsonには元重み、
+      exporter、uv.lockのdigest、実際のライブラリ版と数値比較結果を記録する。
+      再exportは新規directoryへ行い、既存snapshotを上書きしない。hashが変わる場合は別releaseとして再受入する。
+    </p>
+  </section>
+  <section id="validation">
+    <h2>検証と配備状態</h2>
+    <p>
+      2026-11-21 JST、短文、英語、Unicode・改行、長文、8192 tokenへの切り詰め、batchのpaddingと
+      単件実行をquery・passage両方で確認した。元のPyTorch出力とONNX出力の最大絶対誤差は
+      0.000001073以下。Providerの起動、512次元とL2 norm、checksum不一致の拒否、priorityと
+      取消済み要求、timeout後の実行枠保持を試験した。ContextStillの既存5000スキルとの数値比較は未実施。内部HTTP
+      APIで質問1件31.349ms、文書3件37.389ms、対応文書のcosine 0.9362を確認した。8192
+      tokenの単件APIは19.962秒、user unitのMemoryPeakは12,135,510,016
+      bytes（約11.3GiB）だった。timeout・取消後は実行中の1件が終わるまで枠を保持し、残りのbatchを打ち切る。
+    </p>
+    <p>
+      調査開始時のsource HEADは35ac977283a29e84cc806c8d0172c3fd53715456、稼働releaseは
+      d88fdf0a3db2fff697b16bb6ae7f75e46cd66e7b、実効catalog revisionは
+      745b8555745d3284bfd8394d2c458b1322fa0306840030bf3f04db9e2d0bf2ba。
+      配備候補は稼働releaseを基点として今回の変更のみで作成した。
+      2026年11月21日16時21分JSTにsource・配備release 24018eb1da71e05e645e51c124264d2438463004、
+      catalog revision 204f78fff55ca91b147b730759545aec6464bf4ece241c53078842103b6e9b46へ切り替え、
+      署名付きactivatorのhealth・公開契約検査に成功した。公開APIでquery、passage、複数件、
+      renewと旧credentialの401、releaseと解放済みcredentialの401を受入した。 全7
+      Profileのdescriptorが一致し、検索試験のベクトルは隔離HTTP試験と一致した。
+      対応文書のcosineは0.936198、他候補は0.722536と0.754420。 稼働版の1190 tests成功・11 skip・0
+      fail、依存監査、全体check、critical coverage ratchet 20ファイルが成功。
+      Provider固有のPython試験5件も成功。Ruri user unitはactive、短文受入後約833MiB。
+      E5は実行中・待機中要求0と公開Profileからの参照終了を確認して停止した。 他の6 Provider
+      unitのMainPIDと開始時刻は配備前から保持した。
+      証跡は外部の/srv/ai/evidence/ruri-embedding-20261121/public-api.jsonに保存した。 Canonical
+      Pagesへの同期を進める。
+    </p>
+    <p>
+      既存のGateway契約は<a href="./dynamic-embedding-host-implementation.html"
+        >動的Embeddingホスト実装仕様</a
+      >を参照。
+    </p>
+  </section>
+</article>

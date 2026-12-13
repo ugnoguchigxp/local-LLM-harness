@@ -17,6 +17,7 @@ TasksMax=512
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
+ReadWritePaths=/srv/ai/state/svg-diagnostics
 PrivateTmp=yes
 UMask=0077
 StandardOutput=journal

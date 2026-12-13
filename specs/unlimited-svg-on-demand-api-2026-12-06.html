@@ -1,5 +1,13 @@
 <article lang="ja">
   <h1>Unlimited-SVGのオンデマンドAPIとAMD実行設定</h1>
+  <aside>
+    <p>
+      2026年12月7日の拡張：現行v1に条件付き円補正を追加し、写真生成imageVectorizationPhotoとCPU輪郭トレースimageVectorizationTraceをv2として実装。方式・品質比較・診断を含む<a
+        href="./image-vectorization-quality-plan-2026-12-07.html"
+        >品質改善設計</a
+      >と受入結果を参照する。
+    </p>
+  </aside>
   <p>
     Unlimited-SVGを画像から編集可能なSVGを生成する専用Providerとして追加する。公開selectorはimageVectorization、Providerはvectorization、APIはPOST
     /v1/images/vectorize。通常の会話やOCRを選ぶだけでは起動しない。Radeon
@@ -37,6 +45,20 @@
       最終状態はstatic・inactive・MainPID 0。全37 runtimeは8 HOT・29 COLD、公開28 Profile・59
       Provider記載・27 model/protocol組、通常モデル一覧は17 alias。
       mainのsource設定と既存の稼働モデル全体を一致させる変更は行っていない。
+    </p>
+  </section>
+  <section id="deployment-refresh">
+    <h2>統合sourceの再配備</h2>
+    <p>
+      2026年12月6日23時50分JST、利用者の明示依頼によりsource／稼働release
+      ca608a47d8462fae8314b48109f4686f32981c81へ更新した。
+      稼働版の動画API・Doclingライブラリ管理をsourceへ統合して保持し、署名付きbuilderの全gate、activatorのhealth・契約確認、公開APIの画像変換を受入した。
+      catalog revisionはa9de9891d8215bd7307747e4a551e1cff3b41a8e12b23f6e18f1a473dd39cd07で不変。
+      ベクトル化APIの変更は入力不正時の400コードの訂正と専用readiness画像。モデル重み・生成条件・SVG後処理は変わらず、円の形状補正は未実装・未配備である。
+      詳細と残る条件は<a
+        href="./image-vectorization-circle-distortion-2026-12-06.html#deployment-plan"
+        >円の変形調査と配備受入結果</a
+      >を参照。
     </p>
   </section>
   <section id="configuration">

@@ -24,6 +24,34 @@ agentProfiles:
         publishModel: false
         readiness: image-vectorization
         description: PNG/JPEG/WebPを1枚受け取り、検証済みの静的SVGを返します。画像の文字や形状の完全な再現は保証しません。
+  image-vectorization-photo:
+    description: 写真をイラスト調SVGにするUnlimited-SVG。v2、既定temperature 0.6・16384 tokens、形状補正と描画比較付き。
+    schedulingPriority: 1500
+    idleRelease:
+      enabled: true
+      idleSeconds: 60
+      activityProtocols: [larm.image-vectorization.v2]
+    providers:
+      - name: vectorization
+        capability: image.vectorize
+        route: image-vectorization-photo
+        publicModel: unlimited-svg
+        publishModel: false
+        readiness: image-vectorization
+  image-vectorization-trace:
+    description: CPU VTracerで元画像の輪郭を忠実にトレース。v2、文字はアウトライン。生成モデルへの暗黙切替なし。
+    schedulingPriority: 1500
+    idleRelease:
+      enabled: true
+      idleSeconds: 60
+      activityProtocols: [larm.image-vectorization.v2]
+    providers:
+      - name: vectorization
+        capability: image.vectorize
+        route: image-vectorization-trace
+        publicModel: vtracer
+        publishModel: false
+        readiness: image-vectorization
   ruri-user-intent:
     description: Ruri会話・依頼意図5分類の試用。表情判定とCPU Encoderを共有し、Warm常駐します。
     providers:
@@ -50,8 +78,45 @@ agentProfiles:
           maxTokens: 8192
           outputReserveTokens: 512
           safetyMarginTokens: 256
+  visual-perception:
+    description: On-demand image description with LFM3-VL-2B on CPU
+    schedulingPriority: 1000
+    idleRelease:
+      enabled: true
+      idleSeconds: 60
+      activityProtocols:
+        - larm.visual-perception.v1
+    providers:
+      - name: vision
+        capability: vision.perception
+        route: vision-lfm3-vl
+        publicModel: lfm3-vl-2b
+        readiness: visual-perception
+        description: 画像説明専用。taskはdescribeのみ対応し、位置検出・OCR・マスクは対応しません。CPUでオンデマンド起動し、Connectionのreleaseまたは無通信60秒で停止します。
+  decision-training-background:
+    description: Idle-only d1 feature extraction for asynchronous training; yields to foreground conversations
+    schedulingPriority: 500
+    requestScheduling: background-when-idle
+    providers:
+      - name: decision
+        capability: decision.general
+        route: general-decision-d1
+        publicModel: d1-3b-general
+        publishModel: false
+        readiness: system-one
+        description: 学習job内部の特徴抽出用。通常の即時判断はdecisionGeneralを選択する。このprofileは会話中の処理を待つ。
+  decision-general-background:
+    description: Explicit background general d1 decisions with optional immutable learned output heads; no conversation Provider is allocated
+    schedulingPriority: 1000
+    providers:
+      - name: decision
+        capability: decision.general
+        route: general-decision-d1
+        publicModel: d1-3b-general
+        readiness: system-one
+        description: 汎用d1判断。claimのendpointへPOST {model,state,questions,adapter?,questionSet?}。 stateはJSON objectまたはtext、画像だけならnull。questionsはid→{type,instructions,criteria?}で1〜16問。 noulはP(yes)のnoulとconfidence、choiceは名前→基準文のcriteriaに対するchoice/confidence/probabilities、 scoreは2〜10段階の基準文配列に対する期待値score/confidence/probabilities/legend（0始まり）。 応答は{model,adapter:null|{id,version},answers,usage,routing}。 stateはUTF-8 JSONで50000 bytes、stateと全質問・画像を含む入力4096 tokens、要求全体2MiB。 imagesはPNG/JPEG/WebPのbase64 data URLを1枚まで、復号後1MiB・1048576 pixels、内部で最大辺384pxへ縮小。 adapter:{id,version}とquestionSet:{id,version}で学習済みheadを選択、省略時は基本モデル。質問定義も照合する。 学習例はControl BearerでPOST /v1/decision/datasetsへJSONL（8MiB・2000行まで、train/eval必須、課題単位分割）。 POST /v1/decision/training-jobs {model,datasetId,questionSet:{id,version,questions}}は202/jobIdを返し、GET /v1/decision/training-jobs/{jobId}で進捗・adapter・eval指標を取得。 データはGET/DELETE /v1/decision/datasets/{id}、adapterはGET /v1/decision/adapters、GET/DELETE /v1/decision/adapters/{id}/versions/{version}。 変更APIはIdempotency-Key必須。学習state/ラベルを推論時にロードせず、headのみCPUメモリ常駐。 未登録/削除済みはdecision_adapter_not_found、質問セット不一致はdecision_adapter_mismatch。 低遅延の継続利用はConnectionを保持してrenewする。最終解放後は120秒でidle停止。学習特徴抽出は会話のidle時に進め、会話中はwaiting_for_idleとなる。
   saaa-conversation-gemma4-26b-voice:
-    description: SAAA Gemma 4 26B-A4B profile with warm LLM, ASR, Japanese VOICEVOX and English KittenTTS, embedding, and Ruri speaking-attitude System One
+    description: SAAA Gemma 4 26B-A4B profile with warm LLM, ASR, Japanese Miyabi and English KittenTTS, embedding, and Ruri speaking-attitude System One
     schedulingPriority: 4000
     requestScheduling: foreground-exclusive
     usageProtection:
@@ -83,125 +148,14 @@ agentProfiles:
         readiness: stt-transcription
       - name: tts
         capability: speech.tts
-        route: tts-voicevox
-        publicModel: voicevox-core
+        route: tts-miyabi
+        publicModel: miyabi-tts
         publishModel: false
         readiness: tts-speech
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
-        publishModel: false
-        readiness: embedding
-      - name: tts-english
-        capability: speech.tts.english
-        route: tts-kittentts-nano
-        publicModel: kitten-tts-nano-0.8-fp32
-        publishModel: false
-        readiness: tts-speech
-      - name: system-one
-        capability: decision.system-one
-        route: system-one-ruri
-        publicModel: ruri-v3-30m-speaking-attitude
-        publishModel: false
-        readiness: system-one
-  lfm2.5:
-    description: Ornith 1.5 STRIX_LEAN、200000 tokens×4並列、認証付き入力cache・会話KV保持復元。既存の補助Providerを維持。
-    schedulingPriority: 4000
-    requestScheduling: foreground-exclusive
-    usageProtection:
-      idleSeconds: 600
-      retention: until-next-profile
-    idleRelease:
-      enabled: true
-      idleSeconds: 300
-      activityProtocols:
-        - larm.system-one.v1
-        - openai.audio-speech.v1
-        - openai.audio-transcriptions.v1
-        - openai.chat-completions.v1
-    providers:
-      - name: llm
-        capability: llm.general
-        route: llm-lfm25
-        publicModel: ornith1.5-strix
-        description: Ornith 1.5 STRIX_LEAN。200000 tokens、4並列、入力cacheとRAM保持復元。必要な履歴を毎回messagesへ送信。思考は無効。画像入力契約はcatalogとclaimを参照。
-        readiness: llm-inference
-        contextWindow:
-          maxTokens: 200000
-          outputReserveTokens: 4096
-          safetyMarginTokens: 1976
-      - name: asr
-        capability: speech.stt
-        route: stt-granite
-        publicModel: granite-speech-4.1-2b
-        publishModel: false
-        readiness: stt-transcription
-      - name: tts
-        capability: speech.tts
-        route: tts-voicevox
-        publicModel: voicevox-core
-        publishModel: false
-        readiness: tts-speech
-      - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
-        publishModel: false
-        readiness: embedding
-      - name: tts-english
-        capability: speech.tts.english
-        route: tts-kittentts-nano
-        publicModel: kitten-tts-nano-0.8-fp32
-        publishModel: false
-        readiness: tts-speech
-      - name: system-one
-        capability: decision.system-one
-        route: system-one-ruri
-        publicModel: ruri-v3-30m-speaking-attitude
-        publishModel: false
-        readiness: system-one
-  lfm3.1.7b:
-    description: LFM3 1.7B experimental text conversation provider with OpenAI reasoning_effort and medium default, speech, embedding, and System One providers
-    schedulingPriority: 4000
-    requestScheduling: foreground-exclusive
-    usageProtection:
-      idleSeconds: 600
-      retention: until-next-profile
-    idleRelease:
-      enabled: true
-      idleSeconds: 300
-      activityProtocols:
-        - larm.system-one.v1
-        - openai.audio-speech.v1
-        - openai.audio-transcriptions.v1
-        - openai.chat-completions.v1
-    providers:
-      - name: llm
-        capability: llm.general
-        route: llm-lfm3
-        publicModel: lfm3-1.7b
-        readiness: llm-inference
-        contextWindow:
-          maxTokens: 32768
-          outputReserveTokens: 4096
-          safetyMarginTokens: 1976
-      - name: asr
-        capability: speech.stt
-        route: stt-granite
-        publicModel: granite-speech-4.1-2b
-        publishModel: false
-        readiness: stt-transcription
-      - name: tts
-        capability: speech.tts
-        route: tts-voicevox
-        publicModel: voicevox-core
-        publishModel: false
-        readiness: tts-speech
-      - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
       - name: tts-english
@@ -240,6 +194,7 @@ agentProfiles:
         contextWindow:
           maxTokens: 200000
           outputReserveTokens: 4096
+          outputLimit: remaining-context
           safetyMarginTokens: 1976
       - name: asr
         capability: speech.stt
@@ -249,14 +204,14 @@ agentProfiles:
         readiness: stt-transcription
       - name: tts
         capability: speech.tts
-        route: tts-voicevox
-        publicModel: voicevox-core
+        route: tts-miyabi
+        publicModel: miyabi-tts
         publishModel: false
         readiness: tts-speech
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
       - name: tts-english
@@ -274,7 +229,7 @@ agentProfiles:
       - name: game-decision
         capability: decision.game
         route: game-decision-d1
-        publicModel: d1-2b-game
+        publicModel: d1-3b-game
         publishModel: false
         readiness: system-one
   saaa-conversation-gemma4-26b-64k:
@@ -301,7 +256,7 @@ agentProfiles:
           outputReserveTokens: 4096
           safetyMarginTokens: 1976
   contextstill-background:
-    description: Ornith 1.5 STRIX_LEAN、200000 tokens×4並列、認証付き入力cache・会話KV保持復元。既存の補助Providerを維持。
+    description: Ornith 1.5 STRIX_LEAN。200k×1と128k×2の共通実行基盤。接続時contextTokens省略は128k、200000指定は主担当枠。
     schedulingPriority: 1000
     requestScheduling: background-when-idle
     providers:
@@ -309,12 +264,13 @@ agentProfiles:
         capability: llm.coding
         route: llm-contextstill-lfm25
         publicModel: ornith1.5-strix-contextstill
-        description: Ornith 1.5 STRIX_LEAN。200000 tokens、4並列、入力cacheとRAM保持復元。必要な履歴を毎回messagesへ送信。思考は無効。画像入力契約はcatalogとclaimを参照。
         readiness: llm-inference
         contextWindow:
           maxTokens: 200000
           outputReserveTokens: 4096
+          outputLimit: remaining-context
           safetyMarginTokens: 0
+        description: Ornith 1.5 STRIX_LEAN。接続時contextTokens省略は131072、200000指定は主担当枠。入力cacheはRAM 6 GiB、一時2 GiB。履歴は毎回messagesへ送信。
       - name: asr
         capability: speech.stt
         route: stt-granite
@@ -323,8 +279,8 @@ agentProfiles:
         readiness: stt-transcription
       - name: tts
         capability: speech.tts
-        route: tts-voicevox
-        publicModel: voicevox-core
+        route: tts-miyabi
+        publicModel: miyabi-tts
         publishModel: false
         readiness: tts-speech
       - name: tts-english
@@ -340,9 +296,9 @@ agentProfiles:
         publishModel: false
         readiness: system-one
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
   contextstill-background-64k:
@@ -408,8 +364,32 @@ agentProfiles:
         route: stt-qwen
         publicModel: qwen3-asr-1.7b
         readiness: stt-transcription
+  tts-audio8:
+    description: Explicit Audio8 Japanese provider; approved butler voice, 150 characters, 24 kHz WAV/PCM
+    providers:
+      - name: tts
+        capability: speech.tts
+        route: tts-audio8
+        publicModel: audio8-tts-realistic-0.6b
+        readiness: tts-speech
   tts-default:
-    description: Resident VOICEVOX OpenAI-compatible speech provider
+    description: Temporary primary Japanese Miyabi provider with lady and dandy at 1.4x
+    providers:
+      - name: tts
+        capability: speech.tts
+        route: tts-miyabi
+        publicModel: miyabi-tts
+        readiness: tts-speech
+  tts-miyabi:
+    description: Japanese Miyabi provider with streaming PCM and WebSocket text input
+    providers:
+      - name: tts
+        capability: speech.tts
+        route: tts-miyabi
+        publicModel: miyabi-tts
+        readiness: tts-speech
+  tts-voicevox:
+    description: Secondary Japanese VOICEVOX CPU provider with speaker, style, and prosody controls
     providers:
       - name: tts
         capability: speech.tts
@@ -433,13 +413,13 @@ agentProfiles:
         publicModel: qwen3-tts-expressive
         readiness: tts-speech
   contextstill-embedding:
-    description: Dynamic multilingual E5 query and passage embedding provider
+    description: Ruri v3 130m FP32 query and passage embedding provider (512 dimensions)
     schedulingPriority: 1500
     providers:
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         readiness: embedding
   asr-granite:
     description: Granite Speech 4.1 2B Q8 Vulkan provider for Japanese and English short voice dialogue
@@ -449,8 +429,8 @@ agentProfiles:
         route: stt-granite
         publicModel: granite-speech-4.1-2b
         readiness: stt-transcription
-  ornith1.5Strix-vision:
-    description: Ornith 1.5 STRIX_LEAN（画像対応・明示選択）。画像を含む会話に使用する。標準のテキスト会話はlfm2.5。
+  lfm2.5:
+    description: Ornith 1.5 STRIX_LEAN。200k×1と128k×2の共通実行基盤。接続時contextTokens省略は128k、200000指定は主担当枠。
     schedulingPriority: 4000
     requestScheduling: foreground-exclusive
     usageProtection:
@@ -467,12 +447,14 @@ agentProfiles:
     providers:
       - name: llm
         capability: llm.general
-        route: llm-ornith15-strix
-        publicModel: ornith-1.5-strix-lean
+        route: llm-lfm25
+        publicModel: ornith1.5-strix
+        description: Ornith 1.5 STRIX_LEAN。接続時contextTokens省略は131072、200000指定は主担当枠。入力cacheはRAM 6 GiB、一時2 GiB。履歴は毎回messagesへ送信。
         readiness: llm-inference
         contextWindow:
           maxTokens: 200000
           outputReserveTokens: 4096
+          outputLimit: remaining-context
           safetyMarginTokens: 1976
       - name: asr
         capability: speech.stt
@@ -482,14 +464,14 @@ agentProfiles:
         readiness: stt-transcription
       - name: tts
         capability: speech.tts
-        route: tts-voicevox
-        publicModel: voicevox-core
+        route: tts-miyabi
+        publicModel: miyabi-tts
         publishModel: false
         readiness: tts-speech
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
       - name: tts-english
@@ -504,6 +486,16 @@ agentProfiles:
         publicModel: ruri-v3-30m-speaking-attitude
         publishModel: false
         readiness: system-one
+  ruri-context:
+    description: Ruri FP32文脈判定の明示選択用Provider。通常会話では起動せず、要求時だけ起動して解放後60秒で停止する。
+    providers:
+      - name: context-judgment
+        capability: decision.context
+        route: system-one-ruri-context
+        publicModel: eumenes-ruri-context-v1
+        publishModel: false
+        readiness: system-one
+        description: larm.system-one.v1の文脈判定API。POST /v1/systemone。state={text}のみ、最大400文字。questionsはchoiceのみ、最大8問・合計128候補、criteriaは名前からカード説明への対応。scenario=tool-routing-v1、network=ruri-conv20-structure-v1-s0-fp32-v1（省略可）。512 tokens超は400。最新発話とカード説明を直接採点し、履歴やinstructionsをモデル入力へ加えない。独立scoresと候補間probabilitiesを返すが、校正済み確率やツール実行の許可ではない。会話へ戻す閾値は利用側で評価する。model・endpoint・credential・apiの仕様と例はclaimから取得する。オンライン学習なし。
   qwen3.8-fast:
     description: Qwen3.8 FAST 27B、200k×4並列、MTP・会話KV保持復元・none対応。STRIX廃止。補助Providerは従来どおり。
     schedulingPriority: 4000
@@ -538,14 +530,14 @@ agentProfiles:
         readiness: stt-transcription
       - name: tts
         capability: speech.tts
-        route: tts-voicevox
-        publicModel: voicevox-core
+        route: tts-miyabi
+        publicModel: miyabi-tts
         publishModel: false
         readiness: tts-speech
       - name: embedding
-        capability: embedding.multilingual-e5-small
-        route: embedding-multilingual-e5-small
-        publicModel: multilingual-e5-small
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
       - name: tts-english
@@ -560,19 +552,146 @@ agentProfiles:
         publicModel: ruri-v3-30m-speaking-attitude
         publishModel: false
         readiness: system-one
+  lfm3.1.7b:
+    description: LFM3 1.7B experimental text conversation provider with OpenAI reasoning_effort and medium default, speech, embedding, and System One providers
+    schedulingPriority: 4000
+    requestScheduling: foreground-exclusive
+    usageProtection:
+      idleSeconds: 600
+      retention: until-next-profile
+    idleRelease:
+      enabled: true
+      idleSeconds: 300
+      activityProtocols:
+        - larm.system-one.v1
+        - openai.audio-speech.v1
+        - openai.audio-transcriptions.v1
+        - openai.chat-completions.v1
+    providers:
+      - name: llm
+        capability: llm.general
+        route: llm-lfm3
+        publicModel: lfm3-1.7b
+        readiness: llm-inference
+        contextWindow:
+          maxTokens: 32768
+          outputReserveTokens: 4096
+          safetyMarginTokens: 1976
+      - name: asr
+        capability: speech.stt
+        route: stt-granite
+        publicModel: granite-speech-4.1-2b
+        publishModel: false
+        readiness: stt-transcription
+      - name: tts
+        capability: speech.tts
+        route: tts-miyabi
+        publicModel: miyabi-tts
+        publishModel: false
+        readiness: tts-speech
+      - name: embedding
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
+        publishModel: false
+        readiness: embedding
+      - name: tts-english
+        capability: speech.tts.english
+        route: tts-kittentts-nano
+        publicModel: kitten-tts-nano-0.8-fp32
+        publishModel: false
+        readiness: tts-speech
+      - name: system-one
+        capability: decision.system-one
+        route: system-one-ruri
+        publicModel: ruri-v3-30m-speaking-attitude
+        publishModel: false
+        readiness: system-one
+  ornith1.5Strix-vision:
+    description: Ornith 1.5 STRIX_LEAN（画像対応・明示選択）。画像を含む会話に使用する。標準のテキスト会話はlfm2.5。
+    schedulingPriority: 4000
+    requestScheduling: foreground-exclusive
+    usageProtection:
+      idleSeconds: 600
+      retention: until-next-profile
+    idleRelease:
+      enabled: true
+      idleSeconds: 300
+      activityProtocols:
+        - larm.system-one.v1
+        - openai.audio-speech.v1
+        - openai.audio-transcriptions.v1
+        - openai.chat-completions.v1
+    providers:
+      - name: llm
+        capability: llm.general
+        route: llm-ornith15-strix
+        publicModel: ornith-1.5-strix-lean
+        readiness: llm-inference
+        contextWindow:
+          maxTokens: 200000
+          outputReserveTokens: 4096
+          outputLimit: remaining-context
+          safetyMarginTokens: 1976
+      - name: asr
+        capability: speech.stt
+        route: stt-granite
+        publicModel: granite-speech-4.1-2b
+        publishModel: false
+        readiness: stt-transcription
+      - name: tts
+        capability: speech.tts
+        route: tts-miyabi
+        publicModel: miyabi-tts
+        publishModel: false
+        readiness: tts-speech
+      - name: embedding
+        capability: embedding.ruri-v3-130m
+        route: embedding-ruri-v3-130m
+        publicModel: ruri-v3-130m
+        publishModel: false
+        readiness: embedding
+      - name: tts-english
+        capability: speech.tts.english
+        route: tts-kittentts-nano
+        publicModel: kitten-tts-nano-0.8-fp32
+        publishModel: false
+        readiness: tts-speech
+      - name: system-one
+        capability: decision.system-one
+        route: system-one-ruri
+        publicModel: ruri-v3-30m-speaking-attitude
+        publishModel: false
+        readiness: system-one
+  eumenes-router:
+    description: Eumenes担当振り分けRouter。CPUで動的criteriaを採点。試用版・確率未校正、精度と会話生成への影響は未評価。
+    providers:
+      - name: system-one
+        capability: decision.system-one
+        route: system-one-router
+        publicModel: eumenes-router-v1
+        publishModel: false
+        readiness: system-one
+        description: larm.system-one.v1。stateはtext先頭2000字・previous_agentとprevious_user末尾1000字以内。choiceは名前→説明のcriteriaを1〜128件、名前96字ASCII英数字と.:_-・説明300字まで。全候補のprobabilities（合計1）と独立scores、head_revision・calibration_revisionを返す。extractは400 unsupported_question_type。超過入力は400、空きなしは503 resource_exhausted。model・endpoint・credentialはclaimから取得する。 現在は未校正の試用版（calibration_status=provisional-unfitted）。
 profileSelectors:
   imageVectorization:
     agentProfile: image-vectorization
+  imageVectorizationPhoto:
+    agentProfile: image-vectorization-photo
+  imageVectorizationTrace:
+    agentProfile: image-vectorization-trace
   ruri-user-intent:
     agentProfile: ruri-user-intent
+  ruri-context:
+    agentProfile: ruri-context
   lfm3-vl-2b:
     agentProfile: lfm3-vl-2b
-  qwen3.8-fast:
-    agentProfile: qwen3.8-fast
-  lfm3.1.7b:
-    agentProfile: lfm3.1.7b
-  lfm2.5:
-    agentProfile: lfm2.5
+  visualPerception:
+    agentProfile: visual-perception
+  decisionTraining:
+    agentProfile: decision-training-background
+  decisionGeneral:
+    agentProfile: decision-general-background
   contextStill:
     agentProfile: contextstill-background
   SAAA-gemma4-26b:
@@ -586,24 +705,54 @@ profileSelectors:
   SAAA-w-Image:
     agentProfile: saaa-conversation-gemma4-26b-voice
     services:
+      - name: mesh
+        capability: media.mesh.generate
+        protocol: larm.mesh-generation.v1
+        endpoint: /v1/3d/generations
+        model: trellis2-4b
+        startupPolicy:
+          minWarmInstances: 0
+          idleTtlSeconds: 0
+        description: TRELLIS.2による3D生成は512固定、12 steps固定（要求にstepsフィールドは送らない）、GLB出力。sourceは既存のimage-artifact ID、またはpromptを指定。画像はPNG/WebP、20 MiB以内、最大4096px。3D要求に任意URL・ホストパス・直接uploadは受け付けない。端末画像はPOST /v1/image-artifacts/importsで画像IDを取得して指定する（Control認証、multipartのfile 1個、UUIDキー、JPEG/PNG/WebP静止画16 MiB・各辺2000pxまで。WebP圧縮payloadは再圧縮せず保存）。prompt入力のsource.imageModelは同じcatalogのmedia.image.generateサービスのmodelを使用する（元画像は768角・選択モデルの既定steps・PNG、imageModel省略時はプライマリ画像生成）。Control BearerとIdempotency-Key UUIDが必要。Agent Connection取得・Profile切替は不要。HTTP 202でjobを返し、statusUrlまたはeventsUrlを追跡する。既定seedは42。ライブラリは/v1/3d/assets。生成完了後にworkerを停止。WebP対応viewerまたはBlender 4.0以降で表示する。
       - name: image
         capability: media.image.generate
         protocol: larm.image-generation.v1
         endpoint: /v1/images/generations
-        model: qwen-image-2.1-turbo
-        description: Qwen-Image 2.1 Turbo AD-Q4_Kによる画像生成。POSTでpromptを指定すると起動し、画像保存後に停止します。width/heightは縦横それぞれ100〜1280の整数を自由指定できます（省略時512）。内部では各辺を32の倍数へ切り上げて生成し、指定どおりの寸法へ縮小して返します。stepsは8固定、seedは任意、formatはwebpまたはpng（省略時webp）。このPCで起動から応答まで512角約16秒・768角約31秒・1024角約58秒、中間サイズの個別生成試験では1216角約87秒・1280角約97秒でした。応答のartifacts[0].contentUrlをControlのURLに解決してGETすると画像を取得できます。写真・イラスト・構図検討に対応。参照画像による編集はこのAPIでは未対応。
+        model: minimax-h3-image
+        description: プライマリはMiniMax H3 Image Q8_0（model=minimax-h3-image、6 steps）、セカンダリはQwen-Image 2.1 Turbo AD-Q4_K（model=qwen-image-2.1-turbo、8 steps）。同じPOST /v1/images/generationsでmodelを選択し、省略時はH3を起動します。指定モデルが未準備なら503 image_model_unavailableを返します。FLUXは廃止しました。width/heightは各100〜2048の整数（省略時512）。H3は日本語等の依頼をCPUで英語描写へ整え、指定された引用文字やコードを保持します。詳細な英語描写はそのまま使用します。内部は約4MPを目標に拡大し、最大辺2048・64刻みに制限して指定寸法へ縮小します。Qwenは32刻みの整列のみ。元の依頼と実効prompt・内部寸法は生成履歴で確認できます。内部高解像度化により生成時間が増え、顔や文字の正確性は保証しません。stepsは省略推奨、指定時は選択モデルの固定値のみ。seedは任意（既定0）、formatはwebpまたはpng（既定webp）。画像と生成文章・設定を保存し、モデル停止後に応答します。artifacts[0].contentUrlをControlのURLに解決して画像を取得し、GET /v1/image-artifacts/{id}/generationで生成履歴を取得できます。いずれもControl認証が必要です。参照画像による編集は未対応。
         startupPolicy:
           minWarmInstances: 0
           idleTtlSeconds: 0
+  SAAA-w-video:
+    agentProfile: saaa-conversation-gemma4-26b-voice
+    services:
+      - name: video
+        capability: media.video.generate
+        protocol: larm.video-generation.v1
+        endpoint: /v1/videos/generations
+        model: hyperflow-h3-flash
+        startupPolicy:
+          minWarmInstances: 0
+          idleTtlSeconds: 0
+        description: プライマリ動画生成はHyperFlow H3 Flash FL2VA 13.7B Q4_K_M。テキストから480×480・5秒・24fpsを4ステップで生成し、元データからWebM（AV1 10bit CRF24・preset6＋Opus 96kbps stereo）へ自動圧縮して保存します。POST /v1/videos/generationsにpromptと任意seed（既定42）、titleを指定。Control BearerとIdempotency-Key UUIDが必要で、Agent Connection取得は不要です。HTTP 202のstatusUrlまたはeventsUrlを追跡し、completed後にresult.contentUrlから取得します。result.mimeTypeは新規動画がvideo/webm、既存MP4はvideo/mp4です。拡張子やMIMEをMP4に固定せず、返却値に従って再生・保存してください。result.encodingとmetadataに圧縮設定・conversionSecondsを記録します。生成には実測約9分、WebM圧縮は比較試験で約2秒です。他のオンデマンド処理中は409 on_demand_busy、動画の受理から起動・生成・保存・停止確認までは他の新規オンデマンド処理を409で拒否します。メモリ判定は既存の実測空きと安全余裕を使います。DELETE /v1/videos/generations/{id}で取消、GET /v1/videosで保存一覧、DELETE /v1/videos/{id}で削除。完了後にモデルを停止し、動画は保持します。同じ依頼IDは元のジョブを返し、再起動で中断したジョブは自動再生成しません。参照画像、他の寸法・長さ・ステップは未対応。速さや身体・衣装の細部の再現には限界があります。
   SAAA-w-music:
     agentProfile: saaa-conversation-gemma4-26b-voice
     services:
+      - name: mesh
+        capability: media.mesh.generate
+        protocol: larm.mesh-generation.v1
+        endpoint: /v1/3d/generations
+        model: trellis2-4b
+        startupPolicy:
+          minWarmInstances: 0
+          idleTtlSeconds: 0
+        description: TRELLIS.2による3D生成は512固定、12 steps固定（要求にstepsフィールドは送らない）、GLB出力。sourceは既存のimage-artifact ID、またはpromptを指定。画像はPNG/WebP、20 MiB以内、最大4096px。3D要求に任意URL・ホストパス・直接uploadは受け付けない。端末画像はPOST /v1/image-artifacts/importsで画像IDを取得して指定する（Control認証、multipartのfile 1個、UUIDキー、JPEG/PNG/WebP静止画16 MiB・各辺2000pxまで。WebP圧縮payloadは再圧縮せず保存）。prompt入力のsource.imageModelは同じcatalogのmedia.image.generateサービスのmodelを使用する（元画像は768角・選択モデルの既定steps・PNG、imageModel省略時はプライマリ画像生成）。Control BearerとIdempotency-Key UUIDが必要。Agent Connection取得・Profile切替は不要。HTTP 202でjobを返し、statusUrlまたはeventsUrlを追跡する。既定seedは42。ライブラリは/v1/3d/assets。生成完了後にworkerを停止。WebP対応viewerまたはBlender 4.0以降で表示する。
       - name: music
         capability: media.music.generate
         protocol: larm.music-generation.v1
         endpoint: /v1/music/generations
-        model: ace-step-1.5
-        description: ACE-Step 1.5 Turboによる楽曲生成。POSTでprompt（曲調・編成）を指定すると起動し、音声保存後に停止します。durationSecondsは曲の長さを1〜600秒で指定（省略時180秒）。qualityはfast（4ステップ・高速試作）、balanced（8ステップ・標準、省略時）、high（12ステップ）から選択。試作例：{"prompt":"軽快なピアノのBGM","durationSeconds":30,"quality":"fast","instrumental":true}。instrumentalは歌なし指定（省略時false）で、trueの場合はlyricsを指定しません。歌詞はlyrics、seedは任意、outputFormatはopus・mp3・wav・flac（省略時opus、128 kbps VBR・48 kHz）。Opusは一時的な32 bit浮動小数点WAVから変換し、中間音声は変換直後に削除します。title（曲名）とtags（タグ一覧）は任意。説明からテンポ・雰囲気・ジャンル・楽器のタグを自動生成します。GET /v1/music/tagsでタグと曲数を取得し、GET /v1/music/tracks?tags=アップテンポ,明るいで複数タグに絞れます。sort=createdAt&order=ascで古い順（既定は新しい順）、q=検索語&sort=relevanceで一致度順を指定できます。楽曲・お気に入り・タグ一覧はすべて既定50件（limitは1〜100）。nextCursorをcursorに渡すと続き、totalは全件数です。ページ継続時は同じAPIで検索・タグ・並び順を維持し、生成・削除後のタグ一覧は先頭から再取得してください。完成曲は既定で期限なしに保存し、GET /v1/music/tracks?q=検索語で曲名・prompt・歌詞・タグを検索できます（limitは1〜100、nextCursorをcursorに渡すと続き）。GET /v1/music/tracks/{id}/audioで再生、GET /v1/music/favoritesでお気に入り一覧、PUTまたはDELETE /v1/music/generations/{id}/favoriteで登録・解除、DELETE /v1/music/tracks/{id}で楽曲を削除できます。容量上限では自動削除せずmusic_storage_fullで保存を拒否します。HTTP 202で返るjobIdを使いGET /v1/music/generations/{jobId}で状態を確認し、statusがcompletedになったらresult.audioUrlをControlのURLに解決してGETすると音声を取得できます。短い曲とfast設定で試作し、必要な長さとbalanced設定で本番生成できます。起動時間が加わり、highで音質向上を保証するものではありません。参照音源による編集は未対応。
+        model: auto
+        description: 要求に応じた音声生成。instrumental:trueはStable Audio 3 Small Music、instrumental:false（既存互換の既定）はACE-Step 1.5 Turbo Normalでボーカル生成。歌詞はlyricsに指定します。効果音はtask:"sound-effect"またはmodel:"stable-audio-3-small-sfx"でStable Audio 3 Small SFXを使います。XLは使用しません。既存のmodel:"ace-step-1.5"と"acestep-v15-turbo"も自動選択の互換名です。POSTでprompt（曲調・編成）を指定すると起動し、音声保存後に停止します。durationSecondsはStable Music・SFXでは1〜120秒、ACE-Stepでは1〜600秒で小数も指定できます。省略時は歌なし120秒、効果音5秒、ボーカル180秒です。Stable Musicのモデルだけを明示した場合は歌なしを既定とします。明示された長さを自動短縮しません。GET /v1/music/providersのmodelsで用途別の既定値と上限を確認できます。qualityはfast（4ステップ・高速試作）、balanced（8ステップ・標準、省略時）、high（12ステップ）から選択。試作例：{"prompt":"軽快なピアノのBGM","durationSeconds":30,"quality":"fast","instrumental":true}。instrumentalは歌なし指定（省略時false）で、trueの場合はlyricsを指定しません。歌詞はlyrics、seedは任意、outputFormatはopus・mp3・wav・flac（省略時opus、128 kbps VBR・48 kHz）。OpusはACE-Stepの一時WAV32またはStable Audioのメモリ上のWAV16から変換します。ACE-Stepの中間ファイルは変換直後に削除し、Stable Audioは中間ファイルを作りません。Stable Audioのbpm・key・timeSignatureはプロンプトへのヒントで、厳密な制御ではありません。providerOptionsはStable Audioではguidance_scale（0〜10）のみ指定できます。title（曲名）とtags（タグ一覧）は任意。説明からテンポ・雰囲気・ジャンル・楽器のタグを自動生成します。GET /v1/music/tagsでタグと曲数を取得し、GET /v1/music/tracks?tags=アップテンポ,明るいで複数タグに絞れます。sort=createdAt&order=ascで古い順（既定は新しい順）、q=検索語&sort=relevanceで一致度順を指定できます。楽曲・お気に入り・タグ一覧はすべて既定50件（limitは1〜100）。nextCursorをcursorに渡すと続き、totalは全件数です。ページ継続時は同じAPIで検索・タグ・並び順を維持し、生成・削除後のタグ一覧は先頭から再取得してください。完成曲は既定で期限なしに保存し、GET /v1/music/tracks?q=検索語で曲名・prompt・歌詞・タグを検索できます（limitは1〜100、nextCursorをcursorに渡すと続き）。GET /v1/music/tracks/{id}/audioで再生、GET /v1/music/favoritesでお気に入り一覧、PUTまたはDELETE /v1/music/generations/{id}/favoriteで登録・解除、DELETE /v1/music/tracks/{id}で楽曲を削除できます。容量上限では自動削除せずmusic_storage_fullで保存を拒否します。HTTP 202で返るjobIdを使いGET /v1/music/generations/{jobId}で状態を確認し、statusがcompletedになったらresult.audioUrlをControlのURLに解決してGETすると音声を取得できます。短い曲とfast設定で試作し、必要な長さとbalanced設定で本番生成できます。起動時間が加わり、highで音質向上を保証するものではありません。参照音源による編集は未対応。
         startupPolicy:
           minWarmInstances: 0
           idleTtlSeconds: 0
@@ -611,6 +760,14 @@ profileSelectors:
     agentProfile: contextstill-embedding
   backchannelQwen35:
     agentProfile: contextstill-backchannel-qwen35-2b
+  lfm2.5:
+    agentProfile: lfm2.5
+  qwen3.8-fast:
+    agentProfile: qwen3.8-fast
+  lfm3.1.7b:
+    agentProfile: lfm3.1.7b
   ornith1.5Strix-vision:
     agentProfile: ornith1.5Strix-vision
+  eumenes-router:
+    agentProfile: eumenes-router
 compatibilityAliases: {}

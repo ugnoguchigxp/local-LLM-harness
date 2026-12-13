@@ -10,23 +10,49 @@ test("Turbo advertised model and eight-step schedule are the public generation c
   }
 });
 
+test("H3 selection uses six steps and FLUX is retired", () => {
+  for (const input of [{ model: "minimax-h3-image" }, { model: "minimax-h3-image", steps: 6 }]) {
+    expect(imageGenerationRequestSchema.safeParse({ prompt: "A studio portrait", ...input }).success).toBe(true);
+  }
+  for (const input of [{ steps: 16 }, { model: "qwen-image-2.1-turbo", steps: 16 },
+    { model: "minimax-h3-image", steps: 8 }, { model: "flux-3-image-klein" }]) {
+    expect(imageGenerationRequestSchema.safeParse({ prompt: "A studio portrait", ...input }).success).toBe(false);
+  }
+  const document = createOpenApiDocument("test") as {
+    components: { schemas: { ImageGenerationRequest: { properties: Record<string, unknown> } } };
+  };
+  expect(document.components.schemas.ImageGenerationRequest.properties.model).toMatchObject({
+    enum: ["minimax-h3-image", "qwen-image-2.1-turbo"],
+  });
+});
+
 test("OpenAPI advertises the integer dimension range and exact output behavior", () => {
   const document = createOpenApiDocument("test") as {
     components: { schemas: { ImageGenerationRequest: { properties: Record<string, unknown> } } };
   };
   for (const axis of ["width", "height"]) {
     expect(document.components.schemas.ImageGenerationRequest.properties[axis])
-      .toMatchObject({ type: "integer", minimum: 100, maximum: 1280,
+      .toMatchObject({ type: "integer", minimum: 100, maximum: 2048,
         description: expect.stringContaining("exact") });
   }
 });
 
-test("image dimensions independently accept integer pixels from 100 through 1280", () => {
+test("image service advertises independent Control authentication and bounded failure responses", () => {
+  const document = createOpenApiDocument("test") as {
+    paths: Record<string, { post: { description: string; responses: Record<string, unknown> } }>;
+  };
+  const operation = document.paths["/v1/images/generations"]!.post;
+  expect(operation.description).toContain("Agent Connection creation, readiness polling, renewal and Provider credentials are not required");
+  expect(operation.description).toContain("60 seconds");
+  for (const status of ["409", "503", "504"]) expect(operation.responses[status]).toBeDefined();
+});
+
+test("image dimensions independently accept integer pixels from 100 through 2048", () => {
   for (const axis of ["width", "height"]) {
-    for (const value of [100, 101, 127, 256, 512, 777, 1200, 1279, 1280]) {
+    for (const value of [100, 101, 127, 256, 512, 777, 1200, 1279, 1280, 1536, 2048]) {
       expect(imageGenerationRequestSchema.safeParse({ prompt: "A photo", [axis]: value }).success).toBe(true);
     }
-    for (const value of [99, 1281, 2048, 100.5, true, "1200", null]) {
+    for (const value of [99, 2049, 4096, 100.5, true, "1200", null]) {
       expect(imageGenerationRequestSchema.safeParse({ prompt: "A photo", [axis]: value }).success).toBe(false);
     }
   }

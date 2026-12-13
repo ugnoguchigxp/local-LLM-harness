@@ -7,7 +7,6 @@ export {
   type LlamaSwapProcess,
   type LlamaSwapRequest,
 } from "./llama-swap";
-export { prepareLlamaChatRequest, LlamaChatRequestError } from "./llama-chat";
 export {
   createRuntimeBackend,
   RoutingBackend,
@@ -19,7 +18,8 @@ export {
   type SystemdBackendOptions,
   type SystemdServiceControl,
 } from "./systemd";
-export { MediaVariantStopError, MediaVariantBusyError, MediaVariantManager, type MediaVariant } from "./media-variants";
+export { MediaVariantStopError, MediaVariantBusyError, MediaVariantResourceError, MediaVariantManager, type MediaVariant } from "./media-variants";
+export { systemServiceAnonymousMemoryBytes } from "./service-memory";
 export {
   LifecycleError,
   type ProviderInstanceHealth,
@@ -96,8 +96,13 @@ export { SystemdProcessBackend, LocalServiceRoutingBackend, processServiceObserv
 
 export * from "./chat-input-tokenizer";
 export { LocalUsageRetentionStore, type UsageRetentionSnapshot } from "./usage-retention-store";
-export * from "./linux-monitoring";
-export * from "./kernel-monitoring";
+export { ImageImportError, pythonImageNormalizer, type ImageNormalizer, type NormalizedImage } from "./image-import-normalizer";
+export { LinuxCpuComputeExecutor } from "./compute/executor";
 export { LlamaPromptRetention } from "./prompt-retention";
 
+export * from "./llama-chat";
+
 export * from "./native-text-chat-input";
+export * from "./docling-files";
+export * from "./linux-monitoring";
+export * from "./kernel-monitoring";

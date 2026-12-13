@@ -58,7 +58,7 @@ embedding_dir="$(target_path /srv/ai/models/multilingual-e5-small-onnx-qint8)"
 laya_dir="$(target_path /srv/ai/models/laya-multilingual)"
 ruri_dir="$(target_path /srv/ai/models/ruri-v3-30m)"
 ruri_derived_dir="$(target_path /srv/ai/models/ruri-speaking-attitude-v1)"
-d1_dir="$(target_path /srv/ai/models/d1-2b)"
+d1_dir="$(target_path /srv/ai/models/d1-3b)"
 candidate_dir="$(target_path /srv/ai/apps/larm-candidates)"
 release_dir="$(target_path /srv/ai/apps/larm-releases)"
 release_inbox_dir="$(target_path /var/lib/larm/release-inbox)"
@@ -69,6 +69,8 @@ provider_config_dir="$(target_path /var/lib/larm/provider-config)"
 context_source_dir="$(target_path /srv/ai/context-sources)"
 generated_image_dir="$(target_path /srv/ai/data/generated/images)"
 generated_music_dir="$(target_path /srv/ai/data/generated/music)"
+generated_mesh_dir="$(target_path /srv/ai/data/generated/3d)"
+generated_video_dir="$(target_path /srv/ai/data/generated/videos)"
 generated_music_upstream_dir="$(target_path /srv/ai/data/generated/music-upstream)"
 release_private_key="${release_builder_dir}/signing-key.pem"
 release_public_key="${credential_dir}/release-signing.pub"
@@ -107,7 +109,7 @@ systemctl_run() {
 if [[ "${install_scope}" == "gateway" ]]; then
   units=(larm-daemon.service larm-inference-audit-prune.service larm-inference-audit-prune.timer larm-release-activator.service larm-release-activator.path larm-http-provider-monitor.service larm-http-provider-monitor.timer)
   enabled_units=(larm-daemon.service larm-inference-audit-prune.timer larm-release-activator.path larm-http-provider-monitor.timer)
-  data_directories=("${staging_dir}" "${rollback_dir}" "${state_dir}" "${audit_dir}" "${candidate_dir}" "${release_inbox_dir}" "${release_builder_dir}" "${http_soak_dir}" "${context_source_dir}" "${generated_image_dir}" "${generated_music_dir}" "${generated_music_upstream_dir}")
+  data_directories=("${staging_dir}" "${rollback_dir}" "${state_dir}" "${audit_dir}" "${candidate_dir}" "${release_inbox_dir}" "${release_builder_dir}" "${http_soak_dir}" "${context_source_dir}" "${generated_image_dir}" "${generated_music_dir}" "${generated_music_upstream_dir}" "${generated_mesh_dir}" "${generated_video_dir}")
 else
   units=(
     llama-server.service
@@ -120,10 +122,14 @@ else
     laya-system-one.service
     ruri-system-one.service
     d1-system-one.service
+    router-system-one.service
     voicevox-tts.service
     kittentts-tts.service
     larm-music-ace-step.service
     larm-image-qwen21.service
+    larm-mesh-trellis2.service
+    larm-audio-stable.service
+    larm-video-hyperflow.service
     larm-daemon.service
     larm-inference-audit-prune.service
     larm-inference-audit-prune.timer
@@ -160,7 +166,7 @@ else
     "${context_source_dir}"
     "${generated_image_dir}"
     "${generated_music_dir}"
-    "${generated_music_upstream_dir}"
+    "${generated_music_upstream_dir}" "${generated_mesh_dir}" "${generated_video_dir}"
   )
 fi
 
@@ -232,6 +238,10 @@ for unit in "${units[@]}"; do
   safe_install_target "${unit_target}/${unit}" "unit target"
 done
 safe_install_target "${polkit_dir}/50-larm-runtime-control.rules" "polkit target"
+if [[ "${install_scope}" == "all" ]]; then
+  safe_install_target "${polkit_dir}/56-larm-router-runtime-control.rules" "router polkit target"
+  safe_install_target "${polkit_dir}/60-larm-media-control.rules" "media polkit target"
+fi
 safe_install_target "${credential_path}" "credential target"
 safe_install_target "${prompt_retention_env}" "prompt retention environment"
 safe_install_target "${audit_config_path}" "audit configuration target"
@@ -284,6 +294,14 @@ install -d -o "${system_owner}" -g "${system_group}" -m 0755 "${polkit_dir}"
 install -o "${system_owner}" -g "${system_group}" -m 0644 \
   "${repo_root}/deploy/local-node/polkit/50-larm-runtime-control.rules" \
   "${polkit_dir}/50-larm-runtime-control.rules"
+if [[ "${install_scope}" == "all" ]]; then
+  install -o "${system_owner}" -g "${system_group}" -m 0644 \
+    "${repo_root}/deploy/local-node/polkit/56-larm-router-runtime-control.rules" \
+    "${polkit_dir}/56-larm-router-runtime-control.rules"
+  install -o "${system_owner}" -g "${system_group}" -m 0644 \
+    "${repo_root}/deploy/local-node/polkit/60-larm-media-control.rules" \
+    "${polkit_dir}/60-larm-media-control.rules"
+fi
 if [[ ! -e "${provider_config_dir}/llama-swap.yaml" ]]; then
   install -o "${system_owner}" -g "${system_group}" -m 0644 \
     "${repo_root}/config/local-node/llama-swap.yaml" \
@@ -384,7 +402,7 @@ systemctl_run enable "${enabled_units[@]}"
 if [[ "${install_scope}" == "all" ]]; then
   systemctl_run disable llama-server.service qwen-asr.service whisper-asr.service \
     voicevox-tts.service qwen-tts.service larm-embedding.service laya-system-one.service ruri-system-one.service d1-system-one.service \
-    larm-music-ace-step.service larm-image-qwen21.service kittentts-tts.service granite-asr.service
+    larm-music-ace-step.service larm-image-qwen21.service larm-mesh-trellis2.service larm-audio-stable.service larm-video-hyperflow.service kittentts-tts.service granite-asr.service router-system-one.service
 fi
 
 if [[ "${install_scope}" == "gateway" ]]; then

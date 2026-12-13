@@ -26,6 +26,7 @@ test("agent provider protocols map to stable public endpoint paths", () => {
   expect(agentProviderEndpoint("openai.audio-speech.v1")).toBe("/v1/audio/speech");
   expect(agentProviderEndpoint("larm.embedding.v1")).toBe("/v1/embed");
   expect(agentProviderEndpoint("larm.image-vectorization.v1")).toBe("/v1/images/vectorize");
+  expect(agentProviderEndpoint("larm.image-vectorization.v2")).toBe("/v2/images/vectorize");
 });
 
 test("production agent profiles compile to strict protocol-aware provider contracts", () => {
@@ -34,8 +35,13 @@ test("production agent profiles compile to strict protocol-aware provider contra
   expect(catalog.profileSelectors).toEqual([
     { id: "backchannelQwen35", agentProfile: "contextstill-backchannel-qwen35-2b", services: [] },
     { id: "contextStill", agentProfile: "contextstill-background", services: [] },
+    { id: "decisionGeneral", agentProfile: "decision-general-background", services: [] },
+    { id: "decisionTraining", agentProfile: "decision-training-background", services: [] },
     { id: "embeddingCanary", agentProfile: "contextstill-embedding", services: [] },
+    { id: "eumenes-router", agentProfile: "eumenes-router", services: [] },
     { id: "imageVectorization", agentProfile: "image-vectorization", services: [] },
+    { id: "imageVectorizationPhoto", agentProfile: "image-vectorization-photo", services: [] },
+    { id: "imageVectorizationTrace", agentProfile: "image-vectorization-trace", services: [] },
     { id: "lfm2.5", agentProfile: "lfm2.5", services: [] },
     { id: "lfm3-vl-2b", agentProfile: "lfm3-vl-2b", services: [] },
     { id: "lfm3.1.7b", agentProfile: "lfm3.1.7b", services: [] },
@@ -43,6 +49,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
     { id: "ornith1.5Strix-game", agentProfile: "ornith1.5Strix-game", services: [] },
     { id: "ornith1.5Strix-vision", agentProfile: "ornith1.5Strix-vision", services: [] },
     { id: "qwen3.8-fast", agentProfile: "qwen3.8-fast", services: [] },
+    { id: "ruri-context", agentProfile: "ruri-context", services: [] },
     { id: "ruri-user-intent", agentProfile: "ruri-user-intent", services: [] },
     { id: "SAAA-gemma4-26b", agentProfile: "saaa-conversation-gemma4-26b-voice", services: [] },
     { id: "SAAA-gemma4-26b-64k", agentProfile: "saaa-conversation-gemma4-26b-64k", services: [] },
@@ -50,12 +57,15 @@ test("production agent profiles compile to strict protocol-aware provider contra
       id: "SAAA-w-Image",
       agentProfile: "saaa-conversation-gemma4-26b-voice",
       services: [{
+        name: "mesh", capability: "media.mesh.generate", protocol: "larm.mesh-generation.v1", endpoint: "/v1/3d/generations",
+        model: "trellis2-4b", description: expect.stringContaining("TRELLIS"), startupPolicy: { minWarmInstances: 0, idleTtlSeconds: 0 },
+      }, {
         name: "image",
         capability: "media.image.generate",
         protocol: "larm.image-generation.v1",
         endpoint: "/v1/images/generations",
-        model: "qwen-image-2.1-turbo",
-        description: expect.stringContaining("Qwen-Image 2.1 Turbo AD-Q4_K"),
+        model: "minimax-h3-image",
+        description: expect.stringContaining("MiniMax H3 Image Q8_0"),
         startupPolicy: { minWarmInstances: 0, idleTtlSeconds: 0 },
       }],
     },
@@ -63,15 +73,23 @@ test("production agent profiles compile to strict protocol-aware provider contra
       id: "SAAA-w-music",
       agentProfile: "saaa-conversation-gemma4-26b-voice",
       services: [{
+        name: "mesh", capability: "media.mesh.generate", protocol: "larm.mesh-generation.v1", endpoint: "/v1/3d/generations",
+        model: "trellis2-4b", description: expect.stringContaining("TRELLIS"), startupPolicy: { minWarmInstances: 0, idleTtlSeconds: 0 },
+      }, {
         name: "music",
         capability: "media.music.generate",
         protocol: "larm.music-generation.v1",
         endpoint: "/v1/music/generations",
-        model: "ace-step-1.5",
+        model: "auto",
         description: expect.stringContaining("ACE-Step 1.5 Turbo"),
         startupPolicy: { minWarmInstances: 0, idleTtlSeconds: 0 },
       }],
     },
+    { id: "SAAA-w-video", agentProfile: "saaa-conversation-gemma4-26b-voice", services: [{
+      name: "video", capability: "media.video.generate", protocol: "larm.video-generation.v1", endpoint: "/v1/videos/generations",
+      model: "hyperflow-h3-flash", description: expect.stringContaining("Q4_K_M"), startupPolicy: { minWarmInstances: 0, idleTtlSeconds: 0 },
+    }] },
+    { id: "visualPerception", agentProfile: "visual-perception", services: [] },
   ]);
   expect(catalog.profiles.map((profile) => profile.id)).toEqual([
     "asr-granite",
@@ -81,7 +99,12 @@ test("production agent profiles compile to strict protocol-aware provider contra
     "contextstill-background-128k",
     "contextstill-background-64k",
     "contextstill-embedding",
+    "decision-general-background",
+    "decision-training-background",
+    "eumenes-router",
     "image-vectorization",
+    "image-vectorization-photo",
+    "image-vectorization-trace",
     "lfm2.5",
     "lfm3-vl-2b",
     "lfm3.1.7b",
@@ -89,13 +112,18 @@ test("production agent profiles compile to strict protocol-aware provider contra
     "ornith1.5Strix-game",
     "ornith1.5Strix-vision",
     "qwen3.8-fast",
+    "ruri-context",
     "ruri-user-intent",
     "saaa-backchannel-default",
     "saaa-conversation-gemma4-26b-64k",
     "saaa-conversation-gemma4-26b-voice",
+    "tts-audio8",
     "tts-default",
     "tts-english",
     "tts-expressive",
+    "tts-miyabi",
+    "tts-voicevox",
+    "visual-perception",
   ]);
   expect(catalog.audiences.map((audience) => audience.id)).toEqual([
     "saaa-desktop",
@@ -109,9 +137,6 @@ test("production agent profiles compile to strict protocol-aware provider contra
   const primary = catalog.profiles.find(profile => profile.id === "ornith1.5Strix-vision")!;
   expect(primary).toMatchObject({
     selectionPolicy: "explicit-only", canonicalProfile: "ornith1.5Strix-vision", deprecated: false, schedulingPriority: 4000,
-  });
-  expect(catalog.profiles.find(profile => profile.id === "lfm2.5")).toMatchObject({
-    selectionPolicy: "default", canonicalProfile: "lfm2.5", schedulingPriority: 4000,
   });
   expect(primary.providers.find(provider => provider.name === "llm")).toMatchObject({
     capability: "llm.general", supportedCapabilities: ["llm.general", "llm.vision"],
@@ -141,7 +166,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
         readiness: "stt-transcription",
       }, {
         name: "embedding",
-        route: "embedding-multilingual-e5-small",
+        route: "embedding-ruri-v3-130m",
         protocol: "larm.embedding.v1",
         readiness: "embedding",
       }, {
@@ -159,7 +184,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
         readiness: "system-one",
       }, {
         name: "tts",
-        route: "tts-voicevox",
+        route: "tts-miyabi",
         protocol: "openai.audio-speech.v1",
         readiness: "tts-speech",
       }, {
@@ -242,9 +267,9 @@ test("production agent profiles compile to strict protocol-aware provider contra
         },
         {
           name: "embedding",
-          capability: "embedding.multilingual-e5-small",
-          route: "embedding-multilingual-e5-small",
-          publicModel: "multilingual-e5-small",
+          capability: "embedding.ruri-v3-130m",
+          route: "embedding-ruri-v3-130m",
+          publicModel: "ruri-v3-130m",
         },
         {
           name: "llm",
@@ -268,8 +293,8 @@ test("production agent profiles compile to strict protocol-aware provider contra
         {
           name: "tts",
           capability: "speech.tts",
-          route: "tts-voicevox",
-          publicModel: "voicevox-core",
+          route: "tts-miyabi",
+          publicModel: "miyabi-tts",
         },
         {
           name: "tts-english",
@@ -306,26 +331,31 @@ test("production agent profiles compile to strict protocol-aware provider contra
     capability: "speech.tts",
     route: "tts-voicevox",
     schedulingPriority: 0,
-    profileIds: ["tts-default"],
+    profileIds: ["tts-voicevox"],
+  });
+  expect(getOpenAiModel(createOpenAiModelCatalog(catalog), "miyabi-tts", "openai.audio-speech.v1")).toMatchObject({
+    capability: "speech.tts",
+    route: "tts-miyabi",
+    profileIds: ["tts-default", "tts-miyabi"],
   });
   expect(catalog.profiles.find((profile) => profile.id === "contextstill-embedding"))
     .toMatchObject({
       selectionPolicy: "explicit-only",
       schedulingPriority: 1500,
       providers: [{
-        capability: "embedding.multilingual-e5-small",
+        capability: "embedding.ruri-v3-130m",
         protocol: "larm.embedding.v1",
-        publicModel: "multilingual-e5-small",
+        publicModel: "ruri-v3-130m",
         readiness: "embedding",
         embeddingSpace: {
           model: {
-            id: "intfloat/multilingual-e5-small",
-            revision: "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+            id: "cl-nagoya/ruri-v3-130m",
+            revision: "e3114c6ee10dbab8b4b235fbc6dcf9dd4d5ac1a6",
           },
-          dimension: 384,
-          prefixes: { query: "query: ", passage: "passage: " },
+          dimension: 512,
+          prefixes: { query: "検索クエリ: ", passage: "検索文書: " },
           normalization: "l2",
-          tokenization: { maxTokens: 512, truncation: "end", pooling: "mean" },
+          tokenization: { maxTokens: 8192, truncation: "end", pooling: "mean" },
         },
       }],
     });
@@ -350,9 +380,9 @@ test("production agent profiles compile to strict protocol-aware provider contra
       selectionPolicy: "explicit-only",
       providers: [{
         capability: "speech.tts",
-        route: "tts-voicevox",
+        route: "tts-miyabi",
         protocol: "openai.audio-speech.v1",
-        publicModel: "voicevox-core",
+        publicModel: "miyabi-tts",
         readiness: "tts-speech",
       }],
     });
@@ -514,7 +544,7 @@ test("agent profile compilation rejects unknown fields and semantic protocol dri
   expect(() => parseAgentConnectionCatalog({
     ...base,
     profileSelectors: { unknownConsumer: { agentProfile: "coding" } },
-  }, registry)).toThrow(/Invalid key in record/);
+  }, registry)).toThrow(/profileSelectors:.*unknownConsumer/);
   expect(() => parseAgentConnectionCatalog({
     ...base,
     profileSelectors: { "ornith1.5Strix-vision": { agentProfile: "missing" } },
@@ -825,14 +855,14 @@ test("v3 discovery carries embedding space and context budgets without changing 
 });
 
 test("embedding failover candidates must preserve the exact semantic space", () => {
-  const primary = registry.runtimes.find((runtime) => runtime.id === "multilingual-e5-small")!;
+  const primary = registry.runtimes.find((runtime) => runtime.id === "ruri-v3-130m")!;
   const fake = structuredClone(primary);
   fake.id = "mismatched-embedding";
   fake.embedding = { ...fake.embedding!, dimension: 768 };
   const mismatchedRegistry = structuredClone(registry);
   mismatchedRegistry.runtimes.push(fake);
   const route = mismatchedRegistry.routes.find((candidate) =>
-    candidate.id === "embedding-multilingual-e5-small"
+    candidate.id === "embedding-ruri-v3-130m"
   )!;
   route.explicitOnly = false;
   route.candidates.push({ runtime: fake.id, purpose: "primary" });
@@ -845,9 +875,9 @@ test("embedding failover candidates must preserve the exact semantic space", () 
         description: "embedding",
         providers: [{
           name: "embedding",
-          capability: "embedding.multilingual-e5-small",
-          route: "embedding-multilingual-e5-small",
-          publicModel: "multilingual-e5-small",
+          capability: "embedding.ruri-v3-130m",
+          route: "embedding-ruri-v3-130m",
+          publicModel: "ruri-v3-130m",
           readiness: "embedding",
         }],
       },
@@ -975,4 +1005,14 @@ test("agent claim validation rejects inconsistent HTTP descriptors", () => {
       },
     }],
   }).providers[0]?.baseUrl).toBe("http://127.example:9810/v1");
+});
+
+test("Ornith profiles advertise context-limited output and select budgets above the reserve", () => {
+  const registry = loadRegistry(import.meta.dir + "/../../../config/local-node");
+  const catalog = loadAgentConnectionCatalogForRegistry(configDir, registry);
+  const profile = catalog.profiles.find(p => p.id === "ornith1.5Strix-vision")!;
+  expect(profile.providers.find(p => p.name === "llm")!.contextWindow?.outputLimit).toBe("remaining-context");
+  const match = matchAgentProfileContextWindow({ catalog, profileIds: [profile.id], promptTokens: 10000, requestedOutputTokens: 8192 });
+  expect(match?.inputBudgetTokens).toBe(189832);
+  expect(matchAgentProfileContextWindow({ catalog, profileIds: [profile.id], promptTokens: 190000, requestedOutputTokens: 8192 })).toBeUndefined();
 });

@@ -8,6 +8,7 @@ import {
 import type { RuntimeBackend, RuntimeHealth } from "@larm/backends";
 import { createApp, type AppDeps } from "./app";
 import { ControlPlane } from "./controller";
+import { speechWebsocket } from "./speech-socket";
 import { Observer } from "./observer";
 
 const runtime = (
@@ -22,6 +23,10 @@ const runtime = (
   backend: "systemd" as const,
   node: "local-node",
   policy: { class: "resident" as const },
+  ...(id === "voicevox" ? { speech: { style: true,
+    speed: { minimum: 0.5, maximum: 2, default: 1 },
+    pitch_scale: { minimum: -0.15, maximum: 0.15, default: 0 },
+    intonation_scale: { minimum: 0, maximum: 2, default: 1 } } } : {}),
   resources: {
     estimatedMemoryGB: 1,
     maxConcurrentRequests: 1,
@@ -45,6 +50,9 @@ const registry: Registry = {
     runtime("qwen-general", "llm.general", "openai.chat-completions.v1", 8080),
     runtime("qwen-asr", "speech.stt", "openai.audio-transcriptions.v1", 8081),
     runtime("voicevox", "speech.tts", "openai.audio-speech.v1", 8084),
+    { ...runtime("audio8", "speech.tts", "openai.audio-speech.v1", 8095), speech: {
+      style: false, speed: { minimum: 1, maximum: 1, default: 1 },
+      pitch_scale: { minimum: 0, maximum: 0, default: 0 }, intonation_scale: { minimum: 1, maximum: 1, default: 1 } } },
     runtime("qwen-tts", "speech.tts.expressive", "openai.audio-speech.v1", 8082),
   ],
   profiles: [],
@@ -52,8 +60,9 @@ const registry: Registry = {
     { id: "llm-default", capabilities: ["llm.general"], explicitOnly: false, candidates: [{ runtime: "qwen-general", purpose: "primary" }] },
     { id: "stt-default", capabilities: ["speech.stt"], explicitOnly: false, candidates: [{ runtime: "qwen-asr", purpose: "primary" }] },
     { id: "stt-qwen", capabilities: ["speech.stt"], explicitOnly: true, candidates: [{ runtime: "qwen-asr", purpose: "primary" }] },
+    { id: "tts-audio8", capabilities: ["speech.tts"], explicitOnly: true, candidates: [{ runtime: "audio8", purpose: "primary" }] },
     { id: "tts-default", capabilities: ["speech.tts"], explicitOnly: false, candidates: [{ runtime: "voicevox", purpose: "primary" }] },
-    { id: "tts-expressive", capabilities: ["speech.tts.expressive"], explicitOnly: false, candidates: [{ runtime: "qwen-tts", purpose: "primary" }] },
+    { id: "tts-expressive", capabilities: ["speech.tts.expressive"], explicitOnly: true, candidates: [{ runtime: "qwen-tts", purpose: "primary" }] },
   ],
 };
 
@@ -74,6 +83,16 @@ const speechAgentCatalog = parseAgentConnectionCatalog({
         readiness: "tts-speech",
       }],
     },
+    audio8: {
+      description: "Temporary Audio8 speech provider",
+      providers: [{ name: "tts", capability: "speech.tts", route: "tts-audio8",
+        publicModel: "audio8-tts-realistic-0.6b", readiness: "tts-speech" }],
+    },
+    expressive: {
+      description: "Expressive speech provider",
+      providers: [{ name: "tts", capability: "speech.tts.expressive", route: "tts-expressive",
+        publicModel: "qwen3-tts-expressive", readiness: "tts-speech" }],
+    },
     asr: {
       description: "Explicit ASR provider",
       providers: [{
@@ -87,7 +106,7 @@ const speechAgentCatalog = parseAgentConnectionCatalog({
   },
 }, registry);
 
-async function makeSpeechApp(options: Partial<AppDeps>) {
+async function makeSpeechApp(options: Partial<AppDeps>, registryForTest = registry, catalog = speechAgentCatalog) {
   const health = (id: string): RuntimeHealth => ({
     runtimeId: id,
     service: "Running",
@@ -97,19 +116,19 @@ async function makeSpeechApp(options: Partial<AppDeps>) {
     httpStatus: 200,
   });
   const backend: RuntimeBackend = {
-    list: async () => registry.runtimes.map((candidate) => health(candidate.id)),
+    list: async () => registryForTest.runtimes.map((candidate) => health(candidate.id)),
     health: async (id) => health(id),
     ensure: async (candidate) => health(candidate.id),
     stop: async () => undefined,
   };
-  const observer = new Observer(registry, backend);
+  const observer = new Observer(registryForTest, backend);
   await observer.tick();
-  const control = new ControlPlane(registry, backend, observer, {
+  const control = new ControlPlane(registryForTest, backend, observer, {
     bootEpoch: "epoch-speech",
     random: () => crypto.randomUUID(),
   });
   return createApp({
-    registry,
+    registry: registryForTest,
     getState: () => observer.getState(),
     control,
     identity: {
@@ -118,15 +137,15 @@ async function makeSpeechApp(options: Partial<AppDeps>) {
       configRevision: "test",
       bootEpoch: "epoch-speech",
     },
-    agentConnectionCatalog: speechAgentCatalog,
+    agentConnectionCatalog: catalog,
     ...options,
   });
 }
 
-async function allocate(app: ReturnType<typeof createApp>, requirements: object[]) {
+async function allocate(app: ReturnType<typeof createApp>, requirements: object[], token?: string) {
   const response = await app.request("/v1/allocations", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ requirements }),
   });
   expect(response.status).toBe(200);
@@ -704,4 +723,112 @@ test.each([
   expect(response.status).toBe(status);
   expect(response.headers.get("retry-after")).toBe(retryAfter ?? null);
   expect(await response.json()).toEqual({ error });
+});
+
+
+test("Audio8 uses the same speech endpoint and accepts only declared neutral controls on both gateway paths", async () => {
+  const targets: string[] = [];
+  const app = await makeSpeechApp({ apiToken: "control-token", gatewayFetch: async (url) => {
+    targets.push(String(url));
+    return new Response("PCM", { headers: { "content-type": "audio/pcm;rate=24000;channels=1;format=s16le" } });
+  } });
+  const body = { model: "audio8-tts-realistic-0.6b", input: "こんにちは", response_format: "pcm", speed: 1, pitch_scale: 0, intonation_scale: 1 };
+  const direct = (extra: object) => app.request("/v1/audio/speech", { method: "POST", headers: {
+    authorization: "Bearer control-token", "content-type": "application/json" }, body: JSON.stringify({ ...body, ...extra }) });
+  const directResponse = await direct({});
+  expect(directResponse.status).toBe(200);
+  await directResponse.arrayBuffer();
+  const unsupported = await direct({ intonation_scale: 1.2 });
+  expect(unsupported.status).toBe(400);
+  expect(await unsupported.json()).toMatchObject({ error: { code: "unsupported_parameter", param: "intonation_scale" } });
+  const allocationId = await allocate(app, [{ capability: "speech.tts", route: "tts-audio8" }], "control-token");
+  const allocated = (extra: object) => app.request("/v1/audio/speech", { method: "POST", headers: {
+    "content-type": "application/json", "authorization": "Bearer control-token", "x-larm-allocation-id": allocationId }, body: JSON.stringify({ ...body, ...extra }) });
+  const allocatedResponse = await allocated({});
+  expect(allocatedResponse.status).toBe(200);
+  await allocatedResponse.arrayBuffer();
+  expect((await allocated({ pitch_scale: .03 })).status).toBe(400);
+  expect(targets).toEqual(["http://127.0.0.1:8095/v1/audio/speech", "http://127.0.0.1:8095/v1/audio/speech"]);
+});
+
+test("speech sockets authorize each turn, share the HTTP slot and deliver PCM before finish", async () => {
+  let forwardedBearer = false;
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(req, server) {
+      forwardedBearer ||= req.headers.has("authorization");
+      if (!server.upgrade(req)) return new Response(null, { status: 400 });
+    },
+    websocket: {
+      message(ws, raw) {
+        const { id, type, model } = JSON.parse(String(raw));
+        if (type === "start") ws.send(JSON.stringify({ id, model, type: "ready", sample_rate: 24000, channels: 1, format: "s16le" }));
+        if (type === "text") ws.send(new Uint8Array([1, 2]));
+        if (type === "finish" || type === "cancel") ws.send(JSON.stringify({ id, type: type === "finish" ? "done" : "cancelled" }));
+      },
+    },
+  });
+  const config: Registry = {
+    ...registry,
+    runtimes: [...registry.runtimes, {
+      ...runtime("miyabi", "speech.tts", "openai.audio-speech.v1", upstream.port!),
+      speech: { style: true, stream: true, duplex: true },
+    }],
+    routes: [...registry.routes, { id: "tts-miyabi", capabilities: ["speech.tts"], explicitOnly: true,
+      candidates: [{ runtime: "miyabi", purpose: "primary" }] }],
+  };
+  const model = "miyabi-tts";
+  const catalog = parseAgentConnectionCatalog({
+    version: 1, defaultAgentProfile: "other",
+    audiences: { loopback: { network: "loopback", baseUrl: "http://127.0.0.1:9810/v1" } },
+    agentProfiles: {
+      tts: { description: "Miyabi", providers: [{ name: "tts", capability: "speech.tts", route: "tts-miyabi", publicModel: model, readiness: "tts-speech" }] },
+      other: { description: "VOICEVOX", providers: [{ name: "tts", capability: "speech.tts", route: "tts-default", publicModel: "voicevox-core", readiness: "tts-speech" }] },
+    },
+  }, config);
+  const app = await makeSpeechApp({ apiToken: "control" }, config, catalog);
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch, websocket: speechWebsocket });
+  const url = new URL("/v1/audio/speech/stream", server.url);
+  const headers = { Authorization: "Bearer control" };
+  try {
+    expect((await fetch(url)).status).toBe(401);
+    expect((await fetch(url, { headers })).status).toBe(426);
+    const allocation = await allocate(app, [{ capability: "speech.tts", route: "tts-miyabi" }], "control");
+    url.protocol = "ws:";
+    for (const extra of [{}, { "x-larm-allocation-id": allocation }] as Record<string, string>[]) {
+      const ws = new WebSocket(url, { headers: { ...headers, ...extra } });
+      ws.binaryType = "arraybuffer";
+      const receive = () => new Promise<any>((resolve, reject) => {
+        ws.onmessage = ({ data }) => resolve(typeof data === "string" ? JSON.parse(data) : new Uint8Array(data));
+        ws.onclose = () => reject(new Error("socket closed early"));
+      });
+      const send = (type: string, fields: object = {}) => {
+        const response = receive();
+        ws.send(JSON.stringify({ type, id: "a", ...fields }));
+        return response;
+      };
+      await new Promise<void>((resolve, reject) => {
+        ws.onopen = () => resolve();
+        ws.onerror = () => reject(new Error("upgrade failed"));
+      });
+      try {
+        if (!("x-larm-allocation-id" in extra)) {
+          expect(await send("start", { model: "voicevox-core" })).toMatchObject({ type: "error" });
+        }
+        expect(await send("start", { model })).toMatchObject({ type: "ready" });
+        expect(await send("text", { text: "こんにちは。" })).toEqual(new Uint8Array([1, 2]));
+        const busy = await app.request("/v1/audio/speech", { method: "POST", headers: {
+          ...headers, ...extra, "content-type": "application/json",
+        }, body: JSON.stringify({ model, input: "確認" }) });
+        expect(busy.status).toBe(429);
+        expect(await send("cancel")).toMatchObject({ type: "cancelled" });
+        expect(await send("start", { model })).toMatchObject({ type: "ready" });
+        expect(await send("finish")).toMatchObject({ type: "done" });
+      } finally { ws.close(); }
+    }
+    expect(forwardedBearer).toBe(false);
+  } finally {
+    server.stop(true);
+    upstream.stop(true);
+  }
 });

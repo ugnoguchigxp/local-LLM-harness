@@ -63,14 +63,22 @@ export function registerInferenceRoutes(app: Hono, options: {
     maxBodyBytes: options.embeddingMaxBodyBytes,
   }));
 
-  app.post("/v1/images/vectorize", (c) => options.handleGateway(c, {
-    protocol: "larm.image-vectorization.v1", upstreamPath: "/v1/images/vectorize",
-    bodyMode: "buffered", maxBodyBytes: 8 * 1024 * 1024,
-  }));
   app.post("/v1/systemone", (c) => options.handleGateway(c, {
     protocol: "larm.system-one.v1",
     upstreamPath: "/v1/systemone",
     bodyMode: "buffered",
     maxBodyBytes: 2 * 1024 * 1024,
+  }));
+  app.post("/v1/vision/perceive", (c) => options.handleGateway(c, {
+    protocol: "larm.visual-perception.v1", upstreamPath: "/v1/vision/perceive",
+    bodyMode: "buffered", maxBodyBytes: 8 * 1024 * 1024,
+  }));  app.post("/v1/images/vectorize", (c) => options.handleGateway(c, {
+    protocol: "larm.image-vectorization.v1", upstreamPath: "/v1/images/vectorize",
+    bodyMode: "buffered", maxBodyBytes: 8 * 1024 * 1024,
+  }));
+
+  app.post("/v2/images/vectorize", (c) => options.handleGateway(c, {
+    protocol: "larm.image-vectorization.v2", upstreamPath: "/v2/images/vectorize",
+    bodyMode: "buffered", maxBodyBytes: 8 * 1024 * 1024,
   }));
 }

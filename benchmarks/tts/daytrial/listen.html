@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>みやび（Miyabi）日本語音声の聴き比べ</title>
+<style>
+  * { box-sizing:border-box }
+  body { font:16px/1.7 system-ui,sans-serif; background:#f3f5f3; color:#163033; margin:0 }
+  main { max-width:820px; margin:32px auto; padding:0 18px }
+  h1 { font-size:1.55rem; margin:0 }
+  header, nav, .row { display:flex; align-items:center; flex-wrap:wrap; gap:10px; justify-content:space-between }
+  button,select { font:inherit; border:1px solid #adbfbd; border-radius:9px; background:white; padding:7px 13px; color:inherit; cursor:pointer; max-width:100% }
+  button.primary,button[aria-pressed=true] { background:#005951; color:white; border-color:#005951 }
+  button:disabled { opacity:.45; cursor:default }
+  small, #meta { color:#416367 }
+  article { background:white; padding:24px; margin:18px 0; border:1px solid #dfe4e2; border-radius:16px }
+  blockquote { font-size:1.27rem; font-weight:600; margin:12px 0 20px }
+  section { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr)); gap:14px }
+  audio { display:block; width:100%; margin:9px 0 20px }
+  .row { border-top:1px solid #e1e6e5; padding:10px 0 }
+  .row button { min-width:48px; margin:2px }
+  #key { margin:6px 0; font-weight:600 }
+  #meta { font-variant-numeric:tabular-nums }
+  @media (max-width:480px) {article {padding:15px} button,select {padding:6px 8px} }
+</style>
+<main>
+  <header><h1>日本語音声の聴き比べ</h1><small>みやび（Miyabi） · A/B 試聴</small></header>
+  <p>同じ文章を A と B で聴いて、各項目で良い方を選んでください。順番は組ごとに変わります。気になる項目だけでも記録できます。</p>
+  <nav>
+    <select id="group" aria-label="試聴の種類"></select>
+    <span id="progress"></span>
+  </nav>
+  <article>
+    <div id="meta" aria-live="polite"></div>
+    <blockquote id="text"></blockquote>
+    <section>
+      <div><b>A</b><audio controls preload="metadata" aria-label="音声 A"></audio></div>
+      <div><b>B</b><audio controls preload="metadata" aria-label="音声 B"></audio></div>
+    </section>
+    <div id="votes"></div>
+    <details id="answer"><summary>組み合わせを見る</summary><div id="key"></div></details>
+  </article>
+  <nav>
+    <button id="prev">前の組</button><button id="save">評価を保存</button><button id="next" class="primary">次の組</button>
+  </nav>
+  <p><small>選択はこの画面を開いている間だけ保持します。保存すると、回答と音声の条件をまとめた JSON ファイルをダウンロードできます。音声は合成した架空の話者です。</small></p>
+</main>
+<script>
+const pairs = /*PAIRS*/[];
+const byId = id => document.getElementById(id);
+const player = Array.from(document.querySelectorAll('audio'));
+const answers = pairs.map(() => ({}));
+const groups = [...new Set(pairs.map(p => p.group))];
+const group = byId('group');
+for (const title of groups) group.add(new Option(title, title));
+let current = 0;
+const axes = ['自然さ', '読み・明瞭さ', '間・つなぎ目', '声の安定感'];
+function progress() {
+  const count = answers.filter(v => Object.keys(v).length).length;
+  byId('progress').textContent = '回答済み ' + count + ' / ' + pairs.length + ' 組';
+}
+function show(index) {
+  current = index;
+  const pair = pairs[index];
+  group.value = pair.group;
+  const within = pairs.filter(p => p.group === pair.group);
+  byId('meta').textContent = (pair.voice === 'female' ? '女性声' : '男性声') + '　' +
+    (within.indexOf(pair)+1) + ' / ' + within.length;
+  byId('text').textContent = pair.text;
+  player.forEach((node, i) => {
+    node.pause();
+    node.src = pair.clips[i].file;
+    node.onplay = () => player[1-i].pause();
+  });
+  byId('prev').disabled = index === 0;
+  byId('next').disabled = index === pairs.length-1;
+  byId('answer').open = false;
+  byId('key').textContent = 'A　' + pair.clips[0].label + '　　 B　' + pair.clips[1].label;
+  byId('votes').replaceChildren();
+  for (const axis of axes) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const options = document.createElement('div');
+    row.append(axis, options);
+    for (const value of ['A','同じ','B','保留']) {
+      const button = document.createElement('button');
+      button.textContent = value;
+      button.setAttribute('aria-label', axis+' '+value);
+      button.setAttribute('aria-pressed', String(answers[index][axis] === value));
+      button.onclick = () => {
+        if (answers[index][axis] === value) delete answers[index][axis];
+        else answers[index][axis] = value;
+        for (const choice of options.children)
+          choice.setAttribute('aria-pressed', String(choice.textContent === answers[index][axis]));
+        progress();
+      };
+      options.append(button);
+    }
+    byId('votes').append(row);
+  }
+  progress();
+}
+group.onchange = () => show(pairs.findIndex(p => p.group === group.value));
+byId('prev').onclick = () => show(current - 1);
+byId('next').onclick = () => show(current + 1);
+byId('save').onclick = () => {
+  const link = document.createElement('a');
+  const data = pairs.map((p,i) => ({...p, votes: answers[i]}));
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+  link.download = 'miyabi-listening.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+show(0);
+</script>
+</html>

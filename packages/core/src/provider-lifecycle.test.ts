@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import type { RuntimeDefinition } from "./schema";
+import { chatInputPolicySchema } from "./chat-input";
+import { promptRetentionPolicySchema } from "./prompt-retention";
 import {
   compileProviderRevision,
   managedWarmPolicy,
@@ -25,6 +27,23 @@ const runtime: RuntimeDefinition = {
     endpoint: "http://127.0.0.1:8083/upstream/qwen-fast",
   },
 };
+
+test("provider revision covers context capacity and chat input constraints", () => {
+  const contract = {
+    ...runtime,
+    resources: { ...runtime.resources, maxConcurrentRequests: 3 },
+    chatInput: chatInputPolicySchema.parse({}),
+    promptRetention: promptRetentionPolicySchema.parse({}),
+    contextPools: { defaultTokens: 131072, pools: [{ maxTokens: 131072, slots: 2 }, { maxTokens: 200000, slots: 1 }] },
+  };
+  const first = compileProviderRevision({ runtime: contract }).revision;
+  expect(compileProviderRevision({
+    runtime: { ...contract, contextPools: { ...contract.contextPools, defaultTokens: 200000 } },
+  }).revision).not.toBe(first);
+  expect(compileProviderRevision({
+    runtime: { ...contract, chatInput: { ...contract.chatInput, images: { ...contract.chatInput.images, maxImages: 1 } } },
+  }).revision).not.toBe(first);
+});
 
 test("provider revision is deterministic and changes with launch or resource input", () => {
   const first = compileProviderRevision({ runtime, runtimeRelease: "qwen-r1" });

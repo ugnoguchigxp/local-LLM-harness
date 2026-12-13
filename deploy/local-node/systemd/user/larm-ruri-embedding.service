@@ -1,0 +1,24 @@
+[Unit]
+Description=LARM Ruri v3 130m FP32 retrieval embedding provider
+After=local-fs.target
+
+[Service]
+Type=simple
+WorkingDirectory=/srv/ai/apps/larm-current/apps/embedding-provider
+Environment=HOME=/srv/ai/cache
+Environment=XDG_CACHE_HOME=/srv/ai/cache
+Environment=HF_HUB_OFFLINE=1
+Environment=TOKENIZERS_PARALLELISM=false
+Environment=OMP_NUM_THREADS=4
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=LARM_EMBEDDING_MODEL_ROOT=/srv/ai/models/ruri-v3-130m-onnx-fp32-e3114c6e-v2
+ExecStart=/srv/ai/runtimes/larm-ruri-embedding/.venv/bin/python -m uvicorn embedding_api:app --host 127.0.0.1 --port 44513 --workers 1 --no-access-log
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=120
+TimeoutStopSec=90
+LimitNOFILE=65535
+UMask=0077
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

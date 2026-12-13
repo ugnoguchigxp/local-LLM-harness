@@ -1,0 +1,30 @@
+[Unit]
+Description=LARM on-demand HyperFlow video generation
+After=network.target
+
+[Service]
+Type=simple
+User=ugnoguchi
+Group=ugnoguchi
+WorkingDirectory=/srv/ai/apps/larm-current
+Environment=HOME=/srv/ai/cache
+Environment=XDG_CACHE_HOME=/srv/ai/cache
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -B -u /srv/ai/apps/larm-current/deploy/local-node/providers/hyperflow-video-provider.py --config /srv/ai/apps/larm-current/config/local-node/video-model.json --artifact-root /srv/ai/data/generated/videos
+Restart=no
+TimeoutStartSec=30
+TimeoutStopSec=45
+KillSignal=SIGINT
+KillMode=control-group
+LimitMEMLOCK=infinity
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/srv/ai/models /srv/ai/apps/hyperflow-h3-runtime /srv/ai/apps/larm-current
+ReadWritePaths=/srv/ai/cache /srv/ai/data/generated/videos
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentConnectionClaimSchema, parseAgentConnectionCatalog, publicAgentConnectionSchema, type AgentProviderHealth, type PublicAgentConnection, type Registry } from "@larm/core";
+import { agentConnectionClaimSchema, chatInputPolicySchema, promptRetentionPolicySchema, parseAgentConnectionCatalog, publicAgentConnectionSchema, type AgentProviderHealth, type PublicAgentConnection, type Registry } from "@larm/core";
 import type { RuntimeBackend } from "@larm/backends";
 import { createAppComponents } from "./app";
 import { agentPrincipal, AgentConnectionController } from "./agent-connection-controller";
@@ -12,11 +12,13 @@ import type { SemanticReadiness } from "./semantic-readiness";
 async function fixture(options: {
   limit?: number;
   timeoutMs?: number;
+  replayLimit?: number;
   check?: (name: string) => Promise<AgentProviderHealth>;
   cold?: string[];
   unavailableLlm?: boolean;
   protectedProfile?: boolean;
   audioLimit?: number;
+  mixedContextPools?: boolean;
   onControlEvent?: (event: ControlEvent) => void;
   ensure?: (name: string, signal?: AbortSignal) => Promise<void>;
 } = {}) {
@@ -34,6 +36,13 @@ async function fixture(options: {
       deployment: { service: `${p.name}.service`, healthPort: 8080, endpoint: "http://127.0.0.1:8080" } })),
     routes: providers.map(p => ({ id: p.name, explicitOnly: true, capabilities: [p.capability], candidates: [{ runtime: p.name, purpose: "primary" }] })),
   };
+  if (options.mixedContextPools) {
+    registry.routes[0]!.capabilities.push("llm.vision");
+    registry.runtimes[0] = { ...registry.runtimes[0]!, backend: "llama-swap", capability: ["llm.general", "llm.vision"],
+      deployment: { modelId: "fixture", listen: "http://127.0.0.1", endpoint: "http://127.0.0.1:8080" },
+      chatInput: chatInputPolicySchema.parse({}), promptRetention: promptRetentionPolicySchema.parse({}),
+      contextPools: { defaultTokens: 131072, pools: [{ maxTokens: 200000, slots: 1 }, { maxTokens: 131072, slots: 2 }] } };
+  }
   const loaded = new Set(providers.map(p => p.name).filter(name => !options.cold?.includes(name) && !(name === "llm" && options.unavailableLlm)));
   const health = (runtimeId: string) => ({ runtimeId, service: loaded.has(runtimeId as "llm" | "asr" | "tts") ? "Running" as const : "Stopped" as const,
     listening: loaded.has(runtimeId as "llm" | "asr" | "tts"), healthOk: loaded.has(runtimeId as "llm" | "asr" | "tts"), busy: false });
@@ -43,7 +52,8 @@ async function fixture(options: {
   await observer.tick();
   const control = new ControlPlane(registry, backend, observer, { now, onEvent: options.onControlEvent });
   const catalog = parseAgentConnectionCatalog({ version: 1, defaultAgentProfile: "voice", audiences: { local: { network: "loopback", baseUrl: "http://127.0.0.1:9810/v1" } },
-    agentProfiles: { voice: { description: "voice", ...(options.protectedProfile ? { usageProtection: { idleSeconds: 600, retention: "until-next-profile" } } : {}), providers: providers.map(p => ({ name: p.name, capability: p.capability, readiness: p.readiness, route: p.name, publicModel: p.name })) } },
+    agentProfiles: { voice: { description: "voice", ...(options.protectedProfile ? { usageProtection: { idleSeconds: 600, retention: "until-next-profile" } } : {}), providers: providers.map(p => ({ name: p.name, capability: p.capability, readiness: p.readiness, route: p.name, publicModel: p.name,
+      ...(p.name === "llm" && options.mixedContextPools ? { contextWindow: { maxTokens: 200000, outputReserveTokens: 4096, safetyMarginTokens: 1024 } } : {}) })) } },
     profileSelectors: { "ornith1.5Strix-vision": { agentProfile: "voice" } },
   }, registry);
   const ready = (name: string): AgentProviderHealth => ({ name, capability: providers.find(p => p.name === name)!.capability, ready: true, acceptingRequests: true });
@@ -52,7 +62,7 @@ async function fixture(options: {
   const controller = new AgentConnectionController({ control, getCatalog: () => catalog, getCatalogRevision: () => "a".repeat(64),
     semantic: { check: async ({ provider }: { provider: { name: string } }) => { calls.push(provider.name); return options.check ? options.check(provider.name) : ready(provider.name); }, peek: ({ provider }: { provider: { name: string } }) => ready(provider.name) } as unknown as SemanticReadiness,
     tokenCodec: new ConnectionTokenCodec(new Uint8Array(32).fill(7), now), now,
-    readyTimeoutMs: options.timeoutMs ?? 60_000, pollIntervalMs: 1, idempotencyTtlMs: 1000, idempotencyLimit: 100,
+    readyTimeoutMs: options.timeoutMs ?? 60_000, pollIntervalMs: 1, idempotencyTtlMs: 1000, idempotencyLimit: options.replayLimit ?? 100,
     onEvent: event => events.push(event),
   });
   const create = (client: string, key = client, subset?: string[]) => controller.create({ profile: "ornith1.5Strix-vision", client, audience: "local", ...(subset ? { providers: subset } : {}), ttlSeconds: 120, allowFallback: false, deploymentPolicy: "existing-only" }, "owner", key, "http://127.0.0.1:9810/v1/agent-connections");
@@ -76,6 +86,7 @@ test("a stalled ASR or LLM cannot delay TTS claim, while whole-connection readin
     expect(new Set(f.calls)).toEqual(new Set(["asr", "llm", "tts"]));
     const partial = publicAgentConnectionSchema.parse(f.controller.get(id, "owner").body);
     expect(partial.status).toBe("probing");
+    expect(partial.phase).toBe("probing");
     expect(Object.fromEntries(partial.providers.map(p => [p.name, p.readiness]))).toEqual({ asr: "probing", llm: "probing", tts: "ready" });
     expect((await f.controller.claim(id, "owner", "openai-provider-v1", false, ["tts"])).status).toBe(200);
     expect((await f.controller.claim(id, "owner", "openai-provider-v1")).status).toBe(409);
@@ -98,6 +109,7 @@ test("full LLM KV allocation capacity does not block audio allocation or revoke 
     const partial = publicAgentConnectionSchema.parse(f.controller.get(parent.id, "owner").body);
     expect(partial.providers.find(p => p.name === "asr")?.readiness).toBe("ready");
     expect(partial.providers.find(p => p.name === "tts")?.readiness).toBe("ready");
+    expect(partial.phase).toBe("waiting-capacity");
     expect(f.control.getAllocationWaitReason(parent.allocationId)).toEqual({ reason: "runtime_capacity", runtime: "llm" });
     const claim = await f.controller.claim(parent.id, "owner", "openai-provider-v1", false, ["asr", "tts"]);
     expect(claim.status).toBe(200);
@@ -107,6 +119,7 @@ test("full LLM KV allocation capacity does not block audio allocation or revoke 
     f.advance(60_001);
     const failed = publicAgentConnectionSchema.parse(f.controller.get(parent.id, "owner").body);
     expect(failed.status).toBe("failed");
+    expect(failed.phase).toBe("terminal");
     expect(failed.providers.find(p => p.name === "tts")?.readiness).toBe("ready");
     for (const token of tokens) expect(f.controller.verifyProviderToken(token).record.status).toBe("ready");
     expect((await f.controller.claim(parent.id, "owner", "openai-provider-v1", false, ["asr"])).status).toBe(200);
@@ -118,6 +131,97 @@ test("full LLM KV allocation capacity does not block audio allocation or revoke 
     for (const token of tokens) expect(() => f.controller.verifyProviderToken(token)).toThrow();
     expect(f.control.getAllocation(held.allocationId)?.status).toBe("ready");
   } finally { f.control.beginDrain(); await f.control.flush(); }
+});
+
+test("explicit main context capacity does not apply to independent audio children", async () => {
+  const f = await fixture({ mixedContextPools: true });
+  try {
+    const request = { profile: "ornith1.5Strix-vision", client: "main-with-audio", audience: "local",
+      providers: ["llm", "asr", "tts"], contextTokens: 200000, ttlSeconds: 120, allowFallback: false, deploymentPolicy: "existing-only" } as const;
+    const result = await f.controller.create({ ...request, providers: [...request.providers] },
+      "owner", "main-with-audio", "http://127.0.0.1:9810/v1/agent-connections");
+    const parent = result.body as PublicAgentConnection;
+    await Bun.sleep(1);
+    const current = publicAgentConnectionSchema.parse(f.controller.get(parent.id, "owner").body);
+    expect(current.providers.filter(p => p.name !== "llm").every(p => p.readiness === "ready")).toBeTrue();
+    expect(current).toMatchObject({ status: "ready", phase: "ready" });
+    const claim = agentConnectionClaimSchema.parse((await f.controller.claim(parent.id, "owner", "openai-provider-v1")).body);
+    const llm = claim.providers.find(p => p.name === "llm");
+    if (llm?.apiStyle !== "openai") throw new Error("expected an OpenAI LLM descriptor");
+    expect(llm.contextWindow?.maxTokens).toBe(200000);
+    expect(claim.providers.filter(p => p.name !== "llm")).toHaveLength(2);
+    const repeated = await f.controller.create({ ...request, providers: [...request.providers] }, "owner", "new-demand", "http://127.0.0.1:9810/v1/agent-connections");
+    expect(repeated).toMatchObject({ status: 201, body: { id: parent.id, status: "ready" } });
+    await f.controller.release(parent.id, "owner");
+  } finally { f.control.beginDrain(); await f.control.flush(); }
+});
+
+test("an audio child capacity wait remains visible while the primary LLM is ready", async () => {
+  const f = await fixture({ audioLimit: 1 });
+  try {
+    const held = (await f.create("held-asr", "held-asr", ["asr"])).body as PublicAgentConnection;
+    const parent = (await f.create("voice")).body as PublicAgentConnection;
+    await Bun.sleep(1);
+    const partial = publicAgentConnectionSchema.parse(f.controller.get(parent.id, "owner").body);
+    expect(partial).toMatchObject({ status: "probing", phase: "waiting-capacity" });
+    expect(partial.providers.find(p => p.name === "llm")?.readiness).toBe("ready");
+    expect(partial.providers.find(p => p.name === "asr")?.readiness).toBe("waiting");
+    expect((await f.controller.claim(parent.id, "owner", "openai-provider-v1", false, ["llm", "tts"])).status).toBe(200);
+    await f.controller.release(held.id, "owner");
+    const deadline = performance.now() + 2000;
+    while ((f.controller.get(parent.id, "owner").body as PublicAgentConnection).status !== "ready" && performance.now() < deadline) await Bun.sleep(1);
+    expect(f.controller.get(parent.id, "owner").body).toMatchObject({ status: "ready", phase: "ready" });
+    await f.controller.release(parent.id, "owner");
+  } finally { f.control.beginDrain(); await f.control.flush(); }
+});
+
+test("cold primary deployment is not reported as probing when audio is ready", async () => {
+  let finishStartup!: () => void;
+  const startup = new Promise<void>(resolve => { finishStartup = resolve; });
+  const f = await fixture({ cold: ["llm"], ensure: async name => { if (name === "llm") await startup; } });
+  try {
+    const parent = (await f.create("voice")).body as PublicAgentConnection;
+    await Bun.sleep(1);
+    const partial = publicAgentConnectionSchema.parse(f.controller.get(parent.id, "owner").body);
+    expect(partial).toMatchObject({ status: "probing", phase: "deploying" });
+    expect(partial.providers.find(p => p.name === "llm")?.readiness).toBe("deploying");
+    expect(partial.providers.filter(p => p.name !== "llm").every(p => p.readiness === "ready")).toBeTrue();
+    finishStartup();
+    await f.control.flush();
+    const deadline = performance.now() + 2000;
+    while ((f.controller.get(parent.id, "owner").body as PublicAgentConnection).status !== "ready" && performance.now() < deadline) await Bun.sleep(1);
+    expect(f.controller.get(parent.id, "owner").body).toMatchObject({ status: "ready", phase: "ready" });
+    await f.controller.release(parent.id, "owner");
+  } finally { finishStartup(); f.control.beginDrain(); await f.control.flush(); }
+});
+
+test("release is terminal before child cleanup and a late probe cannot resurrect the parent", async () => {
+  let finishProbe!: () => void;
+  const probe = new Promise<void>(resolve => { finishProbe = resolve; });
+  const f = await fixture({ check: async name => { if (name === "llm") await probe; return f.ready(name); } });
+  let finishCleanup!: () => void;
+  const cleanup = new Promise<void>(resolve => { finishCleanup = resolve; });
+  const releaseAllocation = f.control.releaseAllocation.bind(f.control);
+  f.control.releaseAllocation = async (...args) => { const result = await releaseAllocation(...args); await cleanup; return result; };
+  try {
+    const parent = (await f.create("voice")).body as PublicAgentConnection;
+    await Bun.sleep(1);
+    const partial = publicAgentConnectionSchema.parse(f.controller.get(parent.id, "owner").body);
+    expect(partial.phase).toBe("probing");
+    const released = f.controller.release(parent.id, "owner");
+    await Bun.sleep(1);
+    f.advance(60_001);
+    expect(f.controller.get(parent.id, "owner").body).toMatchObject({ status: "released", phase: "terminal" });
+    expect((f.controller.get(parent.id, "owner").body as PublicAgentConnection).error).toBeUndefined();
+    finishProbe();
+    finishCleanup();
+    await released;
+    await Bun.sleep(1);
+    const terminal = publicAgentConnectionSchema.parse(f.controller.get(parent.id, "owner").body);
+    expect(terminal.status).toBe("released");
+    expect(terminal.error).toBeUndefined();
+    expect(f.control.getAllocations().every(a => a.status === "released")).toBeTrue();
+  } finally { finishProbe(); finishCleanup(); f.control.beginDrain(); await f.control.flush(); }
 });
 
 test("warm repeated demand preserves each allocation and credentials while another LLM request is active", async () => {
@@ -204,6 +308,7 @@ test("HTTP: held LLM KV, protection and model handover cannot block independentl
       parent = publicAgentConnectionSchema.parse(await (await app.request(`/v1/agent-connections/${parent.id}`, { headers: controlHeaders })).json());
     }
     expect(parent.providers.find(p => p.name === "llm")?.readiness).toBe("waiting");
+    expect(parent.phase).toBe("waiting-capacity");
     expect(parent.providers.filter(p => p.name !== "llm").every(p => p.readiness === "ready")).toBeTrue();
     const claimed = await app.request(`/v1/agent-connections/${parent.id}/claim`, { method: "POST", headers: controlHeaders,
       body: JSON.stringify({ format: "openai-provider-v1", providers: ["asr", "tts"] }) });
@@ -299,6 +404,60 @@ test("rejected LLM allocation does not discard ready audio connections", async (
     expect((await f.controller.claim(parent.id, "owner", "openai-provider-v1", false, ["asr", "tts"])).status).toBe(200);
     await f.controller.release(parent.id, "owner");
     expect(f.control.getAllocations().every(allocation => allocation.status === "released")).toBeTrue();
+  } finally { f.control.beginDrain(); await f.control.flush(); }
+});
+
+test("a replacement parent reuses active audio and survives release of the prior connection", async () => {
+  const f = await fixture({ unavailableLlm: true });
+  try {
+    const old = publicAgentConnectionSchema.parse((await f.create("voice", "one")).body);
+    const replacement = publicAgentConnectionSchema.parse((await f.create("voice", "two")).body);
+    expect(replacement.id).not.toBe(old.id);
+    expect(f.control.getAllocations().filter(allocation => allocation.status === "ready")).toHaveLength(2);
+    expect(await f.controller.release(old.id, "owner")).toMatchObject({ status: 204 });
+    await Bun.sleep(1);
+    expect((await f.controller.claim(replacement.id, "owner", "openai-provider-v1", false, ["asr", "tts"])).status).toBe(200);
+    expect(f.control.getAllocations().filter(allocation => allocation.status === "ready")).toHaveLength(2);
+    await f.controller.release(replacement.id, "owner");
+  } finally { f.control.beginDrain(); await f.control.flush(); }
+});
+
+test("provider health completing after release cannot report success", async () => {
+  const checked = Promise.withResolvers<void>();
+  const late = Promise.withResolvers<AgentProviderHealth>();
+  let immediate = true;
+  const f = await fixture({ check: async name => {
+    if (immediate) return f.ready(name);
+    checked.resolve();
+    return late.promise;
+  } });
+  try {
+    const created = publicAgentConnectionSchema.parse((await f.create("voice", "individual", ["llm"])).body);
+    immediate = false;
+    const pending = f.controller.providerHealth(created.id, "llm", "owner");
+    await checked.promise;
+    await f.controller.release(created.id, "owner");
+    late.resolve(f.ready("llm"));
+    expect(await pending).toMatchObject({ status: 409, body: { error: { code: "connection_inactive" } } });
+  } finally { late.resolve(f.ready("llm")); f.control.beginDrain(); await f.control.flush(); }
+});
+
+test("mixed renewal rotates all selected credentials or preserves them on rejection", async () => {
+  const f = await fixture({ replayLimit: 2 });
+  try {
+    const parent = publicAgentConnectionSchema.parse((await f.create("voice")).body);
+    await Bun.sleep(1);
+    const selected = ["llm", "asr", "tts"];
+    const claim = () => f.controller.claim(parent.id, "owner", "openai-provider-v1", false, selected);
+    const before = agentConnectionClaimSchema.parse((await claim()).body);
+    const renewed = await f.controller.renew(parent.id, 240, "owner", "renew-one");
+    expect(renewed.status).toBe(200);
+    for (const provider of before.providers) expect(() => f.controller.verifyProviderToken(provider.credential.token)).toThrow();
+    expect((await f.controller.renew(parent.id, 240, "owner", "renew-two")).status).toBe(200);
+    const current = agentConnectionClaimSchema.parse((await claim()).body);
+    expect(await f.controller.renew(parent.id, 360, "owner", "full")).toMatchObject({ status: 503, body: { error: { code: "idempotency_capacity" } } });
+    expect(publicAgentConnectionSchema.parse(f.controller.get(parent.id, "owner").body).expiresAt).toBe(current.expiresAt);
+    for (const provider of current.providers) expect(f.controller.verifyProviderToken(provider.credential.token).provider.name).toBe(provider.name);
   } finally { f.control.beginDrain(); await f.control.flush(); }
 });
 

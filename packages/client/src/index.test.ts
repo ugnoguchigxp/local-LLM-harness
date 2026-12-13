@@ -507,6 +507,7 @@ test("v3 agent profile discovery preserves advertised Chat Completions context b
       observed = new Request(input.toString(), init);
       return json({
         contractVersion: "agent-connection.v3",
+        services: [{ name: "mesh", capability: "media.mesh.generate", protocol: "larm.mesh-generation.v1", endpoint: "/v1/3d/generations", url: "http://127.0.0.1:9810/v1/3d/generations", model: "catalog-selected-model", description: "512, fixed steps" }],
         catalogRevision: "catalog-test",
         defaultAgentProfile: "coding",
         profiles: [{
@@ -523,6 +524,9 @@ test("v3 agent profile discovery preserves advertised Chat Completions context b
             protocol: "openai.chat-completions.v1",
             endpoint: "/v1/chat/completions",
             model: "qwen-agent-worker",
+            ...(new URL(observed.url).searchParams.get("contextCapacity") === "true" ? {
+              contextCapacity: { defaultTokens: 32_768, choices: [{ tokens: 32_768, requiresFallback: false }] },
+            } : {}),
             contextWindow: {
               maxTokens: 65_536,
               outputReserveTokens: 4_096,
@@ -536,13 +540,36 @@ test("v3 agent profile discovery preserves advertised Chat Completions context b
     },
   });
 
-  expect((await client.listAgentProfilesV3()).profiles[0]!.providers[0]!.contextWindow)
+  const catalog = await client.listAgentProfilesV3();
+  expect(catalog.services[0]).toMatchObject({ model: "catalog-selected-model" });
+  expect(catalog.services[0]!.url).toBe("http://127.0.0.1:9810/v1/3d/generations");
+  expect(catalog.profiles[0]!.providers[0]!.contextWindow)
     .toEqual({ maxTokens: 65_536, outputReserveTokens: 4_096, safetyMarginTokens: 1_976 });
   expect(new URL(observed!.url).pathname).toBe("/v3/agent-profiles");
   expect(observed!.headers.get("authorization")).toBe("Bearer profile-token");
 
   await client.listAgentProfilesV3("SAAA-gemma4-26b");
   expect(new URL(observed!.url).searchParams.get("profile")).toBe("SAAA-gemma4-26b");
+  const options = await client.listAgentProfileContextCapacity("SAAA-gemma4-26b");
+  expect(new URL(observed!.url).searchParams.get("contextCapacity")).toBe("true");
+  expect(options.profiles[0]?.providers[0]?.contextCapacity?.defaultTokens).toBe(32_768);
+});
+
+test("wait for a selected non-audio provider checks claimability and replay policies are opt-in", async () => {
+  const { connection } = decisionConnectionFixture("aconn_epoch-test_probe", "2026-08-28T00:05:00.000Z");
+  const probing = { ...connection, status: "probing" as const, providers: connection.providers.map(provider => ({ ...provider, claimable: false })) };
+  const requests: Request[] = [];
+  const client = new LarmClient({
+    baseUrl: "http://127.0.0.1:9810",
+    fetch: async (input, init) => { requests.push(new Request(input.toString(), init)); return json(connection); },
+  });
+  const ready = await client.waitForAgentConnection(probing, { providers: [connection.providers[0]!.name], pollIntervalMs: 1 });
+  expect(ready.status).toBe("ready");
+  expect(requests).toHaveLength(1);
+  await client.createAgentConnection({ profile: "contextStill", audience: "same-host" }, { demandReplay: "demand-v1" });
+  await client.renewAgentConnection(connection.id, 120, { renewalReplay: "ttl-v1" });
+  expect(requests[1]?.headers.get("x-larm-connection-idempotency")).toBe("demand-v1");
+  expect(requests[2]?.headers.get("x-larm-renewal-idempotency")).toBe("ttl-v1");
 });
 
 test("reference client reads strict service activity and uses the optional control bearer", async () => {
@@ -1757,4 +1784,14 @@ test("SDK waits for and claims TTS even when the connection's LLM failed", async
   expect(claim.providers.map(provider => provider.name)).toEqual(["tts"]);
   expect(await requests.at(-1)!.json()).toEqual({ format: "openai-provider-v1", providers: ["tts"] });
   await expect(client.waitForAgentConnection(connection, { providers: ["llm"], timeoutMs: 100 })).rejects.toMatchObject({ code: "connection_not_ready" });
+});
+
+test("client preserves memory reason and retry guidance as a LarmApiError", async () => {
+  const { memoryResourceError } = await import("@larm/core");
+  const body = { error: memoryResourceError("memory_exhausted", "needs 32 GiB")! };
+  let calls = 0;
+  const client = new LarmClient({ baseUrl: "http://127.0.0.1:9810", fetch: async () => { calls++; return json(body, "epoch-test", 503); } });
+  await expect(client.allocate({ requirements: [{ capability: "llm.general", route: "llm-default" }], ttlSeconds: 120 }))
+    .rejects.toMatchObject({ constructor: LarmApiError, status: 503, code: "resource_exhausted", responseBody: body });
+  expect(calls).toBe(1);
 });

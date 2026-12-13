@@ -55,11 +55,14 @@ test("daemon configuration has bounded production defaults", () => {
   expect(config.configDir).toBe("/workspace/config/local-node");
 });
 
-test("daemon configuration accepts only the private retention key encoding", () => {
-  expect(parseDaemonConfig({ LARM_PROMPT_CACHE_KEY: "a".repeat(64) }).promptRetentionKey).toBe("a".repeat(64));
-  for (const key of ["short", "a".repeat(63), "A".repeat(64), "a".repeat(65)]) {
-    expect(() => parseDaemonConfig({ LARM_PROMPT_CACHE_KEY: key })).toThrow("LARM_PROMPT_CACHE_KEY");
-  }
+test("CPU compute is opt-in and requires authenticated origin and disjoint dedicated directories", () => {
+  expect(parseDaemonConfig({}).computeEnabled).toBe(false);
+  expect(() => parseDaemonConfig({ LARM_COMPUTE_ENABLED: "true" })).toThrow("LARM_API_TOKEN");
+  const env = { LARM_COMPUTE_ENABLED: "true", LARM_API_TOKEN: "compute-test-token", LARM_COMPUTE_PUBLIC_ORIGIN: "https://control.example.invalid" };
+  expect(parseDaemonConfig(env).computeEnabled).toBe(true);
+  expect(() => parseDaemonConfig({ ...env, LARM_COMPUTE_PUBLIC_ORIGIN: "https://control.example.invalid/path" })).toThrow("origin");
+  expect(() => parseDaemonConfig({ ...env, LARM_COMPUTE_ROOT: "/srv/ai/runtimes/larm-compute-cpu/data" })).toThrow("disjoint");
+  expect(() => parseDaemonConfig({ ...env, LARM_COMPUTE_RUNTIME_ROOT: "/" })).toThrow("disjoint");
 });
 
 test("daemon configuration rejects invalid numbers", () => {

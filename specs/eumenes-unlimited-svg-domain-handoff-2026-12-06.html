@@ -86,4 +86,26 @@ svgをUTF-8のimage/svg+xml成果物として保存し、元画像参照・使�
 実装開始時は実際のdiscovery／healthと照合し、GitHub mainの状態だけから稼働配備を推定しないでください。
 </pre>
   </section>
+  <section id="quality-v2">
+    <h2>2026年12月7日のv2追加と利用側の選択</h2>
+    <p>
+      既存imageVectorizationはPOST /v1/images/vectorize・8192 tokens・temperature
+      0を維持し、入力輪郭を根拠にした条件付き円補正を追加した。写真やロゴの輪郭を保つ用途ではimageVectorizationTrace、イラスト調に再構成する用途ではimageVectorizationPhotoを明示選択する。
+    </p>
+    <p>
+      新しい2 selectorは同じvectorization /
+      image.vectorizeを持つが、claimのprotocolはlarm.image-vectorization.v2、endpointはPOST
+      /v2/images/vectorize。新SDKのvectorizeV2を使う。traceのmodelはvtracer、要求はmodelとimageだけ。photoのmodelはunlimited-svg、既定16384
+      tokens・temperature
+      0.6で、明示変更できる。認証とURLは必ずclaimの値を使い、modelを一律unlimited-svgへ置換しない。
+    </p>
+    <p>
+      v2はmethod、quality、transformations、diagnosticsを返す。traceはCPU・usage null・modelRevision
+      1.0.0、生成は元の重みrevisionと実token数。品質は未校正のreview-requiredで、文字の内容一致を保証しない。トレースの文字はアウトライン。利用者に実装用の閾値設定を要求せず、用途の選択として提示する。大仏PNGと元の円PNGによるconsumer受入は未完了であり、このLARM側配備だけでEumenesのselector選択が変わるわけではない。
+    </p>
+    <p>
+      <a href="./image-vectorization-quality-plan-2026-12-07.html">品質改善設計と公開API受入結果</a
+      >を参照する。
+    </p>
+  </section>
 </article>

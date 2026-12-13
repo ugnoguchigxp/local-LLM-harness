@@ -657,9 +657,9 @@ function requiredAllocation(allocation: PublicAllocation | undefined): PublicAll
 
 function ttsRequest() {
   return {
-    model: "voicevox-core",
+    model: "miyabi-tts",
     input: ttsText,
-    voice: "Kasukabe_Tsumugi",
+    voice: "lady",
     response_format: "wav",
   };
 }

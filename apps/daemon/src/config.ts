@@ -4,6 +4,11 @@ import { inferenceAuditModeSchema, type InferenceAuditMode } from "@larm/core";
 type Environment = Record<string, string | undefined>;
 
 export type DaemonConfig = {
+  doclingFilesSocket?: string;
+  computeEnabled: boolean;
+  computeRoot: string;
+  computeRuntimeRoot: string;
+  computePublicOrigin?: string;
   configDir: string;
   localServicesEnabled: boolean;
   localServicesJournal: string;
@@ -71,6 +76,10 @@ export type DaemonConfig = {
   musicProviderEndpoint?: string;
   imageProviderEndpoint?: string;
   musicProviderApiKey?: string;
+  meshArtifactRoot: string;
+  meshArtifactMaxBytes: number;
+  meshFreeFloorBytes: number;
+  meshWorkBytes: number;
   musicArtifactRoot: string;
   musicPollIntervalMs: number;
   musicMaxAudioBytes: number;
@@ -80,6 +89,8 @@ export type DaemonConfig = {
   musicFavoriteMaxBytes: number;
   musicPruneIntervalMs: number;
   musicUpstreamOutputRoot?: string;
+  imageImportPython: string;
+  videoArtifactRoot: string;
   imageArtifactRoot: string;
   imageArtifactMaxBytes: number;
   imageArtifactTargetBytes: number;
@@ -336,7 +347,26 @@ export function parseDaemonConfig(
     throw new Error("LARM_PERSONAL_STATE_JOURNAL_ROOT must not overlap context data roots");
   }
 
+  const computeEnabled = booleanSetting(env, "LARM_COMPUTE_ENABLED", false);
+  const computePublicOrigin = optionalSecret(env.LARM_COMPUTE_PUBLIC_ORIGIN);
+  if (computeEnabled) {
+    if (!apiToken || !computePublicOrigin) throw new Error("CPU compute requires LARM_API_TOKEN and LARM_COMPUTE_PUBLIC_ORIGIN");
+    const origin = new URL(computePublicOrigin);
+    if (!["http:", "https:"].includes(origin.protocol) || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) {
+      throw new Error("LARM_COMPUTE_PUBLIC_ORIGIN must be an HTTP(S) origin without credentials or path");
+    }
+    const computeRoot = absolutePathSetting(env, "LARM_COMPUTE_ROOT", "/var/lib/larm/compute");
+    const computeRuntimeRoot = absolutePathSetting(env, "LARM_COMPUTE_RUNTIME_ROOT", "/srv/ai/runtimes/larm-compute-cpu");
+    if (overlaps(computeRoot, computeRuntimeRoot) || computeRoot === "/" || computeRuntimeRoot === "/") {
+      throw new Error("Compute state and Python environment must be disjoint dedicated directories");
+    }
+  }
   return {
+    computeEnabled,
+    computeRoot: absolutePathSetting(env, "LARM_COMPUTE_ROOT", "/var/lib/larm/compute"),
+    computeRuntimeRoot: absolutePathSetting(env, "LARM_COMPUTE_RUNTIME_ROOT", "/srv/ai/runtimes/larm-compute-cpu"),
+    ...(computePublicOrigin ? { computePublicOrigin } : {}),
+    doclingFilesSocket: env.LARM_DOCLING_FILES_SOCKET ? absolutePathSetting(env, "LARM_DOCLING_FILES_SOCKET", "") : undefined,
     localServicesEnabled: booleanSetting(env, "LARM_LOCAL_SERVICES_ENABLED", false),
     localServicesFile: absolutePathSetting(env, "LARM_LOCAL_SERVICES_FILE", resolve(env.LARM_CONFIG_DIR ?? join(sourceDir, "../../../config/local-node"), "local-services.yaml")),
     localServicesRequests: absolutePathSetting(env, "LARM_LOCAL_SERVICES_REQUESTS", "/var/lib/larm/local-services/requests"),
@@ -495,6 +525,10 @@ export function parseDaemonConfig(
     ...(musicProviderEndpoint ? { musicProviderEndpoint } : {}),
     ...(imageProviderEndpoint ? { imageProviderEndpoint } : {}),
     musicProviderApiKey: optionalSecret(env.LARM_MUSIC_PROVIDER_API_KEY),
+    meshArtifactRoot: absolutePathSetting(env, "LARM_MESH_ARTIFACT_ROOT", "/srv/ai/data/generated/3d"),
+    meshArtifactMaxBytes: numberSetting(env, "LARM_MESH_ARTIFACT_MAX_BYTES", 50 * 1024 ** 3, { min: 1024, integer: true }),
+    meshFreeFloorBytes: numberSetting(env, "LARM_MESH_FREE_FLOOR_BYTES", 32 * 1024 ** 3, { min: 0, integer: true }),
+    meshWorkBytes: numberSetting(env, "LARM_MESH_WORK_BYTES", 20 * 1024 ** 3, { min: 0, integer: true }),
     musicArtifactRoot: absolutePathSetting(
       env,
       "LARM_MUSIC_ARTIFACT_ROOT",
@@ -537,6 +571,8 @@ export function parseDaemonConfig(
     ...(musicUpstreamOutputRoot
       ? { musicUpstreamOutputRoot: resolve(musicUpstreamOutputRoot) }
       : {}),
+    imageImportPython: absolutePathSetting(env, "LARM_IMAGE_IMPORT_PYTHON", "/srv/ai/apps/qwen-image-2.1-runtime/.venv/bin/python"),
+    videoArtifactRoot: absolutePathSetting(env, "LARM_VIDEO_ARTIFACT_ROOT", "/srv/ai/data/generated/videos"),
     imageArtifactRoot: absolutePathSetting(
       env,
       "LARM_IMAGE_ARTIFACT_ROOT",

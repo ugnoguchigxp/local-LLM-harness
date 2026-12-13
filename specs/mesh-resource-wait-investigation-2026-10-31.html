@@ -1,0 +1,572 @@
+<article lang="ja">
+  <h1>3D生成のGPU待機と資源予約の調査（2026年10月31日）</h1>
+  <p>
+    対象はEumenesのR2D2、job ID
+    <code>meshjob_a593160ce60046c0b2fbc74d583c32d4</code
+    >。10月31日の稼働版87b1c624abb738ac2345762b6a06050fc8d02cf9で原因を調査し、11月1日に修正版を配備して元jobの完了を確認した。以下は修正前の観測、候補の検証、本番受入を時点別に記録する。常駐方針と通常実行予約は維持した。
+  </p>
+  <section id="observation">
+    <h2>観測と拒否理由</h2>
+    <p>
+      21:49:30 JSTに受付。元画像はimage_038ba9179b4c41e290a568f7c3d292d8、seedは668352459、TRELLIS.2
+      512生成のワーカー起動前で待機していた。21:59:30
+      JST、既存の10分待機期限に達し、generation_failedになった。生成は開始されず、完了していない。受付recordと固定済み元画像をrepository外の証跡領域へ退避した。
+    </p>
+    <p>
+      21:56:40 JSTのmanagement snapshotでは32 runtimes中24がCOLD、8がHOT。8件はclass
+      residentではなくpreferredだが、managed warm
+      minInstances=1であり解放候補から除外される。停止済みruntimeとの相違をdriftとは判定しない。
+    </p>
+    <table>
+      <caption>
+        同じsnapshotと稼働configによる予約の再計算。単位はGiB
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">値</th>
+          <th scope="col">根拠・意味</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">ノードの管理上限</th>
+          <td>112</td>
+          <td>構成上128からOS等予約16を差し引く。</td>
+        </tr>
+        <tr>
+          <th scope="row">HOTの通常実行予約</th>
+          <td>70</td>
+          <td>
+            Ornith 56、Granite 3.5、KittenTTS 1.5、embedding 1、Qwen TTS 5、Ruri 1、VOICEVOX
+            1、Whisper 1。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">Ornith入力保存枠</th>
+          <td>32.0625</td>
+          <td>
+            RAM pool 24、staging 8、metadata 0.0625。実使用量にかかわらず独立予約する既存仕様。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">管理上の確保量</th>
+          <td>102.0625</td>
+          <td>通常実行と入力保存枠の合計。</td>
+        </tr>
+        <tr>
+          <th scope="row">追加できる予約</th>
+          <td>9.9375</td>
+          <td>112から102.0625を差し引く。</td>
+        </tr>
+        <tr>
+          <th scope="row">3D追加要求</th>
+          <td>32</td>
+          <td>mesh variantの既存見積り。</td>
+        </tr>
+        <tr>
+          <th scope="row">予約不足</th>
+          <td>22.0625</td>
+          <td>必要32から追加可能9.9375を差し引く。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      同時点のMemAvailableは91900067840 bytes（約85.59 GiB）、accelerator availableは77149204480
+      bytes（約71.85 GiB）。静的予約で既にmemory_exhaustedになることを、空のService
+      ledgerと稼働config・snapshotを用いて再現した。物理的に22.0625
+      GiB不足しているという意味ではない。共有メモリの利用可能量と、将来使用可能なcacheを含む予約の保証は別である。
+    </p>
+    <p>
+      登録済み4 local
+      servicesは全てstopped。空ledgerでも同じ拒否になるため、残留Service予約を本件の必要原因とはしない。保存cacheが現在空でも、その上限予約は自動では減らない。通常のruntime
+      inspectionはpromptRetentionを返さなかったため、通常実行70だけを見ると拒否理由を説明できなかった。
+    </p>
+  </section>
+  <section id="repair">
+    <h2>既存の解放経路と修正</h2>
+    <p>
+      作業treeにはMemoryReclaimerによるprofile allocation・local
+      service・media共通の解放経路があるが、稼働版のmedia
+      beforeStartには存在しない。稼働版はmesh予約の全例外をMediaVariantBusyErrorへ変換し、資源不足を別mediaの使用中として10分間再試行する。このため停止後も待機する理由が隠れる。
+    </p>
+    <p>
+      既存MemoryReclaimerは最小常駐数、実行中要求、優先度、保護対象を尊重し、停止後のobserver更新と通常admissionを再実行する。推定解放量だけで開始しない。現状態では24
+      COLDに解放余地はなく、8 HOT全てがwarm
+      floorで保護される。再配備だけで本件が実行可能になるとはしない。
+    </p>
+    <p>
+      今回のソース修正ではService
+      ledgerから構造化したnode別admissionを返し、実際の不足をMemoryReclaimerへ渡す。解放可能な候補全部でも足りない場合は無益な停止を避ける。mediaはCPU
+      service予約の存在だけでは拒否せず、予約量を通常の判定へ加算する。media用のlive判定にはsystemとacceleratorの小さい側、既存の16
+      GiB floor、未反映予約を用いる。CPU serviceの判定はsystem memoryだけを用いる。
+    </p>
+    <p>
+      資源待機は他mediaの排他と異なる例外で再試行し、拒否理由が変化した際にoperator
+      eventを記録する。meshの待機期限では不足理由を保持し、image
+      APIでも資源不足を503で返す。inspectionにはpromptRetentionを追加する。この原因修正ではしきい値、通常実行見積り、常駐方針を維持する。追加の資源対策として、後述の候補ではcacheを実際の強制上限付きで縮小する。
+    </p>
+  </section>
+  <section id="resume">
+    <h2>再開条件とセッション縮小案</h2>
+    <p>
+      修正前の予約体系では他の確保量を80
+      GiB以下にする必要がある。停止・解放後は新鮮なtelemetryと未反映予約を用いて再判定し、3D 32
+      GiBとlive safety floor 16
+      GiBを満たす必要がある。利用可能量の表示だけでは実生成成功を保証しない。
+    </p>
+    <p>
+      Ornithの一時常駐解除は88.0625
+      GiBの予約を外せる候補だが、受付済み会話のallocationが残る間は通常の予約に数える。自然終了まで待ち、新しい会話の開始を抑える必要がある。停止時はRAM保存cacheが失われ、再計算が必要になる。利用者へ理由と影響を提示済みだが、まだ実施承認は得ていない。
+    </p>
+    <p>
+      利用者から3 sessionと128kの検討案を受けた。現native propsは200192 tokens×4
+      slots、公開200000×4。配備engineのslot初期化は全枠同じn_ctx_slotであり、128kの入力制限を付けるだけではnative
+      KV予約は減らない。主担当200kと補助担当128kを混在させるには、engineでの異容量対応または別runtimeと呼び出し側のProfile選択が必要。利用者はその後、会話メイン担当だけ200k、サブ担当は128kと指定した。利用者は一度主1・サブ3を指定し、続いて主1・サブ2を提案した。現在の候補構成は主1・サブ2を対象にする。全枠128kまたは200kへの一律変更は採用しない。
+    </p>
+    <p>
+      重みmetadataでは40主層のうち10層がfull attention、K/Vは各512要素、q4_0は32要素あたり18
+      bytes。通常KV部分は1 tokenあたり5760 bytes。800768 tokensから3×131072
+      tokensへ減らす場合、この部分の削減見積りは約2.19 GiBである。recurrent
+      state、checkpoint、compute workspace、保存cacheを含む全体の実測ではない。22.0625
+      GiBを解消したとは扱わず、縮小版の実測と予約の裏付けが必要である。
+    </p>
+    <p>
+      再開時は同じ受付依頼・元画像・seedを使う。元recordは期限切れfailedであり、同じidempotency
+      keyでPOSTしても再生成されない。新規ジョブの成功を元ジョブの完了と取り違えないよう、元job
+      IDの再開・結果照合の手順も必要。完了確認はGLBの検証・公開asset・HTTP取得・hash照合・worker終了まで含める。
+    </p>
+  </section>
+  <section id="openai-compatible-sessions">
+    <h2>利用者が指定したセッションとAPIの境界</h2>
+    <p>
+      会話の主担当は200k、サブ担当は128kとする。生成APIはOpenAI互換を維持し、POST
+      /v1/chat/completionsの要求・応答・SSEへsession
+      ID、担当種別、slot番号などの独自必須項目を追加しない。通常のSDKから、提供されたbase
+      URL・model・API keyを使用する呼び出しを維持する。
+    </p>
+    <p>
+      主担当・サブ担当の選択と容量契約は生成とは別のLARM接続・Profile制御側で確定し、その接続へ発行したProvider
+      Bearerを通常のAuthorizationで使用する。現実装のProvider
+      Bearerは接続・Providerへ結び付いており、Gatewayは接続のProfileとcontextWindowを解決できる。会話本文や要求サイズから担当を推測して主担当枠を消費する方式にはしない。
+    </p>
+    <p>
+      初回の入力cacheがない段階でも、主担当は生成とは別の制御APIで200kの接続を明示要求し、serverが発行したconnection
+      IDを受け取る。そのIDでProviderをclaimし、返されたBearerを生成APIの通常認証に使う。初回要求で未発行のconnection
+      IDをconsumerが指定する方式ではない。生成bodyへconnection
+      IDを追加する必要はなく、接続IDと認証情報の対応は制御側で保持する。
+    </p>
+    <p>
+      サブ担当は容量を明示指定せず、既定の128k用poolへ割り当てる方針とする。主担当用200kの確保枠はサブ担当の既定候補へ含めない。全体3枠案は主担当1・サブ担当2とし、空きがない場合は待機または容量不足として扱う。この設計検討時には具体名が未確定だった。確定した制御fieldは後節のcontextTokensであり、11月1日に混在KVとともに配備した。
+    </p>
+    <p>
+      確認にはまず既存のGET
+      /v1/agent-connections/:idを使用する。この応答は接続ID、選択Profile、Provider、model、contextWindow、状態を返し、呼出principalの所有確認を行う。確認操作のために生成を実行したり新しい容量を確保したりしない。担当種別や現在の割当を明示する追加APIが必要な場合も、生成APIとは独立した制御APIに置く。
+    </p>
+    <p>
+      ここで会話sessionの識別に使う接続IDと、現在実行を担うnative
+      slotは異なる。slotは移動・解放・再起動で変わり得る実行状態であり、恒久的な会話IDとして公開しない。認証・所有境界の外へ別接続や会話本文、cache
+      key、認証情報を返さない。同じAPI
+      keyを全担当が共有する経路だけでは担当の違いを識別できないため、利用側が別制御面で得た接続情報を担当ごとに対応付ける必要がある。
+    </p>
+    <p>
+      以上の設計条件に対応する実装と本番受入は後節に記録する。単に128kのcontextWindowを広告することと、native
+      KVを128k相当に確保することを区別する。受入では主1・サブ2の経路と認証の対応、入力上限、同時実行時の実際のKV割当、既存JSON・SSE契約、3Dとの共存、worker停止と予約解放まで確認する。
+    </p>
+  </section>
+  <section id="mixed-capacity-candidate">
+    <h2>200k主担当1枠と128k補助2枠の実装候補</h2>
+    <p>
+      制御API POST
+      /v1/agent-connectionsへ任意のcontextTokensを追加した。混在poolを持つ解決先では省略時131072、明示200000で主担当を選ぶ。非対応の値や非対応Profileは400、同じclientの生存接続へ異なる指定を再送すると409とする。claimは従来のOpenAI
+      Provider形式を維持し、選んだcontextWindowを返す。通常の生成bodyは変更しない。
+    </p>
+    <p>
+      runtimeのcontextPoolsは既定値と容量・本数の組で定義し、全poolの同時実行数合計をruntime全体の上限と一致させる。Gatewayはpool別に待機してからruntime全体の実行枠を得る。主担当の待機で補助枠を塞がず、取消・drain・quarantineは両方の待機へ届く。正規の認証・Profileから導いた容量だけをprivate
+      engine headerへ設定し、consumerが同名headerを送っても流用しない。
+    </p>
+    <p>
+      native候補は統合KV bufferに200000＋131072＋131072
+      tokensを確保し、各slotへ個別の上限を与える。必要量は462144
+      tokens、engine内の256単位整列後は462336
+      tokens。独立streamの均等分割で128kを広告するだけの構成ではない。private起動設定の本数、訓練上限、合計KV量を照合し、不一致なら起動しない。既定pool以外の選択はprivate認証が必要である。元の保持engineを同じlink入力から再現した後、task
+      ABIの変更に合わせて全server
+      objectを再buildし、既存保持試験と新しい容量境界試験を通した。この候補は11月1日に本番engineとして配備し、実際のpropsと実生成を後節で照合した。
+    </p>
+    <p>
+      cacheのinstance識別には容量も含め、同じprompt_cache_keyでも200kから128kへ大きいsnapshotを無条件復元しない。engineのpropsで実際の容量列と既定poolがLARM構成と一致することを要求前に検証する。nによる複数completionは選択poolの本数以内とし、child
+      taskも同じ容量のslotに限定する。
+    </p>
+    <table>
+      <caption>
+        11月1日に配備した資源上限。GiB
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">候補</th>
+          <th scope="col">根拠と影響</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">LLM実行領域</th>
+          <td>56</td>
+          <td>従来の見積りを維持。KV縮小分だけを理由にしきい値を緩めない。</td>
+        </tr>
+        <tr>
+          <th scope="row">RAM保存pool</th>
+          <td>6</td>
+          <td>
+            最大2 GiBのsnapshotを3本分。過去の別分岐は既存の公平回収・LRUに従い、保持数が減る。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">単体snapshot・一時領域</th>
+          <td>各2</td>
+          <td>
+            clone前にサイズを検査し、超過は保存をbypassする。生成結果や利用側の履歴は削除しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">cache全予約</th>
+          <td>8.0625</td>
+          <td>保存6＋一時2＋metadata 0.0625。idle 5分・最大30分は維持。</td>
+        </tr>
+        <tr>
+          <th scope="row">他Provider</th>
+          <td>14</td>
+          <td>常駐方針を維持する。</td>
+        </tr>
+        <tr>
+          <th scope="row">3D追加</th>
+          <td>32</td>
+          <td>既存見積りとlive safety floor 16を維持する。</td>
+        </tr>
+        <tr>
+          <th scope="row">全AI予約</th>
+          <td>110.0625</td>
+          <td>静的上限112以内。推定解放量をlive空きへ加算しない。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      単体snapshotの検討では、モデルmetadataのfull attention 10層・K/V各512要素・q4_0の18
+      bytes/32要素から通常KVを5760 bytes/tokenと計算する。主担当200kで約1.073 GiB、recurrent
+      stateは30層×（24576＋524288）要素×4 bytesで約62.81 MiB。現在状態と8 checkpointの合計は約565.31
+      MiBで、通常KVとの合計は約1.63 GiBとなる。token metadataは別の64 MiB枠で数える。2
+      GiBを超える状態はnativeの予算判定で保存しない。この算術は実入力の保存・復元を用いた実測の代わりではなく、実機での保持・復元とpeak観測を受入条件とする。
+    </p>
+    <p>
+      2026年10月31日22:24 JST、元のLLMのCPU RSSは約570 MiB、GPU driverのresident VRAM＋GTTは約25
+      GiBだった。待機時の観測であり56 GiBの上限を下げる根拠にはしない。raw KVは旧4.30
+      GiBから候補2.48 GiBへ減るが、実際のcompute workspaceやvision経路のpeakは別途確認する。
+    </p>
+    <p>
+      期限切れの元3D jobを同じID・seed・元画像で再開するため、management限定のPOST
+      /v1/3d/generations/:id/retryを追加した。API認証に加えmanagement
+      token、空object、試行ごとのUUID
+      Idempotency-Keyが必要。生存job・停止未確認worker・入力消去済みjobは再開しない。同じretry
+      keyは再実行せず、完了済みjobも再生成しない。元のcreatedAtを維持し、新しいqueue時刻を内部recordへ保存する。自動再生成は導入しない。
+    </p>
+    <p>
+      反映時にはLLMの配置変更による再起動が必要となり、RAM
+      cacheは失われる。進行中要求は正常終了を待ち、新しい要求を止めた上で切り替える。会話履歴は利用側のmessagesから再計算する。常駐方針は変更しない。現時点ではcandidate
+      buildと固定試験のみであり、反映・3D完了・混在構成の実機受入は未完了である。
+    </p>
+  </section>
+  <section id="verification">
+    <h2>修正の検証状況</h2>
+    <p>
+      作業treeのbun run
+      check、追加修正後の型検査、docs:check:fixが成功した。関連61試験では、保存枠込みの102.0625
+      GiBと不足22.0625
+      GiB、停止後の再判定、CPUとaccelerator判定の区別、解放候補全部でも足りない場合の停止抑止、空き回復後の開始、待機期限で不足理由を保持することを確認した。これらは固定試験であり、本番3Dの完了証跡ではない。
+    </p>
+    <p>
+      修正は未配備。Ornithの常駐・cache・session構成は変更していない。R2D2は21:59:30
+      JSTの期限切れfailedのままであり、入力と受付情報の保全を完了した。希望容量は主担当200k・サブ担当128kで確定した。混在KV配置・利用側の担当との対応・変更後の資源保証の実測と、元ジョブの安全な再開が残る。
+    </p>
+  </section>
+  <section id="references">
+    <h2>関連仕様</h2>
+    <p>
+      <a href="./ornith-strix-200k-eumenes-restore-2026-10-30.html"
+        >200k×4と入力cache予約の設計・受入</a
+      >、<a href="./image-to-3d-local-node-trial-2026-10-18.html">3D生成の初回試行</a>、<a
+        href="./image-model-selection-flux3-2026-10-31.html"
+        >mediaの既存配備範囲</a
+      >を参照する。証跡はrepository外の /srv/ai/evidence/mesh-waiting-gpu-20261031/ に保持する。
+    </p>
+  </section>
+  <section id="safe-activation">
+    <h2>処理中要求を中断しない切替手順</h2>
+    <p>
+      管理専用POST
+      /v1/management/drainは空objectとControl・management両認証を要求する。新規の変更・生成要求を503で止め、既に受け付けた要求、待機中の推論、応答streamをabortしない。GET
+      /v1/activityのdrainingとactiveWorkloadsで完了を待ち、native側の処理数も0と確認する。解除はdaemonの再起動で行う。
+    </p>
+    <p>
+      現行llama-swap
+      v251（4ec3175）のwatcherは2秒周期でmtime・sizeを比較し、同一内容を再配置してもreloadする。reloadは旧serverのShutdownを呼び、実装上は呼出前のHTTP
+      drainを前提とする。現行activatorはprovider設定を先に再配置してからdaemonを再起動するため、コードだけの先行配備も安全な受付停止の代替にはならないと確認した。現行daemonには管理drainがまだないため、管理者によるsystemctl
+      stop
+      larm-daemon.serviceで既存の正常終了経路を通し、HTTPとnativeの実行数0を確認してから署名済み混在候補を配備する。OSは本作業ユーザーの停止操作をAccess
+      deniedとして拒否し、sudoの非対話実行も認証が必要だった。利用者へ必要操作と理由を提示しており、受付・engine・常駐方針はまだ変更していない。
+    </p>
+  </section>
+  <section id="verification-status">
+    <h2>検証済み候補と残作業</h2>
+    <p>
+      混在候補commit
+      a134100412a46a9e1f41273269c49628a06d93c0は、sourceがcleanなarchiveからinstall、production
+      audit、bun run check、coverageの必須配備gateを通過した。main suiteは1109 passed・10 skipped・0
+      failed、critical coverage ratchetは20
+      filesで通過した。コードのみの候補073e94f2d65c7e317b6aa894c13278a44856fe54も別途gateを通過したが、watcherの挙動により先行配備は実施しない。並列検証時の固定test
+      port衝突は直列の再検証で解消した。gateを緩めていない。
+    </p>
+    <p>
+      21:56:40のsnapshotに混在候補policyを適用した投影では、Ornith全予約64.0625、AI既存予約78.0625、追加可能33.9375、3D追加32のadmissionはokとなる。live
+      telemetryに基づく当時のheadroomは55.8508
+      GiBだが、新engine・満杯cache・3Dの実測ではない。native候補sha256はce696c001d259ccc39fae2f2ba4b11778f3f288e4e3b9541adfb271c99c1e809、baseline再現とnative保持・容量境界試験は合格した。
+    </p>
+    <p>
+      未実施項目は本番配備、native
+      propsの200000・131072・131072確認、通常Bearerによるmain・subの実生成、cacheの保持復元、共有メモリの観測、元R2D2
+      jobの管理retryとGLB検証・worker停止である。元jobのfailedを完了と扱わない。管理retryは新しいUUIDを要求し、元のjob
+      ID・createdAt・要求・seedを保持してqueue時刻だけを更新する。ここまでが10月31日の未配備時点の状態であり、11月1日の配備・受入結果は次節以降を参照する。
+    </p>
+  </section>
+  <section id="live-deployment-20261101">
+    <h2>11月1日の本番配備と元R2D2の完了</h2>
+    <p>
+      利用者から管理者認証と配備継続の許可を受け、11月1日06:03
+      JSTにLARMを正常停止した。nativeの処理中・待機中0を確認し、署名済み候補a134100を配備、06:04:13
+      JSTに契約確認が成功した。native propsは200000・131072・131072、既定131072、cache上限6
+      GiB・単体2 GiB・一時2 GiBと一致した。runtime releaseは管理APIでv7へ更新し、artifact
+      activationの成功を確認した。
+    </p>
+    <p>
+      元job
+      meshjob_a593160ce60046c0b2fbc74d583c32d4は管理retryで06:04:56に再開し、waiting_gpuからbackground、meshへ進み、06:07:58
+      JSTにcompletedとなった。元createdAt、source image ID、seed 668352459を維持した。asset
+      mesh_869682f83d07411c80ff48fa5ddd924cは5337556 bytes、102873 vertices・143468 triangles・2
+      texturesで、GLB
+      header、HTTP取得bytes、SHA-256、元画像hashを照合した。workerはinactive・MainPID 0で終了した。
+    </p>
+  </section>
+  <section id="port-identity-repair">
+    <h2>3D実行時の誤った10 GiB占有判定</h2>
+    <p>
+      3D実行中の追加会話受付で、static headroomが-8.0625
+      GiBとなる409を観測した。systemdのd1-system-one.serviceはinactive・MainPID
+      0だが、observerは同runtimeをHOTと判定していた。8093の実際のlisten PIDはTRELLIS.2
+      providerであり、そのready応答をd1の稼働として採用したことを確認した。reclaimerはd1停止を繰り返しても、別processの応答が残るため再びHOTとなり、架空の10
+      GiBが予約に加算された。物理メモリ不足でも、常駐d1の解放拒否でもない。
+    </p>
+    <p>
+      修正ではmeshの内部portを未使用の8096へ移し、unit・制御script・media
+      policy・provider既定値を一致させる。SystemdBackendは選択したunitがRunningの場合だけHTTP健康応答を採用する。停止済みunitのportに別workerが応答してもCOLDのままとし、起動待機でも同じ判定を使う。coreのmedia
+      policy検証で異なるservice間のhealth
+      port重複を拒否し、main起動時に照合する。受付済みR2D2の処理を中断せず、完了後にこの追加修正を配備する。
+    </p>
+  </section>
+  <section id="final-acceptance-20261101">
+    <h2>ポート分離後の最終受入</h2>
+    <p>
+      11月1日06:12:37
+      JSTに58c24f37b5e07f3e9f5baee1e5a7fececce5ebf1の配備契約確認が成功した。install・production
+      audit・full check・coverageの必須gateを通過し、main suiteは1111 passed・10 skipped・0
+      failed、critical coverage ratchetは20 filesで通過した。mesh
+      unitの実起動引数も8096へ更新した。native実行fileのSHA-256は候補manifestと一致し、実際の3枠と保持quotaを再確認した。
+    </p>
+    <p>
+      確認専用job
+      meshjob_ec0cfa77ea58451f9f58361d279a10bcを通常の資源受付経路で作成し、新portで3Dを実行中に、200k接続1本と既定128k接続2本から同時に実生成した。native
+      metricsで同時処理3を観測した。d1は全観測でCOLDのままであり、ポート取り違えによる10
+      GiBの予約や停止反復は解消した。3DもcompletedとなりGLB headerとhash、worker inactive・MainPID
+      0を確認した。検証専用assetだけを削除し、利用者の元R2D2 assetとcompleted状態は維持した。
+    </p>
+    <p>
+      生成入力はmain 9965 tokens、各sub 9966 tokens。mainの再利用は9961 tokensがcached、再計算4
+      tokensであり、元接続をreleaseして作り直した後も同じprompt_cache_keyによる復元が成功した。200kと128k間ではcache
+      instanceに容量を含め、snapshotを混同しない。140012
+      tokensの入力計測はmainのmaxContextTokens=200000でfits=true、subの131072でfits=falseとなり、subへの実生成要求も400
+      context_budget_exceededで拒否された。通常のOpenAI
+      JSONとSSE完了を確認し、生成bodyへ担当やconnection IDを追加していない。
+    </p>
+    <p>
+      3D共存の全観測期間でsystem availableの最小は80.7326 GiB。会話側検証期間ではaccelerator
+      availableの最小は69.1011 GiBだった。約48秒のprocess samplingではLLMのDRM
+      allocationは最大24.8890 GiB、meshは2.6352 GiBとなった。DRM client
+      IDを重複排除した集計であり、RSSと合算した物理使用量ではない。これらは今回の512生成と約1万tokens×3の観測値であり、全枠を最大入力まで埋め、保存cacheも上限まで満たすstress試験ではない。通常実行56
+      GiB、media 32 GiB、cache強制上限、静的・live判定、常駐方針は維持した。
+    </p>
+    <p>
+      v7の管理上の有効化直後は、変更前v6のwarm
+      Provider参照が残ってrevision_conflictになったため、新規受付をdrainし、処理数0を確認してdaemonを正常再起動した。最終配備後のactive/desired
+      releaseはともにv7で一致し、会話の再受付・実生成が成功している。管理上のrelease情報だけを変更する際の参照同期が必要であることを運用上の注意として残す。
+    </p>
+    <p>
+      接続APIのcontextTokens=200000で主担当枠を選ぶ。省略時は131072であり、LARMが会話本文やclient名から担当を自動推測する実装ではない。各consumerは初回接続で容量を選び、claimで得たProvider
+      Bearerを従来のOpenAI生成要求に使う。生成処理のためのメモリ判定を無効にしたり、しきい値を緩和したりしていない。
+    </p>
+  </section>
+  <section id="subagent-cache-lifetime">
+    <h2>サブ担当の作業期間とKVメモリの寿命</h2>
+    <p>
+      2026年11月1日、利用者はサブ担当2本について「作業中はinput
+      cacheを利用し、作業完了後は解放したい」と希望した。これは妥当な寿命の指定であり、未使用時も過去の入力を保持し続ける必要はない。1回の生成完了と、複数の生成・ツール呼出しからなる作業全体の完了を区別する。作業途中の要求間では再利用し、完了・取消時にその作業の接続と保持状態を解放する方針とする。idle期限は完了通知が失われた場合の回収に使い、通常の完了処理の代わりにしない。
+    </p>
+    <p>
+      接続allocation、入力再利用の保持状態、native KV
+      bufferの確保量は別の資源である。現在の解決先はProfile lfm2.5、route llm-lfm25、runtime
+      ornith15-strix-conversationであり、同じengineが主200000と補助131072×2を統合KV内に先行確保する。接続やcacheを解放しても、その操作だけではnative
+      bufferを縮小せず、ほかのプロセスが使える物理メモリが同量増えるとは限らない。入力再利用を無効にすることも、固定KV予約を減らす手段ではない。
+    </p>
+    <p>
+      現行のConnectionに従う既定cache
+      scopeにはrelease時の無効化経路がある。一方、明示prompt_cache_keyは認可された複数Connection間で共有できるため、1本のreleaseではそのkeyのsnapshotを無効化せず、上限とTTLで回収する。runtimeの保持予算6
+      GiBは必ず6
+      GiBを起動時に埋める意味ではない。完了時に確実に作業cacheを破棄する要件では、既定scopeを使うか、作業別keyの所有と明示破棄を別途設計・検証する必要がある。別作業や主担当のcacheを巻き添えにしない。
+    </p>
+    <p>
+      サブ未使用時に確保済みメモリ自体を返すには、モデル重みを共有したまま補助用contextを個別生成・破棄する仕組み、または段階的なKV割当など、engine側の対応が必要である。補助を別プロセスに分けて停止する方法もあるが、重みの重複と起動遅延を評価する必要がある。共有engine全体の停止・再起動は主担当にも影響する。現行通常KVの算術上、補助2本の領域は合計約1.41
+      GiBであり、モデル重み、recurrent
+      state、checkpoint、保存snapshot、workspaceは別に評価する。ここでは動的解放の実装・配備や、解放後の実メモリ増加を確認したとはしない。
+    </p>
+  </section>
+  <section id="subagent-kv-allocation-timing">
+    <h2>要求時KV確保の時間見積り</h2>
+    <p>
+      2026年11月1日、利用者は追加待ち時間が10秒程度になる方式は採用しにくいとして、要求後の確保時間の見積りを求めた。モデル本体の読み込みとKV領域の確保を分け、配備engineのlink入力と同じ静的Vulkan・GGMLライブラリで、領域の確保、ゼロ初期化、同期、解放を測定した。deviceはRadeon
+      8060S Graphics、RADV STRIX_HALO。通常KVの5760 bytes/tokenから補助1本は720 MiB、2本は1440
+      MiBとした。各測定の前にLARMのactivityがidle、activeWorkloads=0であることを確認し、各容量を5回測定した。
+    </p>
+    <table>
+      <caption>
+        KV相当領域の分離測定。時間はミリ秒、各5回
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">確保の中央値</th>
+          <th scope="col">ゼロ初期化・同期の中央値</th>
+          <th scope="col">確保と初期化の合計中央値</th>
+          <th scope="col">合計の最小–最大</th>
+          <th scope="col">解放の中央値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">補助1本、720 MiB</th>
+          <td>32.206</td>
+          <td>71.212</td>
+          <td>103.615</td>
+          <td>102.749–104.112</td>
+          <td>2.857</td>
+        </tr>
+        <tr>
+          <th scope="row">補助2本、1440 MiB</th>
+          <td>65.667</td>
+          <td>142.082</td>
+          <td>207.625</td>
+          <td>207.461–208.454</td>
+          <td>5.293</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      各試行は独立した測定プロセスで実行し、Vulkan backend初期化の約20–22
+      msを上表から除外した。別途行った最初の1本測定ではbackend初期化53.714 ms、確保・初期化104.453
+      msだった。常駐modelや計算準備を再利用してKV領域だけを追加する設計に対し、領域確保部分の目安は1本約0.10秒、2本約0.21秒となる。これは10秒級のmodel
+      Cold起動とは区別できる測定である。ただし、生存中contextへの増設そのものは未実装であり、この数値をAPIの開始待ち時間全体の保証にはしない。
+    </p>
+    <p>
+      測定にはmodel読み込み、tensor・slot metadata生成、recurrent
+      state、checkpoint、計算graph準備、consumerの接続待ち、最初の入力のprefillを含まない。既存入力cacheを破棄した後の再計算は入力長に依存し、KV確保より長くなる場合がある。context全体を要求ごとに再生成する方式は、領域だけの確保とは別に実測する必要がある。採用判断には、候補実装で最初のtokenまでの追加時間と主担当への影響、確保失敗時の動作、実メモリの回収を確認する。5回のidle測定から高負荷時やp95の上限を主張しない。
+    </p>
+    <p>
+      測定用source、実行file、各試行のstderrとJSON、集計をrepository外の<code>/srv/ai/logs/larm-canary/kv-allocation-20261101.9z5p3xgr</code>へ保存した。測定用processは終了し、Providerの停止・再起動、構成変更やmodelの追加ロードは行っていない。
+    </p>
+  </section>
+  <section id="on-demand-kv-trial">
+    <h2>128k補助2枠のオンデマンドKV試行</h2>
+    <p>
+      2026年11月1日、利用者の指示により、固定確保版を残したまま補助128k×2を必要時に確保する候補を実装した。主担当200kのモデル重み、recurrent
+      state、実行中の生成、入力cacheを維持し、統合attention KVを200192、331264、462336
+      tokensの3段階へ変更する。privateの明示opt-inでのみ有効になり、公開contextTokens、入力上限、3本の同時実行、6
+      GiBのcache予算、runtimeの保守的な56 GiB予約は維持する。
+    </p>
+    <p>
+      共有領域のため、単に補助用の末尾を切り捨てるのではなく、新しいKV領域を用意し、生存中の各sequenceを詰め直して移す。転送は1
+      sequenceずつ、RAM上限2
+      GiBとする。旧領域を残したまま新領域への復元と計算schedulerの再準備を行い、成功後に旧領域を解放する。確保・復元・準備の失敗時は旧領域へ戻す。拡張できなかった新規要求には503を返し、既存sequenceを破棄しない。処理はengineの直列queue境界で同期して行うため、増減中は主担当の生成にも短い待ちが発生する。recurrent領域、checkpoint、モデル重みまで補助ごとに動的解放する実装ではない。
+    </p>
+    <p>
+      補助の最初の生成要求で拡張し、有効なhot入力cacheまたは実行中要求がある間はその分の容量を保持する。Connection解放、取消、保持期限の終了で不要になった補助領域を縮小する。試行engineが広告する補助poolだけは、明示prompt_cache_keyもConnection内に区切り、そのConnectionの解放で一緒に無効化する。主担当と固定版のConnection間cache共有は維持する。利用側が作業完了時にConnectionを解放しない場合、LARMが作業終了を推測することはせず、従来の300秒のcache期限を回収の上限として使う。
+    </p>
+    <table>
+      <caption>
+        分離候補の実生成による受入結果
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">確認項目</th>
+          <th scope="col">結果と範囲</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">拡張・縮小と入力再利用</th>
+          <td>
+            主担当と補助2本の約3530 tokensの独立入力で正答とcache hitを確認。200192 → 331264 →
+            462336 → 331264 → 200192を同一processで往復し、主担当と残る補助のcacheを維持した。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">3本同時と取消</th>
+          <td>
+            主担当を含む3本の生成、補助SSEの最初のcontent受信後の切断、補助leaseの期限切れを実行した。cleanup後の200192への縮小と主担当のcache
+            hitを確認した。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">失敗時の状態保全</th>
+          <td>
+            別のnative helperで、実KVを256
+            tokensより多く使った状態から256へ縮小して復元を失敗させ、attentionとrecurrentを含むsequenceの全保存bytesが試験前と一致することを確認した。成功する4096・8192間の往復でも一致した。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">増減時間</th>
+          <td>
+            取消を含む最終分離試験でgrow 6回、shrink 7回、失敗0回、最大531.973
+            ms。前段の領域だけの約0.10–0.21秒に加え、sequenceの転送と計算準備を含む。最大入力や負荷時のp95を保証する測定ではない。3本同時のprefillと長めの出力を含む応答全体には12–15秒程度かかり、その全時間をKV増設時間とは扱わない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">メモリ回収</th>
+          <td>
+            分離試験v3のdriver allocationは補助2本保持時24920.01 MiB、解放後の主担当だけで22086.66
+            MiBだった。DRM
+            clientを重複排除したVRAM＋GTTでありRSSとの合計ではない。workspaceやcheckpointの変動も含むため、差の全量を通常KVそのものとしない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      候補engineは既存mixed版と同じlink入力からbaselineのSHA-256を再現してから、coreのKV・context処理とserverのopt-in制御を差し替えた。最終候補のSHA-256は<code>fc9d8bfaa88f55d8c6c809957d0d1e7b09b973fe177d9b9494cd0e1f07ffc9e5</code>。分離受入の証跡はrepository外の<code>/srv/ai/logs/larm-canary/on-demand-kv-20261101-v6</code>へ保存し、検証用processは終了した。固定版の<code>/srv/ai/apps/larm-mixed-context-runtime-20261031-v1</code>と実行fileは変更していない。
+    </p>
+    <p>
+      試行用runtimeは<code>/srv/ai/apps/larm-on-demand-kv-runtime-20261101-v1</code>へ分離し、release
+      v8として有効化する構成を用意した。launch
+      selectorのprivate設定LARM_KV_ON_DEMAND=0では、候補ではなく既存固定版の実行fileを選ぶ。戻す際はset-on-demand-kv-mode.pyでfixedを選び、実行中要求の終了後、管理されたProvider再起動で適用する。engine再起動で入力cacheは失われるため、履歴のmessages再送から再構築する。LARM全体を戻す場合は既存の署名済みrelease切替を使い、直前の稼働releaseも保持する。
+    </p>
+    <p>
+      user serviceのlarm-on-demand-kv-monitorは15秒ごとに稼働Providerのnative loopback
+      portへ認証付きでcache統計を照会する。モデルを起動するproxy経由のprobeや生成は行わない。KV増減失敗、想定外の容量、1000
+      ms超の増減、3回連続の照会失敗を問題として記録して停止する。ほかのProfileへの切替で対象Providerが停止している間は待機し、その差だけをdriftや障害と判定しない。結果は<code>/srv/ai/logs/larm-on-demand-kv-trial-20261101/status.json</code>とserviceのjournalに記録する。試行の実際の有効化・監視開始はrelease収束状態とこのstatusで確認する。
+    </p>
+  </section>
+</article>

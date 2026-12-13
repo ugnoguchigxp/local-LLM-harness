@@ -1,8 +1,11 @@
+import { resourceErrorFields } from "./resource-errors";
+import { systemOneApiInfoSchema } from "./ruri-context";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
+import { computeServiceSchema } from "./compute";
 import { chatInputContractSchema, type ChatInputPolicy } from "./chat-input";
 import { deploymentPolicySchema } from "./api-schema";
 import { embeddingSpaceSchema, type EmbeddingSpace } from "./embedding";
@@ -22,11 +25,15 @@ export const agentProviderEndpointSchema = z.enum([
   "/v1/audio/speech",
   "/v1/embed",
   "/v1/systemone",
+  "/v1/vision/perceive",
   "/v1/images/vectorize",
+  "/v2/images/vectorize",
 ]);
 
 export const agentProfileSelectorIdSchema = z.enum([
+  "eumenes-router",
   "ruri-user-intent",
+  "ruri-context",
   "lfm2.5",
   "lfm3.1.7b",
   "lfm3-vl-2b",
@@ -39,9 +46,15 @@ export const agentProfileSelectorIdSchema = z.enum([
   "ornith1.5Strix-game",
   "SAAA-w-Image",
   "SAAA-w-music",
+  "SAAA-w-video",
   "embeddingCanary",
   "backchannelQwen35",
+  "decisionGeneral",
+  "decisionTraining",
+  "visualPerception",
   "imageVectorization",
+  "imageVectorizationPhoto",
+  "imageVectorizationTrace",
 ]);
 export type AgentProfileSelectorId = z.infer<typeof agentProfileSelectorIdSchema>;
 
@@ -52,7 +65,9 @@ export function agentProviderEndpoint(protocol: RuntimeProtocol): z.infer<typeof
     case "openai.audio-speech.v1": return "/v1/audio/speech";
     case "larm.embedding.v1": return "/v1/embed";
     case "larm.system-one.v1": return "/v1/systemone";
+    case "larm.visual-perception.v1": return "/v1/vision/perceive";
     case "larm.image-vectorization.v1": return "/v1/images/vectorize";
+    case "larm.image-vectorization.v2": return "/v2/images/vectorize";
   }
 }
 
@@ -62,6 +77,7 @@ export const agentReadinessKindSchema = z.enum([
   "tts-speech",
   "embedding",
   "system-one",
+  "visual-perception",
   "image-vectorization",
 ]);
 
@@ -140,6 +156,7 @@ const agentProviderYamlSchema = z.object({
   contextWindow: z.object({
     maxTokens: z.number().int().min(1).max(1_000_000),
     outputReserveTokens: z.number().int().min(1).max(1_000_000),
+    outputLimit: z.literal("remaining-context").optional(),
     safetyMarginTokens: z.number().int().min(0).max(1_000_000),
   }).strict().refine(
     (value) => value.outputReserveTokens + value.safetyMarginTokens < value.maxTokens,
@@ -155,8 +172,10 @@ export const agentConnectionIdleReleaseSchema = z.object({
     "openai.audio-transcriptions.v1",
     "openai.audio-speech.v1",
     "larm.system-one.v1",
+    "larm.visual-perception.v1",
     "larm.image-vectorization.v1",
-  ])).min(1).max(5),
+    "larm.image-vectorization.v2",
+  ])).min(1).max(6),
 }).strict().superRefine((value, context) => {
   const canonical = [...new Set(value.activityProtocols)].sort();
   if (JSON.stringify(canonical) !== JSON.stringify(value.activityProtocols)) {
@@ -199,11 +218,11 @@ const agentCompatibilityAliasYamlSchema = z.object({
   providerCapabilities: z.record(agentIdentifierSchema, agentIdentifierSchema).default({}),
 }).strict();
 
-export const agentProfileServiceSchema = z.object({
+const agentMediaServiceSchema = z.object({
   name: agentIdentifierSchema,
   capability: agentIdentifierSchema,
-  protocol: z.enum(["larm.image-generation.v1", "larm.music-generation.v1"]),
-  endpoint: z.enum(["/v1/images/generations", "/v1/music/generations"]),
+  protocol: z.enum(["larm.image-generation.v1", "larm.music-generation.v1", "larm.mesh-generation.v1", "larm.video-generation.v1"]),
+  endpoint: z.enum(["/v1/images/generations", "/v1/music/generations", "/v1/3d/generations", "/v1/videos/generations"]),
   model: agentIdentifierSchema,
   description: z.string().min(1).max(2048).optional(),
   url: z.string().url().optional(),
@@ -211,15 +230,17 @@ export const agentProfileServiceSchema = z.object({
 }).strict().superRefine((service, context) => {
   const expected = service.protocol === "larm.image-generation.v1"
     ? "/v1/images/generations"
-    : "/v1/music/generations";
+    : service.protocol === "larm.video-generation.v1" ? "/v1/videos/generations" : service.protocol === "larm.mesh-generation.v1" ? "/v1/3d/generations" : "/v1/music/generations";
   if (service.endpoint !== expected) {
     context.addIssue({ code: "custom", path: ["endpoint"], message: "endpoint must match protocol" });
   }
 });
 
+export const agentProfileServiceSchema = z.union([agentMediaServiceSchema, computeServiceSchema]);
+
 const agentProfileSelectorYamlSchema = z.object({
   agentProfile: agentIdentifierSchema,
-  services: z.array(agentProfileServiceSchema).max(8).default([]),
+  services: z.array(agentMediaServiceSchema).max(8).default([]),
 }).strict().superRefine((selector, context) => {
   if (new Set(selector.services.map((service) => service.name)).size !== selector.services.length) {
     context.addIssue({ code: "custom", path: ["services"], message: "service names must be unique" });
@@ -264,8 +285,8 @@ export function resolveAgentAudienceBaseUrl(
 }
 
 export type AgentProviderProfile = {
-  name: string;
   description?: string;
+  name: string;
   capability: string;
   supportedCapabilities: string[];
   route: string;
@@ -281,6 +302,7 @@ export type AgentProviderProfile = {
 export type AgentProviderContextWindow = {
   maxTokens: number;
   outputReserveTokens: number;
+  outputLimit?: "remaining-context";
   safetyMarginTokens: number;
 };
 
@@ -291,11 +313,20 @@ export type ContextWindowProfileMatch = {
   inputBudgetTokens: number;
 };
 
-/**
- * Selects the smallest explicitly advertised context tier that can hold the
- * complete request budget. Token counting remains the consumer's responsibility
- * because it owns the final system prompt, tool schemas, history, and retrieval.
- */
+/** Calculate the same input budget for profile selection and the gateway. */
+export function chatContextBudget(
+  window: AgentProviderContextWindow,
+  input: { promptTokens?: number; outputTokens?: number } = {},
+): { outputTokens: number; inputBudgetTokens: number } | undefined {
+  const remaining = window.maxTokens - window.safetyMarginTokens;
+  const outputCeiling = window.outputLimit === "remaining-context" ? remaining - 1 : window.outputReserveTokens;
+  const outputTokens = input.outputTokens ?? (window.outputLimit === "remaining-context" && input.promptTokens !== undefined
+    ? Math.max(1, remaining - input.promptTokens) : window.outputReserveTokens);
+  if (!Number.isSafeInteger(outputTokens) || outputTokens < 1 || outputTokens > outputCeiling) return undefined;
+  return { outputTokens, inputBudgetTokens: remaining - outputTokens };
+}
+
+/** Select the smallest advertised tier that fits the caller's measured request. */
 export function matchAgentProfileContextWindow(input: {
   catalog: AgentConnectionCatalog;
   profileIds: string[];
@@ -313,18 +344,17 @@ export function matchAgentProfileContextWindow(input: {
     allowed.has(profile.id)
       ? profile.providers.flatMap((provider) => {
         const window = provider.contextWindow;
-        if (!window || input.requestedOutputTokens > window.outputReserveTokens) return [];
+        if (!window) return [];
+        const budget = chatContextBudget(window, { outputTokens: input.requestedOutputTokens });
+        if (!budget || input.promptTokens > budget.inputBudgetTokens) return [];
         const requiredTokens = input.promptTokens
           + input.requestedOutputTokens
           + window.safetyMarginTokens;
-        if (requiredTokens > window.maxTokens) return [];
         return [{
           profile,
           provider,
           requiredTokens,
-          inputBudgetTokens: window.maxTokens
-            - window.outputReserveTokens
-            - window.safetyMarginTokens,
+          inputBudgetTokens: budget.inputBudgetTokens,
         }];
       })
       : []
@@ -358,7 +388,7 @@ export type AgentConnectionCatalog = {
   profileSelectors: Array<{
     id: string;
     agentProfile: string;
-    services: Array<z.infer<typeof agentProfileServiceSchema>>;
+    services: Array<z.infer<typeof agentMediaServiceSchema>>;
   }>;
 };
 
@@ -378,7 +408,8 @@ function expectedReadiness(protocol: RuntimeProtocol): AgentReadinessKind {
   if (protocol === "openai.audio-transcriptions.v1") return "stt-transcription";
   if (protocol === "larm.embedding.v1") return "embedding";
   if (protocol === "larm.system-one.v1") return "system-one";
-  if (protocol === "larm.image-vectorization.v1") return "image-vectorization";
+  if (protocol === "larm.visual-perception.v1") return "visual-perception";
+  if ((protocol === "larm.image-vectorization.v1" || protocol === "larm.image-vectorization.v2")) return "image-vectorization";
   return "tts-speech";
 }
 
@@ -625,6 +656,7 @@ export const agentConnectionRequestSchema = z.object({
   expectedCatalogRevision: sha256Schema.optional(),
   audience: agentIdentifierSchema,
   client: agentIdentifierSchema.optional(),
+  contextTokens: z.number().int().min(1).max(1_000_000).optional(),
   providers: z.array(agentIdentifierSchema).min(1).max(8).superRefine((providers, context) => {
     const seen = new Set<string>();
     for (const [index, provider] of providers.entries()) {
@@ -660,7 +692,6 @@ export const publicAgentProfileListV1Schema = z.object({
     description: z.string().min(1).max(256),
     providers: z.array(z.object({
       name: agentIdentifierSchema,
-      description: z.string().min(1).max(4096).optional(),
       capability: agentIdentifierSchema,
       protocol: runtimeProtocolSchema,
       model: agentIdentifierSchema,
@@ -733,6 +764,7 @@ export const publicAgentProfileListSchema = z.object({
 
 export const publicAgentProfileListV3Schema = z.object({
   contractVersion: z.literal("agent-connection.v3"),
+  services: z.array(z.union([agentMediaServiceSchema.safeExtend({ url: z.string().url() }), computeServiceSchema])).max(129).default([]),
   catalogRevision: z.string().min(1).max(128),
   defaultAgentProfile: agentIdentifierSchema,
   requestedProfile: agentIdentifierSchema.optional(),
@@ -747,6 +779,8 @@ export const publicAgentProfileListV3Schema = z.object({
   idleRelease: agentConnectionIdleReleaseSchema.optional(),
     providers: z.array(z.object({
       name: agentIdentifierSchema,
+      description: z.string().min(1).max(4096).optional(),
+      api: systemOneApiInfoSchema.optional(),
       capability: agentIdentifierSchema,
       supportedCapabilities: z.array(agentIdentifierSchema).min(1).max(32),
       protocol: runtimeProtocolSchema,
@@ -754,9 +788,17 @@ export const publicAgentProfileListV3Schema = z.object({
       model: agentIdentifierSchema,
       embeddingSpace: embeddingSpaceSchema.optional(),
       chatInput: chatInputContractSchema.optional(),
+      contextCapacity: z.object({
+        defaultTokens: z.number().int().positive().optional(),
+        choices: z.array(z.object({
+          tokens: z.number().int().positive(),
+          requiresFallback: z.boolean(),
+        }).strict()).min(1),
+      }).strict().optional(),
       contextWindow: z.object({
         maxTokens: z.number().int().min(1).max(1_000_000),
         outputReserveTokens: z.number().int().min(1).max(1_000_000),
+        outputLimit: z.literal("remaining-context").optional(),
         safetyMarginTokens: z.number().int().min(0).max(1_000_000),
       }).strict().refine(
         (value) => value.outputReserveTokens + value.safetyMarginTokens < value.maxTokens,
@@ -796,7 +838,7 @@ export const publicAgentProfileListV3Schema = z.object({
         });
       }
     })).min(1).max(8),
-    services: z.array(agentProfileServiceSchema).max(8),
+    services: z.array(agentProfileServiceSchema).max(9),
   }).strict()),
   audiences: z.array(agentIdentifierSchema),
 }).strict().superRefine((value, context) => {
@@ -836,6 +878,7 @@ export const publicAgentProfileListV3Schema = z.object({
 
 export const publicAgentConnectionProviderSchema = z.object({
   name: agentIdentifierSchema,
+  api: systemOneApiInfoSchema.optional(),
   capability: agentIdentifierSchema,
   supportedCapabilities: z.array(agentIdentifierSchema).min(1).max(32),
   protocol: runtimeProtocolSchema,
@@ -847,6 +890,7 @@ export const publicAgentConnectionProviderSchema = z.object({
   contextWindow: z.object({
     maxTokens: z.number().int().min(1).max(1_000_000),
     outputReserveTokens: z.number().int().min(1).max(1_000_000),
+    outputLimit: z.literal("remaining-context").optional(),
     safetyMarginTokens: z.number().int().min(0).max(1_000_000),
   }).strict().optional(),
   readiness: agentProviderReadinessStatusSchema,
@@ -885,6 +929,7 @@ export const publicAgentConnectionSchema = z.object({
   idleReleaseAt: z.string().datetime().optional(),
   releasedAt: z.string().datetime().optional(),
   error: z.object({
+    ...resourceErrorFields,
     code: z.string().min(1).max(128),
     message: z.string().min(1).max(512),
   }).strict().optional(),
@@ -957,6 +1002,7 @@ export const agentProviderDescriptorSchema = z.object({
   contextWindow: z.object({
     maxTokens: z.number().int().min(1).max(1_000_000),
     outputReserveTokens: z.number().int().min(1).max(1_000_000),
+    outputLimit: z.literal("remaining-context").optional(),
     safetyMarginTokens: z.number().int().min(0).max(1_000_000),
   }).strict().refine(
     (value) => value.outputReserveTokens + value.safetyMarginTokens < value.maxTokens,
@@ -1113,7 +1159,9 @@ export const embeddingAgentProviderDescriptorSchema = z.object({
 
 export const systemOneAgentProviderDescriptorSchema = z.object({
   name: agentIdentifierSchema,
-  capability: z.enum(["decision.system-one", "decision.game"]),
+  description: z.string().min(1).max(4096).optional(),
+  api: systemOneApiInfoSchema.optional(),
+  capability: z.enum(["decision.system-one", "decision.game", "decision.general", "decision.context"]),
   apiStyle: z.literal("larm-system-one"),
   protocol: z.literal("larm.system-one.v1"),
   scheme: z.enum(["http", "https"]),
@@ -1161,11 +1209,61 @@ export const systemOneAgentProviderDescriptorSchema = z.object({
   }
 });
 
+export const visualPerceptionAgentProviderDescriptorSchema = z.object({
+  name: agentIdentifierSchema,
+  capability: z.literal("vision.perception"),
+  apiStyle: z.literal("larm-visual-perception"),
+  protocol: z.literal("larm.visual-perception.v1"),
+  scheme: z.enum(["http", "https"]),
+  host: z.string().min(1).max(255),
+  port: z.number().int().min(1).max(65_535),
+  baseUrl: z.string().url(),
+  endpoint: z.string().url(),
+  model: agentIdentifierSchema,
+  health: z.object({
+    url: z.string().url(),
+    kind: z.enum(["semantic-inference", "health-check"]),
+    maxAgeMs: z.literal(10_000),
+  }).strict(),
+  credential: z.object({
+    type: z.literal("bearer"),
+    token: z.string().min(1).max(4096),
+    expiresAt: z.string().datetime(),
+  }).strict(),
+  configuration: z.object({
+    kind: z.literal("larm-visual-perception-provider-v1"),
+    fields: z.object({ daemonURL: z.string().url(), model: agentIdentifierSchema }).strict(),
+    secretFields: z.object({ accessToken: z.literal("credential.token") }).strict(),
+  }).strict(),
+}).strict().superRefine((provider, context) => {
+  let baseUrl: URL;
+  let endpoint: URL;
+  try {
+    baseUrl = new URL(provider.baseUrl);
+    endpoint = new URL(provider.endpoint);
+  } catch {
+    return;
+  }
+  const port = baseUrl.port ? Number(baseUrl.port) : baseUrl.protocol === "https:" ? 443 : 80;
+  if (baseUrl.pathname !== "/v1" || baseUrl.search || baseUrl.hash || baseUrl.username || baseUrl.password) {
+    context.addIssue({ code: "custom", path: ["baseUrl"], message: "baseUrl must be a canonical /v1 URL" });
+  }
+  if (endpoint.origin !== baseUrl.origin || endpoint.pathname !== "/v1/vision/perceive" || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) {
+    context.addIssue({ code: "custom", path: ["endpoint"], message: "endpoint must be the base origin /v1/vision/perceive" });
+  }
+  if (provider.scheme !== baseUrl.protocol.slice(0, -1) || provider.host !== baseUrl.hostname || provider.port !== port) {
+    context.addIssue({ code: "custom", path: ["baseUrl"], message: "scheme, host, and port must match baseUrl" });
+  }
+  if (provider.configuration.fields.daemonURL !== provider.baseUrl || provider.configuration.fields.model !== provider.model) {
+    context.addIssue({ code: "custom", path: ["configuration", "fields"], message: "configuration must match the claimed provider" });
+  }
+});
+
 export const imageVectorizationAgentProviderDescriptorSchema = z.object({
   name: agentIdentifierSchema,
   capability: z.literal("image.vectorize"),
   apiStyle: z.literal("larm-image-vectorization"),
-  protocol: z.literal("larm.image-vectorization.v1"),
+  protocol: z.enum(["larm.image-vectorization.v1", "larm.image-vectorization.v2"]),
   scheme: z.enum(["http", "https"]),
   host: z.string().min(1).max(255),
   port: z.number().int().min(1).max(65_535),
@@ -1200,7 +1298,7 @@ export const imageVectorizationAgentProviderDescriptorSchema = z.object({
   if (baseUrl.pathname !== "/v1" || baseUrl.search || baseUrl.hash || baseUrl.username || baseUrl.password) {
     context.addIssue({ code: "custom", path: ["baseUrl"], message: "baseUrl must be a canonical /v1 URL" });
   }
-  if (endpoint.origin !== baseUrl.origin || endpoint.pathname !== "/v1/images/vectorize" || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) {
+  if (endpoint.origin !== baseUrl.origin || endpoint.pathname !== agentProviderEndpoint(provider.protocol) || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) {
     context.addIssue({ code: "custom", path: ["endpoint"], message: "endpoint must be the base origin /v1/images/vectorize" });
   }
   if (provider.scheme !== baseUrl.protocol.slice(0, -1) || provider.host !== baseUrl.hostname || provider.port !== port) {
@@ -1220,6 +1318,7 @@ export const agentConnectionClaimSchema = z.object({
     agentProviderDescriptorSchema,
     embeddingAgentProviderDescriptorSchema,
     systemOneAgentProviderDescriptorSchema,
+    visualPerceptionAgentProviderDescriptorSchema,
     imageVectorizationAgentProviderDescriptorSchema,
   ])).min(1).max(8),
   services: z.array(agentProfileServiceSchema).max(8).optional(),

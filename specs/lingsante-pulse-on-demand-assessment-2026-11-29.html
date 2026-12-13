@@ -1,0 +1,304 @@
+<article lang="ja">
+  <h1>LingSante-Pulseのオンデマンド導入検討</h1>
+  <aside>
+    <p>
+      同日の追加試験でモデルを取得し、CPU・GPUとも波形とCGMの推論に成功した。 実測と採用判断は<a
+        href="./lingsante-pulse-on-demand-trial-2026-11-29.html"
+        >ダウンロードとCPU・GPU実機試験</a
+      >を参照する。 現時点では需要がないため、オンデマンドAPIの実装とProvider登録は保留する。
+      以下は初回調査時点の候補設計であり、未検証・未取得の記述もその時点の状態を表す。
+    </p>
+  </aside>
+  <p>
+    2026-11-29時点の結論は、独立した生体時系列特徴抽出Providerとして試験導入可能性が高い、である。
+    利用者の希望に合わせ、GPUのオンデマンド起動を第一候補とし、CPU実行も比較する。
+    GPU対応・速度・実行時メモリは未検証であり、本番導入の確定には実機試験が必要である。
+    生体データの取得経路と下流タスクを決めてから公開サービス化する。
+  </p>
+  <section id="scope">
+    <h2>確認範囲と根拠</h2>
+    <table>
+      <caption>
+        確認したソースと配備状態
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">確認値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">LARM source</th>
+          <td>
+            <code>35ac977283a29e84cc806c8d0172c3fd53715456</code>と既存の未コミット変更を含む作業ツリー。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">LARM配備先</th>
+          <td>
+            current
+            symlinkは<code>/srv/ai/apps/larm-releases/24018eb1da71</code>。稼働プロセスのrelease一致とeffective
+            catalog revisionは未確認。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">上流コード</th>
+          <td>
+            <code>inclusionAI/LingSante-Pulse</code>、commit
+            <code>03a36b8438c05355900b2724b680548032df94b6</code>。package versionは1.4.0。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">波形モデル</th>
+          <td>
+            <code>inclusionAI/LingSante-Pulse-1.0</code>、Hugging Face revision
+            <code>51582cc8487ab0e0f48d866bfc0124afbaf6562a</code>。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">実機</th>
+          <td>
+            Ryzen AI MAX+ 395、16 core／32 thread。node設定はmemoryTotalGB 128、reservedMemoryGB
+            16。GPU使用可能容量をこの設定値から推定しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">今回の作業</th>
+          <td>
+            公式コード・依存・モデルmetadataの読み取りと文書化。重み取得、依存導入、モデル起動、配備・サービス変更、推論試験は未実施。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      上流のREADME、waveformのapi.py・hub.py・model.py・preprocessing.py、CGMのinference/pipeline.py、
+      checkpoints manifest、DATA.md、NOTICE.mdと公開テストを確認した。
+      参照元は<code>https://github.com/inclusionAI/LingSante-Pulse</code>と
+      <code>https://huggingface.co/inclusionAI/LingSante-Pulse-1.0</code>である。
+      ソース確認用ファイルはrepository外の<code>/tmp/larm-lingsante-review</code>に取得した。
+      添付資料のベンチマーク成績と主観採点は、今回の実機性能判断の根拠には使用しない。
+    </p>
+    <p>
+      今回は検討文書のみを追加し、公開capability、Profile、runtime mapping、API契約、lifecycle
+      policyは変更しない。 コンセプトPage・モデル一覧Pageへの現行機能としての追記は不要である。
+      実装・登録時に両Pageを同期し、source revision、配備release、catalog
+      revision、推論受入を別々に記録する。
+    </p>
+  </section>
+  <section id="model">
+    <h2>導入対象の実体と用途</h2>
+    <table>
+      <caption>
+        二つの推論経路
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">系統</th>
+          <th scope="col">入力・出力</th>
+          <th scope="col">配布物と注意点</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Waveform</th>
+          <td>
+            ECG、EEG、PPG、EMGなどの信号と実サンプリング周波数、channel identity、観測・padding
+            mask。128 Hzへ前処理し、CLSとPatchMeanをそれぞれチャンネルあたり256次元で返す。
+          </td>
+          <td>
+            16,708,352 FP32 parameters。model.safetensorsは66,851,896
+            bytes。config.json、channels.npz、channels.jsonも必要。固定channel
+            vectorを使い、推論時にBGEの起動は不要。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">CGM</th>
+          <td>
+            mg/dL、24時間を5分間隔の288点にした日別データ、観測mask、subject・window
+            ID、開始時刻。必要に応じepisodeと履歴を渡し、日ごとに146次元とhistory_daysを得る。
+          </td>
+          <td>
+            daily.pt、dynamics.pt、memory.pt、physical_scale.npzの合計1,651,453
+            bytes。manifestで整合性検証する。履歴は同一subject／episodeの過去最大7日を入力から構成する。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      波形の各チャンネルは独立にencodeされ、入力順に連結される。複数チャンネル入力だけで、
+      自動的にセンサー間の判断結果が得られるわけではない。0.25秒はpatch出力の間隔であり、応答遅延の保証ではない。
+      信号全体にattentionを適用するため、長時間波形は短いwindowへ分割する。8時間を一括投入すると
+      約115,200 patchesとなり、重みの小ささだけでは計算量を抑えられない。
+    </p>
+    <p>
+      最初に実現できる機能は特徴抽出である。睡眠段階、ストレス、疲労などの具体的な判定には、
+      対象センサーに対応したラベル付きデータと下流分類器、その評価が必要になる。
+      特徴ベクトルはテキストEmbeddingとは別の空間なので、既存RAGの検索vectorへ混ぜない。
+      会話エージェントへは、後段で得た状態推定、観測期間、品質、根拠を意味のある構造化データとして渡す。
+    </p>
+    <p>
+      利用するデバイスで何を取得できるかは未確定である。生PPGと心拍数の集計値は異なる入力であり、
+      心拍数しかない場合にPPGとして入力してはならない。対応するnumeric channelは利用できるが、
+      波形ベンチマークと同じ性能を期待する根拠はない。CGMも瞬時の血糖値を日別入力の代わりにはできない。
+    </p>
+  </section>
+  <section id="execution">
+    <h2>GPUとCPUの選択</h2>
+    <p>
+      GPUを使用してよい。Waveformはdevice指定を受け、標準PyTorchのLinear、LayerNorm、
+      scaled_dot_product_attentionを使う。確認した波形推論経路に独自CUDA拡張の必須依存はなく、
+      ROCm版PyTorchで動作する可能性は高い、というソースからの推定である。
+      gfx1151での演算・数値・性能の検証は未実施である。
+      ROCmでもPyTorch上のdevice名は通常cudaとなる。device=autoの暗黙選択に依存せず、試験ではdeviceを明示する。
+    </p>
+    <p>
+      バッチ処理や多チャンネルではGPUが有利になる可能性がある一方、小さな単発windowでは import、GPU
+      context初期化、モデルload、転送が総時間を支配する可能性がある。 要求ごとに起動する用途ではwarm
+      encode時間だけでGPUを選ばず、coldからの総所要時間もCPUと比較する。
+      CGMはNumPyによる処理と複数段のmodel loadがあり、GPU化で全工程が高速化する保証はない。
+      公開extractは呼び出しごとに重みを検証・loadし、torch thread数を2に設定するため、
+      常駐アダプターに包むだけではloadが一度になるわけではない。
+    </p>
+    <p>
+      66.9 MBは重みのサイズであり、実行時RAM・GPU memoryではない。 PyTorch、ROCm
+      context、中間tensor、前処理buffer、返却するpatch列を含めたpeakを測る。
+      統合メモリは既存LLMと共有されるため、モデルが小さくても計算帯域・演算競合は評価する。
+      既存LLMを停止することを前提にせず、共存と容量待ちを先に検証する。
+      GPUが使用不能な場合は明示したCPU runtimeを選び直し、解決したruntime identityを維持する。
+    </p>
+    <p>
+      上流はPython 3.11／3.12を案内し、依存はtorch &gt;=2.6,&lt;3、numpy 2.3.5、scipy 1.17.1、
+      pandas 2.2.3、scikit-learn 1.5.0などを指定する。
+      repository外の独立環境で依存を固定し、GPU版はこのホストで使えるROCm版PyTorchとの整合を確認する。
+      CPU環境とGPU環境を必要に応じ分ける。初期段階でONNX化、量子化、NPU対応を必須にしない。
+    </p>
+  </section>
+  <section id="integration">
+    <h2>LARMへの組み込み案</h2>
+    <p>
+      既存の<a href="./cold-on-request-provider-policy.html">リクエスト起動型Provider方針</a
+      >に合わせる。 明示選択したProfileとProvider subsetから専用route、runtime、systemd
+      backendへ解決する。 提案名はcapability
+      <code>physiology.waveform.encode</code>と<code>physiology.cgm.encode</code>、
+      protocol
+      <code>larm.physiology.v1</code>であり、いずれも現在の実装・登録には存在しない。
+      WaveformとCGMは独立runtimeとし、要求した系統だけをloadする。
+      GPUを初期候補とし、CPU比較用runtimeは明示選択にする。
+    </p>
+    <p>
+      現行の<code>larm.embedding.v1</code>はtexts、query／passage、固定dimension、L2正規化、
+      tokenizer情報を要求するテキスト専用契約であり、そのまま流用できない。
+      <code>packages/core</code
+      >には生体信号schema、protocol・capability整合、Provider種別、 endpoint discovery、Profile
+      selectorを追加する。
+      daemonには認証、入力検証、readiness、proxy、admission、cancel、応答検証を追加し、
+      clientにも新しい契約を反映する。systemd操作は<code>packages/backends</code>の既存境界に置く。
+      単にruntimes.yamlへ行を追加するだけでは利用可能にならない。
+    </p>
+    <table>
+      <caption>
+        初期ライフサイクル案。数値は試験用提案であり配備値ではない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">項目</th>
+          <th scope="col">提案</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">待機</th>
+          <td>
+            class: elastic、lifecycle: managed、minInstances: 0、idleTtlSeconds:
+            0。処理終了時に参照を解放し停止する。連続要求で起動負担が問題になれば、明示的に短いTTLを選ぶ。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">起動</th>
+          <td>
+            unitをboot時にenableせず、推論要求から起動。公開API・制御面だけを維持し、readinessはローカル重みのloadと最小推論を確認。カタログ列挙や監視で重みを起動しない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">参照管理</th>
+          <td>
+            実行中requestは停止から保護し、終了・失敗・cancel時に解放。allocation／Connectionとusage
+            Profile retentionも解除する。新protocolのidle
+            activity対象と保持方針を実装し、次Profile選択まで保持する経路へ無条件に入れない。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">実行制御</th>
+          <td>
+            初期は同時推論1、queue最大2、queue待ち30秒を試験。GPU・CPUとも実測peakに余裕を加え予約し、CPU
+            threadと入力上限も制限する。既存会話処理との優先度は明示する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">停止・cancel</th>
+          <td>
+            HTTP切断だけで計算が止まったと扱わない。推論workerの終了または計算完了を確認して実行枠を解放し、unit停止後にRAM・GPU
+            memoryの解放を確認する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">資産</th>
+          <td>
+            重みと推論環境はrepository外へ事前取得し、commit・digestを固定。起動時はlocal_files_onlyでloadし、初回要求中のdownloadを避ける。停止後もディスク上の資産は保持する。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      現行ProviderInstanceManagerはallocation・request・mutation・warm参照やretained
+      runtimeがある間は停止しない。 preferredではdaemon共通idle
+      TTLが適用される場合もあるため、明示TTLを使うelasticを提案する。 minInstances:
+      0だけで厳密な要求終了時停止を保証しない点を受入試験に含める。
+    </p>
+    <p>
+      Waveform APIはchannel順序、sample rate、単位、mask、window期間、readoutを契約に含める。
+      初期試験は1／3／12 channels、10／30秒window、batch
+      1／8を比較し、採用する最大値は測定後に確定する。 HTTP
+      body、元のsample数、再sampling後のsample数、batchと返却patch数を制限し、既定ではCLS／PatchMeanだけ返す。
+      CGMはsubjectとepisode、現地時刻の扱い、観測maskを保持し、履歴は入力またはconsumer側の保存から再構成する。
+      GPUプロセスを停止しても履歴が失われない設計にする。 応答にはmodel・preprocessing
+      revision、channel identity、shape、使用履歴を付ける。
+    </p>
+  </section>
+  <section id="acceptance">
+    <h2>段階導入と判断条件</h2>
+    <ol>
+      <li>
+        用途と実データの形式を決める。まずWaveformかCGMの一方を選び、センサーから取得できる値、単位、時間情報、欠損情報を確認する。
+      </li>
+      <li>
+        repository外の固定環境で上流のsynthetic例・参照特徴をCPUとROCmで比較する。値の有限性、shape、許容誤差、mask、未知channel・不正入力の拒否を確認する。
+      </li>
+      <li>
+        CPU／GPUそれぞれcold開始を10回、warm推論を30回以上測定する。import・load・GPU初期化・前処理・encode・返却を分け、総時間とp50／p95、peak
+        RAM・GPU memoryを記録する。GPU時間は同期して測る。
+      </li>
+      <li>
+        専用APIとLARM連携を実装し、COLDからの要求、同時初回要求の起動一本化、容量待ち、timeout、cancel、Connection解放、idle停止、停止後の再起動を確認する。
+      </li>
+      <li>
+        対象Profileから解決した既存LLM／ASR／TTSと混合負荷を測り、通常応答への影響と容量を評価する。現時点で動いている別モデルを比較対象の代用にしない。
+      </li>
+      <li>
+        具体的な状態判定を提供する段階で、実センサーと対象利用者条件による下流評価を実施する。特徴抽出成功と推定品質の受入を分ける。
+      </li>
+    </ol>
+    <p>
+      技術面では小規模な試験導入を進められる。GPUを除外する理由はないが、GPUが最適という結論もまだ出せない。
+      実測でcold総時間、batch throughput、会話への影響を比べて採用runtimeを決める。
+      実データも下流用途もない段階では、特徴抽出の試験までを価値のある到達点とし、
+      導入だけでストレスや感情が分かる機能を広告しない。
+    </p>
+    <p>
+      コードと波形モデルはMIT表示を確認した。CGMの配布モデルには非公開学習データも使用され、
+      公開データのみで配布重みを完全再現するものではない。公式NOTICEと第三者データの利用条件を保持する。
+      本文はソフトウェア導入の検討であり、臨床性能を新たに主張するものではない。
+    </p>
+  </section>
+</article>

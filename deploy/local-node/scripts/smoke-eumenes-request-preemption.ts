@@ -24,8 +24,8 @@ const get = (claim: AgentConnectionClaim, name: string) => { const item = claim.
 const headers = (provider: Provider) => ({ authorization: `Bearer ${provider.credential.token}`, "content-type": "application/json" });
 
 function processes() {
-  const services = Object.fromEntries(["granite-asr.service", "voicevox-tts.service", "kittentts-tts.service"].map(service => {
-    const value = execFileSync("systemctl", ["show", service, "--property=MainPID,ActiveEnterTimestampMonotonic,NRestarts"], { encoding: "utf8" }).trim();
+  const services = Object.fromEntries(["granite-asr.service", "miyabi-tts.service", "voicevox-tts.service", "kittentts-tts.service"].map(service => {
+    const value = execFileSync("systemctl", [...(service === "miyabi-tts.service" ? ["--user"] : []), "show", service, "--property=MainPID,ActiveEnterTimestampMonotonic,NRestarts"], { encoding: "utf8" }).trim();
     if (!/MainPID=[1-9]\d*/.test(value)) throw new Error(`${service} is not running`);
     return [service, value];
   }));
@@ -154,7 +154,7 @@ try {
       if (!response.ok || normalize(body.text) !== normalize(clip.reference)) throw new Error("Foreground ASR failed");
     } else if (name.startsWith("tts")) {
       const response = await fetch(`${item.baseUrl}/audio/speech`, { method: "POST", headers: headers(item), body: JSON.stringify({ model: item.model,
-        input: name === "tts" ? "明日の予定を確認しましょう。" : "Let's review tomorrow's schedule.", voice: name === "tts" ? "1" : "Rosie", response_format: "wav" }), signal: AbortSignal.timeout(30_000) });
+        input: name === "tts" ? "明日の予定を確認しましょう。" : "Let's review tomorrow's schedule.", voice: name === "tts" ? "lady" : "Rosie", response_format: "wav" }), signal: AbortSignal.timeout(30_000) });
       const audio = Buffer.from(await response.arrayBuffer());
       if (!response.ok || audio.length <= 44 || audio.toString("ascii", 0, 4) !== "RIFF") throw new Error("Foreground TTS failed");
     } else if (name === "system-one") {
@@ -163,7 +163,7 @@ try {
     } else {
       if (item.apiStyle !== "larm-embedding") throw new Error("Unexpected embedding provider");
       const result = await client.embed(item, { texts: ["予定の確認"], type: "query", normalize: true, priority: "normal" });
-      if (result.count !== 1 || result.dimension !== 384) throw new Error("Foreground embedding failed");
+      if (result.count !== 1 || result.dimension !== 512) throw new Error("Foreground embedding failed");
     }
     checks.push({ provider: name, wallMs: performance.now() - started, ...(await assertPreempted(idleBackground)) });
     await close(stream);
@@ -176,7 +176,7 @@ try {
   const after = processes(); evidence.after = after;
   if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error("Shared model, ASR or TTS processes reloaded");
   const finalInstances = await inspection();
-  for (const runtime of ["ornith15-strix-conversation", "granite-asr", "voicevox-tts", "kittentts-nano"]) {
+  for (const runtime of ["ornith15-strix-conversation", "granite-asr", "miyabi-tts", "kittentts-nano"]) {
     const initial = initialInstances.find(item => item.instance.runtimeId === runtime)!;
     const final = finalInstances.find(item => item.instance.runtimeId === runtime)!;
     if (initial.instance.id !== final.instance.id || final.warmRefs !== 1) throw new Error(`${runtime} was replaced or lost warm retention`);

@@ -10,7 +10,7 @@ const DOCUMENT_STATES = new Set<SpecDocumentState>([
 ]);
 const POINT_IN_TIME_REQUIRED_DOCUMENTS = new Set([
   "implementation-completion-m15-m21.html",
-  "irodori-tts-evaluation.html",
+  "miyabi-tts-evaluation.html",
   "qwen-3.5-2b-interaction-evaluation.html",
 ]);
 

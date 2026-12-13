@@ -86,3 +86,31 @@ test("lower-priority work shares a warm multi-slot runtime and waits when all sl
   expect(planAllocationCapacity(input({ registry: sharedRegistry, allocations: full, capacityPolicy: "wait", conflictsWithAdmitted: true })))
     .toEqual({ ok: true, waiting: true });
 });
+
+test("old estimates do not refuse demand starts; real live shortage remains structured", () => {
+  const memoryRegistry = structuredClone(registry);
+  memoryRegistry.runtimes[0]!.policy.class = "preferred";
+  memoryRegistry.runtimes[0]!.resources.estimatedMemoryGB = 120;
+  expect(planAllocationCapacity(input({registry:memoryRegistry}))).toEqual({ok:true,waiting:false});
+  const liveState = structuredClone(state);
+  liveState.node.telemetry = { status: "available", source: "test", observedAt: liveState.generatedAt,
+    systemMemoryAvailableBytes: 4 * 1024 ** 3 };
+  expect(planAllocationCapacity(input({ registry: memoryRegistry, state: liveState, requireFreshTelemetry: true })))
+    .toMatchObject({ ok: false, result: { status: 503, body: { error: {
+      code: "resource_exhausted", reason: "live_memory_exhausted",
+      admission: [{ effectiveLiveAvailableMemoryGB: 0 }],
+    } } } });
+});
+
+test("reusing a warm provider needs no new memory despite zero live headroom", () => {
+  for (const policyClass of ["resident", "preferred"] as const) {
+    const warmRegistry = structuredClone(registry);
+    warmRegistry.runtimes[0]!.policy.class = policyClass;
+    const warmState = structuredClone(state);
+    warmState.runtimes = [{ id: "runtime", status: "HOT" } as ClusterState["runtimes"][number]];
+    warmState.node.telemetry = { status: "available", source: "test", observedAt: warmState.generatedAt,
+      systemMemoryAvailableBytes: 0 };
+    expect(planAllocationCapacity(input({ registry: warmRegistry, state: warmState, requireFreshTelemetry: true })))
+      .toEqual({ ok: true, waiting: false });
+  }
+});

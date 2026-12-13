@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
-import type { AgentProviderProfile, Registry } from "@larm/core";
+import { promptRetentionPolicySchema, type AgentProviderProfile, type Registry } from "@larm/core";
 import type { ControlPlane } from "./controller";
 import { ExecutionGate } from "./execution-gate";
 import { SemanticReadiness } from "./semantic-readiness";
 
 function fixture(protocol: AgentProviderProfile["protocol"], capability: string) {
   let status: "HOT" | "BUSY" = "HOT";
+  let generation = 1;
   const embeddingSpace = protocol === "larm.embedding.v1" ? {
     contractVersion: "larm-embedding.v1" as const,
     workload: "embedding" as const,
@@ -73,6 +74,8 @@ function fixture(protocol: AgentProviderProfile["protocol"], capability: string)
         fallback: false,
         selectionReason: "primary-live",
         release: "release-1",
+        instanceId: `instance-${generation}`,
+        instanceGeneration: generation,
       },
     }),
   } as unknown as ControlPlane;
@@ -94,8 +97,58 @@ function fixture(protocol: AgentProviderProfile["protocol"], capability: string)
       : "tts-speech",
     ...(embeddingSpace ? { embeddingSpace } : {}),
   };
-  return { registry, control, provider, setStatus: (value: "HOT" | "BUSY") => { status = value; } };
+  return { registry, control, provider, setStatus: (value: "HOT" | "BUSY") => { status = value; }, replace: () => { generation++; } };
 }
+
+test("generation changes discard late probes, and aliases share checks by generation", async () => {
+  const { registry, control, provider, replace } = fixture("openai.audio-transcriptions.v1", "speech.stt");
+  const first = Promise.withResolvers<Response>();
+  let probes = 0;
+  const semantic = new SemanticReadiness({
+    getRegistry: () => registry, control, executionGate: new ExecutionGate(), timeoutMs: 5_000,
+    fetchImpl: async () => ++probes === 1 ? await first.promise : Response.json({ text: "decoded" }),
+  });
+  const input = { allocationId: "one", provider };
+  const old = semantic.check(input);
+  replace();
+  first.resolve(Response.json({ text: "decoded" }));
+  expect(await old).toMatchObject({ ready: false, reason: "binding_changed" });
+  const [current, alias] = await Promise.all([
+    semantic.check(input),
+    semantic.check({ ...input, provider: { ...provider, name: "alias" } }),
+  ]);
+  expect(current).toMatchObject({ ready: true, name: provider.name });
+  expect(alias).toMatchObject({ ready: true, name: "alias" });
+  expect(probes).toBe(2);
+});
+
+test("embedding checks verify the advertised space and report live upstream saturation", async () => {
+  const { registry, control, provider } = fixture("larm.embedding.v1", "embedding.test");
+  const space = structuredClone(provider.embeddingSpace!);
+  let activeRequests = 0;
+  let infers = 0;
+  const semantic = new SemanticReadiness({
+    getRegistry: () => registry, control, executionGate: new ExecutionGate(), timeoutMs: 1000,
+    fetchImpl: async (value, init) => {
+      if (String(value).endsWith("/health")) return Response.json({
+        embeddingSpace: space, ready: true, modelLoaded: true, service: "embeddingd", activeRequests, queueDepth: 0,
+        maxConcurrentRequests: 1, maxQueuedRequests: 0, queueTimeoutMs: 10,
+      });
+      infers++;
+      const req = JSON.parse(String(init?.body));
+      return Response.json({
+        embeddings: [[1, ...Array(383).fill(0)]], count: 1, dimension: 384, normalize: true, type: req.type, queueWaitMs: 0, encodeMs: 1,
+      });
+    },
+  });
+  const input = { allocationId: "one", provider };
+  expect(await semantic.check(input)).toMatchObject({ ready: true, acceptingRequests: true });
+  activeRequests = 1;
+  expect(await semantic.check(input)).toMatchObject({ ready: true, acceptingRequests: false, capacity: { activeRequests: 1 } });
+  expect(infers).toBe(2);
+  space.model.revision = "f".repeat(40);
+  expect(await semantic.check(input)).toMatchObject({ ready: false, acceptingRequests: false });
+});
 
 test("System One readiness sends and validates a fixed Japanese typed decision", async () => {
   const { registry, control, provider } = fixture("larm.system-one.v1", "decision.system-one");
@@ -143,24 +196,6 @@ function embeddingResponse(type: "query" | "passage", dimension = 384): Response
     encodeMs: 1,
   });
 }
-
-test("intent readiness uses user text and five intent labels instead of attitude", async () => {
-  const { registry, control, provider } = fixture("larm.system-one.v1", "decision.system-one");
-  provider.publicModel = "in";
-  let observed: any;
-  const readiness = new SemanticReadiness({ control, getRegistry: () => registry,
-    executionGate: new ExecutionGate(), timeoutMs: 100,
-    fetchImpl: async (_input, init) => {
-      observed = JSON.parse(String(init?.body));
-      return Response.json({ model: provider.publicModel, answers: { intent: {
-        type: "choice", choice: "request", confidence: 0.8,
-      } }, usage: { input_tokens: 20, output_tokens: 0 } });
-    },
-  });
-  expect(await readiness.check({ allocationId: "alloc", provider })).toMatchObject({ ready: true, probe: { validated: true } });
-  expect(observed.state).toEqual({ text: "明日の天気を調べてください。", previous_agent: null });
-  expect(Object.keys(observed.questions.intent.criteria).sort()).toEqual(["chat", "followup", "incomplete", "noise", "request"]);
-});
 
 test("embedding readiness validates capacity plus query and passage canaries", async () => {
   const { registry, control, provider } = fixture(
@@ -452,6 +487,53 @@ test("concurrent semantic health checks share one fixed-binding probe", async ()
   expect(calls).toBe(2);
 });
 
+test("only local retained context pools receive the authenticated non-activity probe marker", async () => {
+  const { registry, control, provider } = fixture("openai.chat-completions.v1", "llm.general");
+  const configured: Registry = { ...registry, runtimes: [{ ...registry.runtimes[0]!,
+    backend: "llama-swap", deployment: { modelId: "fixture", listen: "http://engine", endpoint: "http://engine" },
+    promptRetention: promptRetentionPolicySchema.parse({}),
+    contextPools: { defaultTokens: 131072, pools: [{ maxTokens: 200000, slots: 1 }, { maxTokens: 131072, slots: 2 }] },
+  }] };
+  const advertised = { larm_prompt_cache: { authenticated: true },
+    larm_on_demand_kv: { enabled: true, idleReleaseMs: 300000 } };
+  const scenarios = [
+    { current: configured, props: advertised, marked: true },
+    { current: registry, props: advertised, marked: false },
+    { current: configured, props: {}, marked: false }, // Original fixed engine.
+    { current: configured, props: { ...advertised, larm_on_demand_kv: { enabled: false, idleReleaseMs: 300000 } }, marked: false },
+    { current: configured, props: { ...advertised, larm_prompt_cache: { authenticated: false } }, marked: false },
+    { current: configured, props: { ...advertised, larm_on_demand_kv: { enabled: true } }, marked: false },
+    { current: configured, props: advertised, redirected: true, marked: false },
+  ];
+  for (const scenario of scenarios) {
+    const headers: Headers[] = [];
+    let propsCalls = 0;
+    const readiness = new SemanticReadiness({ control, getRegistry: () => scenario.current, executionGate: new ExecutionGate(),
+      timeoutMs: 100, promptRetentionKey: "b".repeat(64), fetchImpl: async (url, init) => {
+        if (new URL(String(url)).pathname === "/props") {
+          propsCalls += 1;
+          expect(String(url)).toBe("http://127.0.0.1:8080/props");
+          expect(init?.method).toBe("GET");
+          expect(init?.redirect).toBe("error");
+          expect(new Headers(init?.headers).get("x-larm-cache-key")).toBe("b".repeat(64));
+          if (scenario.redirected) throw new TypeError("redirect rejected");
+          return Response.json(scenario.props);
+        }
+        headers.push(new Headers(init?.headers));
+        return validLlmProbeResponse(init);
+      },
+    });
+    expect((await readiness.check({ allocationId: "alloc", provider })).ready).toBeTrue();
+    expect(propsCalls).toBe(scenario.current === configured ? 1 : 0);
+    expect(headers).toHaveLength(2);
+    for (const sent of headers) {
+      expect(sent.get("x-larm-kv-probe")).toBe(scenario.marked ? "1" : null);
+      expect(sent.get("x-larm-cache-key")).toBe(scenario.marked ? "b".repeat(64) : null);
+      expect(sent.has("x-larm-context-tokens")).toBeFalse();
+    }
+  }
+});
+
 test("LLM semantic readiness requires both one-token JSON and OpenAI SSE", async () => {
   const { registry, control, provider } = fixture("openai.chat-completions.v1", "llm.general");
   const requests: Array<{ accept: string | null; body: unknown }> = [];
@@ -671,18 +753,20 @@ test("game decision readiness validates the known action independently of model 
   }
 });
 
-test("reasoning-configured LLM readiness requests a visible token without thinking", async () => {
-  const { registry, control, provider } = fixture("openai.chat-completions.v1", "llm.general");
-  Object.assign(registry.runtimes[0]!, { reasoning: { defaultEffort: "medium", readinessDisableThinking: true, budgets: { low: 64, medium: 256, high: 512, max: -1 } } });
-  const requests: unknown[] = [];
-  const readiness = new SemanticReadiness({
-    control, getRegistry: () => registry, executionGate: new ExecutionGate(), timeoutMs: 100,
+test("intent readiness uses user text and five intent labels instead of attitude", async () => {
+  const { registry, control, provider } = fixture("larm.system-one.v1", "decision.system-one");
+  provider.publicModel = "in";
+  let observed: any;
+  const readiness = new SemanticReadiness({ control, getRegistry: () => registry,
+    executionGate: new ExecutionGate(), timeoutMs: 100,
     fetchImpl: async (_input, init) => {
-      requests.push(JSON.parse(String(init?.body)));
-      return validLlmProbeResponse(init);
+      observed = JSON.parse(String(init?.body));
+      return Response.json({ model: provider.publicModel, answers: { intent: {
+        type: "choice", choice: "request", confidence: 0.8,
+      } }, usage: { input_tokens: 20, output_tokens: 0 } });
     },
   });
-  expect(await readiness.check({ allocationId: "alloc", provider })).toMatchObject({ ready: true });
-  expect(requests).toHaveLength(2);
-  for (const body of requests) expect(body).toMatchObject({ max_tokens: 1, chat_template_kwargs: { enable_thinking: false } });
+  expect(await readiness.check({ allocationId: "alloc", provider })).toMatchObject({ ready: true, probe: { validated: true } });
+  expect(observed.state).toEqual({ text: "明日の天気を調べてください。", previous_agent: null });
+  expect(Object.keys(observed.questions.intent.criteria).sort()).toEqual(["chat", "followup", "incomplete", "noise", "request"]);
 });

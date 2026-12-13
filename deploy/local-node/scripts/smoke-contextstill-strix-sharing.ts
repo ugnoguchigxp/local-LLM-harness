@@ -22,7 +22,7 @@ const client = new LarmClient({ baseUrl, apiToken: env.LARM_API_TOKEN, timeoutMs
 const owned = new Set<string>();
 const run = randomUUID().slice(0, 8);
 let createSequence = 0;
-const shared = ["ornith15-strix-conversation", "granite-asr", "voicevox-tts", "kittentts-nano", "multilingual-e5-small", "ruri-system-one"];
+const shared = ["ornith15-strix-conversation", "granite-asr", "miyabi-tts", "kittentts-nano", "ruri-v3-130m", "ruri-system-one"];
 const evidence: Record<string, unknown> = { ok: false, startedAt: new Date().toISOString() };
 const headers = (provider: Provider) => ({ authorization: `Bearer ${provider.credential.token}`, "content-type": "application/json" });
 const provider = (claim: AgentConnectionClaim, name: string) => {
@@ -32,8 +32,8 @@ const provider = (claim: AgentConnectionClaim, name: string) => {
 };
 
 function processes() {
-  const services = Object.fromEntries(["granite-asr.service", "voicevox-tts.service", "kittentts-tts.service"].map(service => {
-    const value = execFileSync("systemctl", ["show", service, "--property=MainPID,ActiveEnterTimestampMonotonic,NRestarts"], { encoding: "utf8" }).trim();
+  const services = Object.fromEntries(["granite-asr.service", "miyabi-tts.service", "voicevox-tts.service", "kittentts-tts.service"].map(service => {
+    const value = execFileSync("systemctl", [...(service === "miyabi-tts.service" ? ["--user"] : []), "show", service, "--property=MainPID,ActiveEnterTimestampMonotonic,NRestarts"], { encoding: "utf8" }).trim();
     if (!/MainPID=[1-9]\d*/.test(value)) throw new Error(`${service} is not running`);
     return [service, value];
   }));
@@ -106,7 +106,7 @@ async function chat(item: Provider, code: string) {
 
 async function speech(claim: AgentConnectionClaim) {
   const samples = [];
-  for (const [name, text, voice] of [["tts", "明日の予定を確認しましょう。", "1"], ["tts-english", "Let's review tomorrow's schedule.", "Rosie"]]) {
+  for (const [name, text, voice] of [["tts", "明日の予定を確認しましょう。", "lady"], ["tts-english", "Let's review tomorrow's schedule.", "Rosie"]]) {
     const item = provider(claim, name!);
     const response = await fetch(`${item.baseUrl}/audio/speech`, { method: "POST", headers: headers(item),
       body: JSON.stringify({ model: item.model, input: text, voice, response_format: "wav" }), signal: AbortSignal.timeout(30_000) });

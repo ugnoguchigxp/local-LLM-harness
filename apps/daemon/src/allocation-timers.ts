@@ -14,9 +14,9 @@ const systemTimers: TimerScheduler = {
 export class AllocationTimers {
   private readonly allocationTimers = new Map<string, TimerHandle>();
   private idleTimer: TimerHandle | undefined;
-  private waitingTimer: TimerHandle | undefined;
+  private waitingTimer: { timer: TimerHandle; dueAt: number } | undefined;
 
-  constructor(private readonly timers: TimerScheduler = systemTimers) {}
+  constructor(private readonly timers: TimerScheduler = systemTimers, private readonly now = Date.now) {}
 
   scheduleWaitingPromotion(input: {
     draining: boolean;
@@ -24,18 +24,22 @@ export class AllocationTimers {
     delayMs: number;
     promote: () => void;
   }): void {
-    if (input.draining || this.waitingTimer || !input.hasWaiting) return;
+    if (input.draining || !input.hasWaiting) return;
+    const dueAt = this.now() + input.delayMs;
+    if (this.waitingTimer && this.waitingTimer.dueAt <= dueAt) return;
+    this.cancelWaitingPromotion();
     const timer = this.timers.schedule(() => {
-      if (this.waitingTimer === timer) this.waitingTimer = undefined;
+      if (this.waitingTimer?.timer !== timer) return;
+      this.waitingTimer = undefined;
       input.promote();
     }, input.delayMs);
     timer.unref?.();
-    this.waitingTimer = timer;
+    this.waitingTimer = { timer, dueAt };
   }
 
   cancelWaitingPromotion(): void {
     if (!this.waitingTimer) return;
-    this.timers.clear(this.waitingTimer);
+    this.timers.clear(this.waitingTimer.timer);
     this.waitingTimer = undefined;
   }
 
@@ -74,7 +78,7 @@ export class AllocationTimers {
   }): void {
     this.clearAllocationExpiry(input.id);
     const timer = this.timers.schedule(
-      () => input.expire(input.id),
+      () => { if (this.allocationTimers.get(input.id) === timer) input.expire(input.id); },
       Math.max(0, Date.parse(input.expiresAt) - input.now),
     );
     timer.unref?.();
