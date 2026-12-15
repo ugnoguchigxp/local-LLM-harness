@@ -49,6 +49,7 @@ const registry: Registry = {
   runtimes: [
     runtime("qwen-general", "llm.general", "openai.chat-completions.v1", 8080),
     runtime("qwen-asr", "speech.stt", "openai.audio-transcriptions.v1", 8081),
+    runtime("granite-asr", "speech.stt", "openai.audio-transcriptions.v1", 8089),
     runtime("voicevox", "speech.tts", "openai.audio-speech.v1", 8084),
     { ...runtime("audio8", "speech.tts", "openai.audio-speech.v1", 8095), speech: {
       style: false, speed: { minimum: 1, maximum: 1, default: 1 },
@@ -58,7 +59,7 @@ const registry: Registry = {
   profiles: [],
   routes: [
     { id: "llm-default", capabilities: ["llm.general"], explicitOnly: false, candidates: [{ runtime: "qwen-general", purpose: "primary" }] },
-    { id: "stt-default", capabilities: ["speech.stt"], explicitOnly: false, candidates: [{ runtime: "qwen-asr", purpose: "primary" }] },
+    { id: "stt-default", capabilities: ["speech.stt"], explicitOnly: false, candidates: [{ runtime: "granite-asr", purpose: "primary" }] },
     { id: "stt-qwen", capabilities: ["speech.stt"], explicitOnly: true, candidates: [{ runtime: "qwen-asr", purpose: "primary" }] },
     { id: "tts-audio8", capabilities: ["speech.tts"], explicitOnly: true, candidates: [{ runtime: "audio8", purpose: "primary" }] },
     { id: "tts-default", capabilities: ["speech.tts"], explicitOnly: false, candidates: [{ runtime: "voicevox", purpose: "primary" }] },
@@ -178,14 +179,14 @@ test("Service Harness advertises batch ASR on the request origin without requiri
       capability: "asr",
       protocol: "openai.audio-transcriptions.v1",
       baseUrl: "http://provider.test:9810/v1",
-      model: "qwen3-asr-1.7b",
+      model: "granite-speech-4.1-2b",
       language: "auto",
       healthUrl: "http://provider.test:9810/v1/services/asr/health",
     }],
   });
   const health = await app.request("http://provider.test:9810/v1/services/asr/health");
   expect(health.status).toBe(200);
-  expect(await health.json()).toEqual({ status: "ok", model: "qwen3-asr-1.7b" });
+  expect(await health.json()).toEqual({ status: "ok", model: "granite-speech-4.1-2b" });
 });
 
 test("Service Harness authentication switch requires Bearer only when enabled", async () => {
@@ -224,7 +225,7 @@ test("Service Harness batch ASR proxies without an allocation when authenticatio
   });
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ text: "到達しました" });
-  expect(target).toBe("http://127.0.0.1:8081/v1/audio/transcriptions");
+  expect(target).toBe("http://127.0.0.1:8089/v1/audio/transcriptions");
   expect(uploaded).toContain("content");
   expect((await app.request("/v1/audio/transcriptions", {
     method: "POST",
@@ -571,7 +572,7 @@ test("STT gateway streams multipart bytes to the allocated transcription runtime
   });
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ text: "こんにちは" });
-  expect(target).toBe("http://127.0.0.1:8081/v1/audio/transcriptions");
+  expect(target).toBe("http://127.0.0.1:8089/v1/audio/transcriptions");
   expect(contentType).toContain("boundary=test");
   expect(uploaded).toContain("content");
 });

@@ -65,7 +65,7 @@ test("live HTTP Provider smoke validates allocation-free JSON, SSE, ASR, and TTS
       });
       if (path === "/v1/models") return Response.json({
         object: "list",
-        data: ["coding-default", "qwen3-asr-1.7b", "miyabi-tts"].map((id) => ({
+        data: ["coding-default", "granite-speech-4.1-2b", "miyabi-tts"].map((id) => ({
           id,
           object: "model",
           created: 0,
@@ -131,7 +131,7 @@ test("live HTTP Provider smoke validates allocation-free JSON, SSE, ASR, and TTS
         }, { headers: { "x-larm-boot-epoch": "epoch-live" } });
       }
       if (path === "/v1/audio/transcriptions") {
-        expect((await request.formData()).get("model")).toBe("qwen3-asr-1.7b");
+        expect((await request.formData()).get("model")).toBe("granite-speech-4.1-2b");
         return Response.json({ text: "" }, { headers: { "x-larm-boot-epoch": "epoch-live" } });
       }
       if (path === "/v1/audio/voices") {
@@ -171,7 +171,7 @@ test("live HTTP Provider smoke validates allocation-free JSON, SSE, ASR, and TTS
     jsonValidated: true,
     sse: { chunks: 3, deltas: 1, finishReasons: 1 },
     audio: {
-      asrModel: "qwen3-asr-1.7b",
+      asrModel: "granite-speech-4.1-2b",
       transcriptionValidated: true,
       ttsModel: "miyabi-tts",
       mediaType: "audio/wav",
@@ -305,7 +305,7 @@ test("live HTTP Provider smoke rejects speech hallucinated from silence", async 
       if (path === "/ready") return Response.json({ status: "ready" });
       if (path === "/v1/models") return Response.json({
         object: "list",
-        data: ["coding-default", "qwen3-asr-1.7b", "miyabi-tts"].map((id) => ({
+        data: ["coding-default", "granite-speech-4.1-2b", "miyabi-tts"].map((id) => ({
           id,
           object: "model",
           created: 0,

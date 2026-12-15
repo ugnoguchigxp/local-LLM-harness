@@ -205,7 +205,7 @@ curl -sS -N -X POST http://127.0.0.1:9810/v1/chat/completions \
 
 curl -sS -X POST http://127.0.0.1:9810/v1/audio/transcriptions \
   -H "Authorization: Bearer ${LARM_API_TOKEN}" \
-  -F 'model=qwen3-asr-1.7b' -F 'response_format=json' -F 'file=@sample.wav'
+  -F 'model=granite-speech-4.1-2b' -F 'response_format=json' -F 'file=@sample.wav'
 
 curl -sS -X POST http://127.0.0.1:9810/v1/audio/speech \
   -H "Authorization: Bearer ${LARM_API_TOKEN}" \

@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 
-export const SERVICE_HARNESS_ASR_RUNTIME = "qwen-asr";
-export const SERVICE_HARNESS_ASR_MODEL = "qwen3-asr-1.7b";
+export const SERVICE_HARNESS_ASR_RUNTIME = "granite-asr";
+export const SERVICE_HARNESS_ASR_MODEL = "granite-speech-4.1-2b";
 export const SERVICE_HARNESS_ALLOCATION_ID = "alloc_service_harness";
 
 export function secretMatches(actual: string | undefined, expected: string): boolean {
