@@ -13,14 +13,14 @@ LARM state and Allocation or Agent Connection data before inspecting the selecte
 | Port | Runtime | Policy | Purpose |
 | ---: | --- | --- | --- |
 | 8080 | systemd-managed LLM Provider slot | managed | selected conversation/reasoning/coding runtime |
-| 8081 | Qwen3-ASR 1.7B FP16 | resident backup | explicit `stt-qwen` / default fallback |
+| 8081 | Qwen3-ASR 1.7B FP16 | on demand | explicit `stt-qwen`; retained for retraining evaluation |
 | 8082 | Qwen3-TTS 0.6B optimized | preferred | expressive speech |
 | 8083 | llama-swap | resident executor | session-scoped and on-demand Provider runtimes |
 | 8084 | VOICEVOX CORE 0.17.0 | resident | low-latency speech |
-| 8085 | Whisper large-v3-turbo Q5 HIP | trial resident | primary Japanese transcription |
+| 8089 | Granite Speech 4.1 2B Q8 Vulkan | managed | default Japanese transcription and explicit `stt-granite` |
 | 9810 | LARM daemon | control plane | authenticated LAN Gateway |
 
-The repository-managed Runtime units bind ports 8080–8085 to loopback. `prepare-host.sh` installs
+The repository-managed Runtime units bind Provider ports to loopback. `prepare-host.sh` installs
 host prerequisites but does not change or enable UFW. The focused LAN REST access tool dynamically
 discovers the active RFC1918 prefix and manages only port 9810 for the authenticated LARM Gateway;
 it never changes SSH rules.
@@ -44,7 +44,7 @@ ASR and TTS use the standard audio endpoints. No claim URL, short-lived credenti
 header is required. LARM ignores `X-Forwarded-*`; a future reverse-proxy
 deployment needs a separately reviewed trusted-proxy contract.
 
-Provider ports 8080–8085 remain loopback-only. Only Gateway port 9810 is exposed to the dynamically
+Provider ports 8080–8084 and 8089 remain loopback-only. Only Gateway port 9810 is exposed to the dynamically
 discovered and reviewed LAN prefix. Standard model and inference routes require `LARM_API_TOKEN`; `/health` and
 `/ready` remain credential-free operational probes and do not disclose Provider endpoints.
 
@@ -140,12 +140,11 @@ deploy/local-node/scripts/shadow-larm.sh
 # Attended fault inventory; mutations require LARM_FAULT_CONFIRM=local-node-attended:
 deploy/local-node/scripts/fault-larm.sh plan
 systemctl is-active llama-server.service llama-swap-worker.service \
-  qwen-asr.service whisper-asr.service voicevox-tts.service larm-daemon.service
+  granite-asr.service voicevox-tts.service larm-daemon.service
 systemctl is-enabled llama-server.service llama-swap-worker.service \
-  qwen-asr.service whisper-asr.service voicevox-tts.service larm-daemon.service qwen-tts.service
+  qwen-asr.service granite-asr.service voicevox-tts.service larm-daemon.service qwen-tts.service
 journalctl -u llama-server.service -f
-journalctl -u qwen-asr.service -f
-journalctl -u whisper-asr.service -f
+journalctl -u granite-asr.service -f
 journalctl -u voicevox-tts.service -f
 journalctl -u larm-daemon.service -f
 ```

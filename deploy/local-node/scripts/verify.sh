@@ -4,13 +4,12 @@ set -euo pipefail
 services=(
   llama-server.service
   llama-swap-worker.service
-  qwen-asr.service
-  whisper-asr.service
+  granite-asr.service
   voicevox-tts.service
   larm-daemon.service
 )
 
-ports=(8080 8081 8083 8084 8085 9810)
+ports=(8080 8083 8084 8089 9810)
 failed=0
 
 echo "GPU"

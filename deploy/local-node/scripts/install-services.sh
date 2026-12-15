@@ -115,7 +115,6 @@ else
     llama-swap-worker.service
     qwen-asr.service
     granite-asr.service
-    whisper-asr.service
     qwen-tts.service
     larm-embedding.service
     laya-system-one.service
@@ -392,7 +391,7 @@ rm -f -- "${obsolete_retirement_helper}"
 systemctl_run daemon-reload
 systemctl_run enable "${enabled_units[@]}"
 if [[ "${install_scope}" == "all" ]]; then
-  systemctl_run disable llama-server.service qwen-asr.service whisper-asr.service \
+  systemctl_run disable llama-server.service qwen-asr.service \
     voicevox-tts.service qwen-tts.service larm-embedding.service laya-system-one.service ruri-system-one.service d1-system-one.service \
     larm-music-ace-step.service larm-image-qwen21.service larm-mesh-trellis2.service larm-audio-stable.service larm-video-hyperflow.service kittentts-tts.service granite-asr.service router-system-one.service
 fi

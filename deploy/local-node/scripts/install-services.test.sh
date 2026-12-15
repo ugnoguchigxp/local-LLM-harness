@@ -101,7 +101,7 @@ systemctl_log="${test_root}/var/lib/larm/install-systemctl.log"
 grep -F "larm-audio-stable.service" "${systemctl_log}" >/dev/null
 grep -F "enable llama-swap-worker.service larm-daemon.service" \
   "${systemctl_log}" >/dev/null
-grep -F "disable llama-server.service qwen-asr.service whisper-asr.service voicevox-tts.service qwen-tts.service larm-embedding.service laya-system-one.service ruri-system-one.service d1-system-one.service larm-music-ace-step.service larm-image-qwen21.service" \
+grep -F "disable llama-server.service qwen-asr.service voicevox-tts.service qwen-tts.service larm-embedding.service laya-system-one.service ruri-system-one.service d1-system-one.service larm-music-ace-step.service larm-image-qwen21.service" \
   "${systemctl_log}" >/dev/null
 [[ -d "${test_root}/srv/ai/models/qwen-tts" ]]
 [[ -d "${test_root}/srv/ai/models/multilingual-e5-small-onnx-qint8" ]]
@@ -169,13 +169,13 @@ LARM_INSTALL_TEST_MODE=1 \
 [[ -f "${gateway_root}/etc/systemd/system/larm-inference-audit-prune.timer" ]]
 [[ -f "${gateway_root}/etc/systemd/system/larm-release-activator.path" ]]
 [[ -f "${gateway_root}/etc/systemd/system/larm-http-provider-monitor.timer" ]]
-for unit in llama-server.service llama-swap-worker.service qwen-asr.service whisper-asr.service qwen-tts.service larm-embedding.service laya-system-one.service ruri-system-one.service d1-system-one.service \
+for unit in llama-server.service llama-swap-worker.service qwen-asr.service qwen-tts.service larm-embedding.service laya-system-one.service ruri-system-one.service d1-system-one.service \
   voicevox-tts.service kittentts-tts.service larm-music-ace-step.service larm-image-qwen21.service; do
   [[ ! -e "${gateway_root}/etc/systemd/system/${unit}" ]]
 done
 grep -F "enable larm-daemon.service" \
   "${gateway_root}/var/lib/larm/install-systemctl.log" >/dev/null
-if grep -Eq 'llama-server|llama-swap-worker|qwen-asr|whisper-asr|qwen-tts|voicevox-tts' \
+if grep -Eq 'llama-server|llama-swap-worker|qwen-asr|qwen-tts|voicevox-tts' \
   "${gateway_root}/var/lib/larm/install-systemctl.log"; then
   echo "gateway scope changed a Provider unit" >&2
   exit 1

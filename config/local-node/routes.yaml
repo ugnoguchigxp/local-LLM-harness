@@ -212,10 +212,8 @@ routes:
     capabilities:
       - speech.stt
     candidates:
-      - runtime: whisper-asr
+      - runtime: granite-asr
         purpose: primary
-      - runtime: qwen-asr
-        purpose: fallback
   stt-qwen:
     capabilities:
       - speech.stt

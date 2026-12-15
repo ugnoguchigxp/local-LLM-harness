@@ -426,7 +426,7 @@ Windows and make the node unavailable. Reboot only as an explicit, attended oper
 
 ```bash
 sudo /usr/local/libexec/larm/rollback-larm-release
-systemctl is-active llama-server.service qwen-asr.service whisper-asr.service voicevox-tts.service
+systemctl is-active llama-server.service granite-asr.service voicevox-tts.service
 ```
 
 This rollback does not remove `/etc/larm/larm.env`, artifact staging data, journals, or any model.

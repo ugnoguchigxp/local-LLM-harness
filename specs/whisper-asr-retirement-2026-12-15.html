@@ -1,0 +1,61 @@
+<article lang="ja">
+  <h1>Whisper ASRホスティングの撤去</h1>
+
+  <p>
+    2026年12月15日、汎用音声認識routeの既定をWhisper large-v3-turboからGranite Speech 4.1
+    2Bへ変更し、Whisper ASRのホスティングを終了する方針を決めた。Qwen3-ASR
+    1.7Bは明示routeとして残し、再学習後にGraniteと比較する。今回の性能比較は速度だけを測定しており、認識精度の優劣は判断していない。
+  </p>
+
+  <aside>
+    <p>
+      この変更の作業基点は稼働中releaseと同じ<code>17adecf751db7db90e96f87edc4c3745bb030569</code>。候補sourceでは既定routeをGranite単独へ変更し、Whisper
+      runtime、配置定義、unit、systemd制御対象を取り除く。記録作成時点ではrelease
+      cutoverとホスト上のunit・model削除は未実施であり、稼働中releaseの既定routeはまだWhisperだった。
+    </p>
+  </aside>
+
+  <section id="decision-evidence">
+    <h2>判断の根拠</h2>
+    <p>
+      2026年12月15日のHIP測定では、Turbo Q5_0の全体応答p95が0.479秒、Large-v3
+      Q5_0が0.893秒だった。Whisper.cppのHTTP
+      APIは音声ファイル全体を受信後に文字起こしを返すため、この値は発話中の部分文字までのTTFTではない。測定結果と条件は<a
+        href="./whisper-large-v3-vs-turbo-hip-benchmark-2026-12-15.html"
+        >Large-v3とTurboの比較記録</a
+      >に保存した。速度上の利点が期待より小さく、既存Profileの大半はすでにGraniteを使っているため、汎用routeをGraniteへ揃えて専用Whisper
+      hostingを終了する。
+    </p>
+  </section>
+
+  <section id="route-and-provider">
+    <h2>routeとProviderの扱い</h2>
+    <ul>
+      <li>
+        <code>stt-default</code
+        >のprimaryを<code>granite-asr</code>にし、fallbackは設定しない。
+      </li>
+      <li><code>stt-granite</code>と既存ProfileのGranite指定を維持する。</li>
+      <li>
+        <code>stt-qwen</code>とQwen3-ASR
+        1.7Bのruntime・modelは維持する。Qwenは既定routeのfallbackにはせず、明示選択と再学習評価に限る。
+      </li>
+      <li>
+        Whisper runtime、release/artifact登録、専用systemd unit、polkit許可、whisper.cpp source
+        lockを候補設定から削除する。
+      </li>
+    </ul>
+  </section>
+
+  <section id="host-cleanup">
+    <h2>ホスト側の削除対象</h2>
+    <p>
+      削除前の2026年12月15日確認では、system
+      unit<code>whisper-asr.service</code>がactive、user
+      unitはinactiveだった。モデル資産はTurbo Q5_0の574,041,195 bytes、Large-v3 Q5_0の1,081,140,203
+      bytesで、whisper.cppのbuild/sourceは約231 MiBだった。release
+      cutover後に両unitを停止・除去し、これら2つのmodel
+      directoryと<code>/srv/ai/apps/whisper.cpp</code>を削除する。性能測定JSONとこの記録は履歴として保持し、Qwen資産には触れない。
+    </p>
+  </section>
+</article>

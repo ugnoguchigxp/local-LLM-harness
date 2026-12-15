@@ -3763,7 +3763,15 @@
           </td>
           <td>実装・自動テスト・2026-08-31 local-node warm-state実測完了</td>
         </tr>
-        <tr data-kind="research" data-state="implemented" data-domain="asr-alternative-evaluation">
+        <tr
+          data-kind="research"
+          data-state="historical"
+          data-domain="asr-alternative-evaluation"
+          data-audit="point-in-time"
+          data-observed-on="2026-12-15"
+          data-target-revision="17adecf751db7db90e96f87edc4c3745bb030569"
+          data-successor="whisper-asr-retirement-2026-12-15.html"
+        >
           <th scope="row">
             <a href="./asr-alternative-evaluation.html"
               >軽量日本語ASR 再選定調査・Shadow評価・試用結果</a
@@ -3773,14 +3781,70 @@
             CPU軽量ASR候補、同一fixtureの精度、単体・mixed性能比較
             <small
               >分類: <code>research</code> · 状態:
-              <code>implemented</code> · 正本領域:
+              <code>historical</code> · 正本領域:
               <code>asr-alternative-evaluation</code></small
             >
           </td>
           <td>
-            MIT・Apache-2.0限定のCPU・GPU shadow完了。Whisper turbo HIPをrollback可能な
-            <code>stt-default</code>限定trialへ切替、Qwen 1.7BはResident
-            backupとして維持
+            <small data-audit-summary="true"
+              >2026-12-15に稼働release
+              17adecf751db7db90e96f87edc4c3745bb030569を確認。2026-08のCPU・GPU shadowとWhisper
+              turbo HIP試用の履歴。</small
+            >
+            汎用routeとhostingの後継判断は<a
+              href="./whisper-asr-retirement-2026-12-15.html"
+              rel="successor"
+              >Whisper ASR撤去記録</a
+            >。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="whisper-asr-retirement">
+          <th scope="row">
+            <a href="./whisper-asr-retirement-2026-12-15.html">Whisper ASRホスティングの撤去</a>
+          </th>
+          <td>
+            Whisperを終了し、Graniteを汎用ASR既定にする決定とQwen再学習候補の扱い。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>whisper-asr-retirement</code></small
+            >
+          </td>
+          <td>候補sourceは更新済み。release cutoverとunit・model削除は未実施。</td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="historical"
+          data-domain="whisper-large-v3-turbo-benchmark"
+          data-audit="point-in-time"
+          data-observed-on="2026-12-15"
+          data-target-revision="eacbd8234c6654cdbf2c377f72b2106875479bdc"
+          data-successor="whisper-asr-retirement-2026-12-15.html"
+        >
+          <th scope="row">
+            <a href="./whisper-large-v3-vs-turbo-hip-benchmark-2026-12-15.html"
+              >Whisper Large-v3とTurboのHIP速度比較</a
+            >
+          </th>
+          <td>
+            AMD HIP上のQ5_0 batch応答時間、RTF、TTFT・streamingの条件。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>historical</code> · 正本領域:
+              <code>whisper-large-v3-turbo-benchmark</code></small
+            >
+          </td>
+          <td>
+            <small data-audit-summary="true"
+              >2026-12-15、whisper.cpp revision
+              eacbd8234c6654cdbf2c377f72b2106875479bdcで測定。Turboの全体応答p95
+              0.479秒、Large-v3は0.893秒。発話中のTTFTは未測定。</small
+            >
+            ASR hostingの後継判断は<a
+              href="./whisper-asr-retirement-2026-12-15.html"
+              rel="successor"
+              >Whisper ASR撤去記録</a
+            >。
           </td>
         </tr>
         <tr data-kind="plan" data-state="current" data-domain="inference-audit-retention">

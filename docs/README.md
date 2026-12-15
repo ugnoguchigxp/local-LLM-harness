@@ -20,6 +20,6 @@
 | [../specs/review-hardening.html](../specs/review-hardening.html) | 実装監査の指摘、修正、不変条件 |
 | [../specs/documentation-review.html](../specs/documentation-review.html) | 文書監査の結果と正本対応表 |
 | [local-node.md](local-node.md) | AI MAX+ 395実機の構成、計測、運用 |
-| [asr-model-selection-2026-08-31.md](asr-model-selection-2026-08-31.md) | ASR候補の同一条件比較、Whisper HIP試用、Qwen rollback方針 |
+| [asr-model-selection-2026-08-31.md](asr-model-selection-2026-08-31.md) | ASR候補の同一条件比較とWhisper HIP試用の履歴 |
 | [../spec/README.md](../spec/README.md) | 既存Markdownのcompatibility API・architecture・data model |
 | [../deploy/local-node/README.md](../deploy/local-node/README.md) | Linux配備手順 |

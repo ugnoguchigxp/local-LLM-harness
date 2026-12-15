@@ -460,28 +460,6 @@ models:
       - path: meta.yaml
         bytes: 400
         sha256: a530523d90b425b4ca28d8c58c8730a3015521e0c15bbf7d2962fefee5bf938e
-  kotoba-whisper-v2-q5-shadow:
-    kind: file
-    role: evaluation-stt
-    source: https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-ggml
-    revision: e3a0cf6a62b95911703cfb97d819292e058f12c3
-    filename: ggml-kotoba-whisper-v2.0-q5_0.bin
-    path: /srv/ai/models/kotoba-whisper-v2.0-ggml/ggml-kotoba-whisper-v2.0-q5_0.bin
-    bytes: 537819875
-    sha256: 4a3b92192b5d3578ff854a5876213e2e27af0c2d357492c2d14271e82c303658
-    quantization: Q5_0
-    runtime: whisper.cpp-cpu
-  whisper-large-v3-turbo-q5-trial:
-    kind: file
-    role: trial-resident-stt
-    source: https://huggingface.co/ggerganov/whisper.cpp
-    revision: 5359861c739e955e79d9a303bcbc70fb988958b1
-    filename: ggml-large-v3-turbo-q5_0.bin
-    path: /srv/ai/models/whisper-large-v3-turbo-ggml/ggml-large-v3-turbo-q5_0.bin
-    bytes: 574041195
-    sha256: 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
-    quantization: Q5_0
-    runtime: whisper.cpp-hip
   kitten-tts-nano-fp32:
     kind: file
     role: english-tts

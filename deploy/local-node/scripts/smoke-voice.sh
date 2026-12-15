@@ -58,7 +58,7 @@ done
 
 jq -e '
   ([.bindings[] | select(.capability == "llm.general" and .runtime == "ornith-general")] | length) == 1
-  and ([.bindings[] | select(.capability == "speech.stt" and .runtime == "whisper-asr")] | length) == 1
+  and ([.bindings[] | select(.capability == "speech.stt" and .runtime == "granite-asr")] | length) == 1
   and ([.bindings[] | select(.capability == "speech.tts" and .runtime == "miyabi-tts")] | length) == 1
 ' <<<"${allocation}" >/dev/null
 
