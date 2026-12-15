@@ -225,7 +225,7 @@ runtimeReleases:
     runtime: qwen-asr
     artifacts:
       - qwen3-asr-main
-    providerConfigRevision: qwen-asr-1.7b-v1
+    providerConfigRevision: qwen-asr-1.7b-ja-t3-160
     estimatedMemoryGB: 10
     healthPath: /health
     default: true

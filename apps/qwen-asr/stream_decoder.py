@@ -8,6 +8,10 @@ import onnxruntime as ort
 import torch
 
 
+def repeating_draft(ids):
+    return any(ids[-n:] * 4 == ids[-4*n:] for n in range(1, min(5, len(ids)//4) + 1))
+
+
 class Detector:
     def __init__(self, session):
         self.session = session
@@ -124,6 +128,10 @@ class JapaneseDecoder:
             ids.append(token)
             if correction:
                 progress(self.text(ids))
+            elif repeating_draft(ids) or len(ids) >= budget:
+                # Discard only this provisional update. The next decode keeps
+                # all of the audio and the previous non-repeating draft.
+                return None
             if stop.is_set() or len(ids) >= budget:
                 break
             proposal = []

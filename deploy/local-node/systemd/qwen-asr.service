@@ -13,6 +13,7 @@ Environment=QWEN_SPEECH_CACHE=/srv/ai/cache/qwen-speech
 Environment=QWEN_ASR_MODEL=/srv/ai/models/qwen-asr/Qwen3-ASR-1.7B
 Environment=QWEN_ASR_MODEL_ID=qwen3-asr-1.7b
 Environment=QWEN_ASR_DTYPE=float32
+Environment=QWEN_ASR_ADAPTER=/srv/ai/models/qwen-asr/ja-t3-160.safetensors
 Environment=QWEN_ASR_MAX_BATCH_SIZE=1
 Environment=QWEN_ASR_MAX_NEW_TOKENS=512
 Environment=QWEN_ASR_MAX_UPLOAD_BYTES=268435456

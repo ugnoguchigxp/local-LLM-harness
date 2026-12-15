@@ -135,10 +135,14 @@ class Turn:
             audio = self.audio[max(0, self.onset-4096):job.end]
             def report(text, current=job):
                 loop.call_soon_threadsafe(self.publish, current, text)
-            ids, text, ended = await asyncio.to_thread(
+            result = await asyncio.to_thread(
                 self.decoder.decode, audio, self.draft, rollback, job.correction, self.stop, report)
             if self.closed:
                 return
+            if result is None:
+                self.running = None
+                continue
+            ids, text, ended = result
             if job.correction:
                 if job.voice == self.voice and not self.stop.is_set():
                     if not ended:

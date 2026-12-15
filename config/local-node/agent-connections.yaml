@@ -357,7 +357,7 @@ agentProfiles:
         publicModel: qwen-nightworker
         readiness: llm-inference
   asr-qwen:
-    description: Japanese Qwen3-ASR 1.7B FP32, file upload and WebSocket /v1/audio/transcriptions/stream
+    description: Japanese Qwen3-ASR 1.7B FP32 with T3 LoRA step 160, file upload and WebSocket /v1/audio/transcriptions/stream
     providers:
       - name: asr
         capability: speech.stt

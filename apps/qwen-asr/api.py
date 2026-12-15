@@ -14,6 +14,7 @@ import torch
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket
 from fastapi.responses import JSONResponse, PlainTextResponse
 from qwen_asr import Qwen3ASRModel
+from japanese_adapter import apply_t3
 
 
 LOGGER = logging.getLogger("qwen-asr-api")
@@ -21,6 +22,7 @@ MODEL_PATH = os.getenv("QWEN_ASR_MODEL", "/srv/ai/models/qwen-asr/Qwen3-ASR-1.7B
 MODEL_ID = os.getenv("QWEN_ASR_MODEL_ID", "qwen3-asr-1.7b")
 CACHE_DIR = Path(os.getenv("QWEN_SPEECH_CACHE", "/srv/ai/cache/qwen-speech"))
 STREAM_ASSETS = os.getenv("QWEN_ASR_STREAM_ASSETS")
+ADAPTER_PATH = Path(os.getenv("QWEN_ASR_ADAPTER", "/srv/ai/models/qwen-asr/ja-t3-160.safetensors"))
 DTYPE_NAME = os.getenv("QWEN_ASR_DTYPE", "float32").lower()
 
 
@@ -64,6 +66,7 @@ LANGUAGES = {
 }
 
 model: Qwen3ASRModel | None = None
+adapter = None
 decoder = None
 stream_slot = None
 inference_lock = threading.Lock()
@@ -156,7 +159,7 @@ def copy_upload_limited(source, destination) -> int:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    global model, decoder, stream_slot
+    global model, decoder, stream_slot, adapter
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     torch.backends.cudnn.benchmark = False
     torch.set_num_threads(2)
@@ -171,6 +174,8 @@ async def lifespan(_: FastAPI):
         max_inference_batch_size=MAX_BATCH_SIZE,
         max_new_tokens=MAX_NEW_TOKENS,
     )
+    adapter = apply_t3(model.model.thinker, ADAPTER_PATH)
+    LOGGER.info("ASR adapter %s merged into %d projections", adapter["id"], adapter["merged_projections"])
     if STREAM_ASSETS:
         from stream_decoder import JapaneseDecoder
         from stream_session import LIMIT, RATE, StreamSlot
@@ -180,6 +185,7 @@ async def lifespan(_: FastAPI):
         stream_slot = StreamSlot(inference_lock)
     LOGGER.info("ASR model ready on %s", torch.cuda.get_device_name(0))
     yield
+    adapter = None
     stream_slot = None
     decoder = None
     model = None
@@ -202,6 +208,7 @@ def health(fail_on_no_slot: bool = False):
         "model": MODEL_ID,
         "backend": "pytorch-rocm",
         "dtype": DTYPE_NAME,
+        "adapter": adapter,
         "streaming": decoder is not None,
         "default_language": "Japanese",
         "max_new_tokens": MAX_NEW_TOKENS,
