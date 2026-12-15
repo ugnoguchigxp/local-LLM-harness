@@ -31,13 +31,13 @@ jq -e --arg base_url "${service_base_url}" '
     .capability == "asr"
     and .protocol == "openai.audio-transcriptions.v1"
     and .baseUrl == $base_url
-    and .model == "granite-speech-4.1-2b"
+    and .model == "qwen3-asr-1.7b"
     and .language == "auto"
     and (.streaming | not)
     and (.healthUrl | startswith($base_url)))' <<<"${services}" >/dev/null
 asr_health_url="$(jq -er '.services[] | select(.capability == "asr") | .healthUrl' <<<"${services}")"
 curl -fsS --max-time 10 "${asr_health_url}" \
-  | jq -e '.status == "ok" and .model == "granite-speech-4.1-2b"' >/dev/null
+  | jq -e '.status == "ok" and .model == "qwen3-asr-1.7b"' >/dev/null
 
 if [[ -n "${LARM_CANARY_AUDIO_FILE:-}" ]]; then
   [[ -f "${LARM_CANARY_AUDIO_FILE}" ]] || {
@@ -46,7 +46,7 @@ if [[ -n "${LARM_CANARY_AUDIO_FILE:-}" ]]; then
   }
   curl -fsS --max-time 300 -X POST "${service_base_url}/audio/transcriptions" \
     -F "file=@${LARM_CANARY_AUDIO_FILE}" \
-    -F 'model=granite-speech-4.1-2b' \
+    -F 'model=qwen3-asr-1.7b' \
     -F 'language=auto' \
     | jq -e '(.text | type == "string") and (.text | length > 0)' >/dev/null
 fi

@@ -83,6 +83,7 @@ export const contextPoolsSchema = z.object({
 
 const runtimeShared = {
   speech: speechControlsSchema.optional(),
+  transcriptionStream: z.literal(true).optional(),
   capability: uniqueStringList,
   protocol: runtimeProtocolSchema,
   context: runtimeContextPolicySchema.optional(),

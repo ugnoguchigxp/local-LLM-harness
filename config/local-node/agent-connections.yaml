@@ -142,8 +142,8 @@ agentProfiles:
           safetyMarginTokens: 1976
       - name: asr
         capability: speech.stt
-        route: stt-granite
-        publicModel: granite-speech-4.1-2b
+        route: stt-qwen
+        publicModel: qwen3-asr-1.7b
         publishModel: false
         readiness: stt-transcription
       - name: tts
@@ -198,8 +198,8 @@ agentProfiles:
           safetyMarginTokens: 1976
       - name: asr
         capability: speech.stt
-        route: stt-granite
-        publicModel: granite-speech-4.1-2b
+        route: stt-qwen
+        publicModel: qwen3-asr-1.7b
         publishModel: false
         readiness: stt-transcription
       - name: tts
@@ -273,8 +273,8 @@ agentProfiles:
         description: Ornith 1.5 STRIX_LEAN。接続時contextTokens省略は131072、200000指定は主担当枠。入力cacheはRAM 6 GiB、一時2 GiB。履歴は毎回messagesへ送信。
       - name: asr
         capability: speech.stt
-        route: stt-granite
-        publicModel: granite-speech-4.1-2b
+        route: stt-qwen
+        publicModel: qwen3-asr-1.7b
         publishModel: false
         readiness: stt-transcription
       - name: tts
@@ -357,7 +357,7 @@ agentProfiles:
         publicModel: qwen-nightworker
         readiness: llm-inference
   asr-qwen:
-    description: On-demand Qwen3 ASR OpenAI-compatible provider
+    description: Japanese Qwen3-ASR 1.7B FP32, file upload and WebSocket /v1/audio/transcriptions/stream
     providers:
       - name: asr
         capability: speech.stt
@@ -422,7 +422,7 @@ agentProfiles:
         publicModel: ruri-v3-130m
         readiness: embedding
   asr-granite:
-    description: Granite Speech 4.1 2B Q8 Vulkan provider for Japanese and English short voice dialogue
+    description: Optional Granite Speech 4.1 2B Q8 Vulkan, explicit selection only
     providers:
       - name: asr
         capability: speech.stt
@@ -458,8 +458,8 @@ agentProfiles:
           safetyMarginTokens: 1976
       - name: asr
         capability: speech.stt
-        route: stt-granite
-        publicModel: granite-speech-4.1-2b
+        route: stt-qwen
+        publicModel: qwen3-asr-1.7b
         publishModel: false
         readiness: stt-transcription
       - name: tts
@@ -523,8 +523,8 @@ agentProfiles:
           safetyMarginTokens: 1976
       - name: asr
         capability: speech.stt
-        route: stt-granite
-        publicModel: granite-speech-4.1-2b
+        route: stt-qwen
+        publicModel: qwen3-asr-1.7b
         publishModel: false
         readiness: stt-transcription
       - name: tts
@@ -579,8 +579,8 @@ agentProfiles:
           safetyMarginTokens: 1976
       - name: asr
         capability: speech.stt
-        route: stt-granite
-        publicModel: granite-speech-4.1-2b
+        route: stt-qwen
+        publicModel: qwen3-asr-1.7b
         publishModel: false
         readiness: stt-transcription
       - name: tts

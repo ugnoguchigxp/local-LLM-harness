@@ -49,7 +49,6 @@ const registry: Registry = {
   runtimes: [
     runtime("qwen-general", "llm.general", "openai.chat-completions.v1", 8080),
     runtime("qwen-asr", "speech.stt", "openai.audio-transcriptions.v1", 8081),
-    runtime("granite-asr", "speech.stt", "openai.audio-transcriptions.v1", 8089),
     runtime("voicevox", "speech.tts", "openai.audio-speech.v1", 8084),
     { ...runtime("audio8", "speech.tts", "openai.audio-speech.v1", 8095), speech: {
       style: false, speed: { minimum: 1, maximum: 1, default: 1 },
@@ -59,7 +58,7 @@ const registry: Registry = {
   profiles: [],
   routes: [
     { id: "llm-default", capabilities: ["llm.general"], explicitOnly: false, candidates: [{ runtime: "qwen-general", purpose: "primary" }] },
-    { id: "stt-default", capabilities: ["speech.stt"], explicitOnly: false, candidates: [{ runtime: "granite-asr", purpose: "primary" }] },
+    { id: "stt-default", capabilities: ["speech.stt"], explicitOnly: false, candidates: [{ runtime: "qwen-asr", purpose: "primary" }] },
     { id: "stt-qwen", capabilities: ["speech.stt"], explicitOnly: true, candidates: [{ runtime: "qwen-asr", purpose: "primary" }] },
     { id: "tts-audio8", capabilities: ["speech.tts"], explicitOnly: true, candidates: [{ runtime: "audio8", purpose: "primary" }] },
     { id: "tts-default", capabilities: ["speech.tts"], explicitOnly: false, candidates: [{ runtime: "voicevox", purpose: "primary" }] },
@@ -179,14 +178,14 @@ test("Service Harness advertises batch ASR on the request origin without requiri
       capability: "asr",
       protocol: "openai.audio-transcriptions.v1",
       baseUrl: "http://provider.test:9810/v1",
-      model: "granite-speech-4.1-2b",
+      model: "qwen3-asr-1.7b",
       language: "auto",
       healthUrl: "http://provider.test:9810/v1/services/asr/health",
     }],
   });
   const health = await app.request("http://provider.test:9810/v1/services/asr/health");
   expect(health.status).toBe(200);
-  expect(await health.json()).toEqual({ status: "ok", model: "granite-speech-4.1-2b" });
+  expect(await health.json()).toEqual({ status: "ok", model: "qwen3-asr-1.7b" });
 });
 
 test("Service Harness authentication switch requires Bearer only when enabled", async () => {
@@ -225,7 +224,7 @@ test("Service Harness batch ASR proxies without an allocation when authenticatio
   });
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ text: "到達しました" });
-  expect(target).toBe("http://127.0.0.1:8089/v1/audio/transcriptions");
+  expect(target).toBe("http://127.0.0.1:8081/v1/audio/transcriptions");
   expect(uploaded).toContain("content");
   expect((await app.request("/v1/audio/transcriptions", {
     method: "POST",
@@ -572,7 +571,7 @@ test("STT gateway streams multipart bytes to the allocated transcription runtime
   });
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ text: "こんにちは" });
-  expect(target).toBe("http://127.0.0.1:8089/v1/audio/transcriptions");
+  expect(target).toBe("http://127.0.0.1:8081/v1/audio/transcriptions");
   expect(contentType).toContain("boundary=test");
   expect(uploaded).toContain("content");
 });
@@ -831,5 +830,69 @@ test("speech sockets authorize each turn, share the HTTP slot and deliver PCM be
   } finally {
     server.stop(true);
     upstream.stop(true);
+  }
+});
+
+test("ASR socket routes PCM and corrections through authorized direct and allocated turns", async () => {
+  let bytes = 0;
+  let credential = false;
+  const model = "qwen3-asr-1.7b";
+  const path = "/v1/audio/transcriptions/stream";
+  const provider = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(req, server) {
+      credential ||= req.headers.has("authorization");
+      if (new URL(req.url).pathname !== path || !server.upgrade(req)) return new Response(null, { status: 400 });
+    },
+    websocket: {
+      message(ws, raw) {
+        if (typeof raw !== "string") {
+          bytes += raw.byteLength;
+          ws.send(JSON.stringify({ id: "a", type: "partial", revision: 1, text: "三十" }));
+          return;
+        }
+        const { id, type } = JSON.parse(raw);
+        if (type === "start") ws.send(JSON.stringify({ id, model, type: "ready", sample_rate: 16000, channels: 1, format: "s16le" }));
+        if (type === "cancel") ws.send(JSON.stringify({ id, type: "cancelled" }));
+        if (type === "finish" || type === "commit") ws.send(JSON.stringify({ id, type: "done", text: "三十分" }));
+      },
+    },
+  });
+  const config: Registry = { ...registry, runtimes: registry.runtimes.map(r => r.id === "qwen-asr"
+    ? { ...runtime("qwen-asr", "speech.stt", "openai.audio-transcriptions.v1", provider.port!), transcriptionStream: true } : r) };
+  const app = await makeSpeechApp({ apiToken: "control" }, config);
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch, websocket: speechWebsocket });
+  const url = new URL(path, server.url);
+  const headers = { Authorization: "Bearer control" };
+  try {
+    expect((await fetch(url)).status).toBe(401);
+    expect((await fetch(url, { headers })).status).toBe(426);
+    const allocation = await allocate(app, [{ capability: "speech.stt", route: "stt-qwen" }], "control");
+    url.protocol = "ws:";
+    for (const extra of [{}, { "x-larm-allocation-id": allocation }] as Record<string, string>[]) {
+      const ws = new WebSocket(url, { headers: { ...headers, ...extra } });
+      await new Promise<void>((resolve, reject) => {
+        ws.onopen = () => resolve();
+        ws.onerror = () => reject(new Error("upgrade refused"));
+      });
+      const exchange = (type: string, sample_rate = 16000) => new Promise<unknown>((resolve, reject) => {
+        ws.onmessage = ({ data }) => resolve(JSON.parse(String(data)));
+        ws.onclose = () => reject(new Error("unexpected close"));
+        ws.send(type === "pcm" ? new Uint8Array(640) : JSON.stringify({ type, model, id: "a", sample_rate }));
+      });
+      try {
+        expect(await exchange("start", 24000)).toMatchObject({ type: "error", code: "unsupported_sample_rate" });
+        expect(await exchange("start")).toMatchObject({ type: "ready", sample_rate: 16000 });
+        expect(await exchange("pcm")).toMatchObject({ type: "partial", text: "三十" });
+        expect(await exchange("commit")).toMatchObject({ type: "done", text: "三十分" });
+        expect(await exchange("start")).toMatchObject({ type: "ready" });
+        expect(await exchange("cancel")).toEqual({ type: "cancelled", id: "a" });
+      } finally { ws.close(); }
+    }
+    expect(bytes).toBe(1280);
+    expect(credential).toBe(false);
+  } finally {
+    server.stop(true);
+    provider.stop(true);
   }
 });

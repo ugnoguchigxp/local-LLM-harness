@@ -816,7 +816,10 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
     await options.onForwarded?.();
     forwardPreparationEnd?.();
     if (options.speechSocket) {
-      if (options.protocol !== "openai.audio-speech.v1" || !options.runtime.speech?.duplex) {
+      const supported = options.protocol === "openai.audio-transcriptions.v1"
+        ? options.runtime.transcriptionStream
+        : options.protocol === "openai.audio-speech.v1" && options.runtime.speech?.duplex;
+      if (!supported) {
         return failure("unsupported_parameter", "this provider does not accept speech sockets", 400, "invalid_request");
       }
       // Each turn owns its lease and execution slot until the provider's

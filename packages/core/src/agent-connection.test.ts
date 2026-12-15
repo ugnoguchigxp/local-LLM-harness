@@ -158,9 +158,9 @@ test("production agent profiles compile to strict protocol-aware provider contra
       schedulingPriority: 1000,
       providers: [{
         name: "asr",
-        route: "stt-granite",
+        route: "stt-qwen",
         protocol: "openai.audio-transcriptions.v1",
-        publicModel: "granite-speech-4.1-2b",
+        publicModel: "qwen3-asr-1.7b",
         readiness: "stt-transcription",
       }, {
         name: "embedding",
@@ -260,8 +260,8 @@ test("production agent profiles compile to strict protocol-aware provider contra
         {
           name: "asr",
           capability: "speech.stt",
-          route: "stt-granite",
-          publicModel: "granite-speech-4.1-2b",
+          route: "stt-qwen",
+          publicModel: "qwen3-asr-1.7b",
         },
         {
           name: "embedding",

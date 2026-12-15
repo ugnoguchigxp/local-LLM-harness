@@ -31,7 +31,7 @@ export function usagePolicy(usage: UsageCoordinator, token: string, connections?
       owner = connections?.verifyProviderToken(authorization.slice(7)).record.principal;
     }
     const providerHealth = /^\/v1\/agent-connections\/([^/]+)\/providers\/([^/]+)\/health$/.exec(c.req.path);
-    const audio = ["/v1/audio/transcriptions", "/v1/audio/speech", "/v1/audio/speech/stream", "/v1/audio/voices"].includes(c.req.path)
+    const audio = ["/v1/audio/transcriptions", "/v1/audio/speech", "/v1/audio/speech/stream", "/v1/audio/transcriptions/stream", "/v1/audio/voices"].includes(c.req.path)
       || (providerHealth !== null && connections?.isIndependentAudioProvider(providerHealth[1]!, providerHealth[2]!) === true);
     const work = () => usage.run(owner, async () => {
       const isInference = inference(c.req.method, c.req.path);

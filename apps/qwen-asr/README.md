@@ -1,32 +1,29 @@
-# Qwen3 ASR adapter
+# 日本語音声認識
 
-local-nodeでQwen3-ASRをOpenAI互換の`POST /v1/audio/transcriptions`として公開する薄いFastAPIアダプター。
+通常の音声Profileと `stt-default` は Qwen3-ASR-1.7B を使う。Qwenの単体Profileは `asr-qwen`。Graniteは常駐を解除し、`asr-granite` で明示選択できる。
 
-- 常駐モデル: `Qwen/Qwen3-ASR-1.7B`
-- dtype: FP16
-- backend: PyTorch ROCm / gfx1151
-- service: `qwen-asr.service`
-- port: `8081`
-- upload上限: 256 MiB、音声長上限: 3600秒（systemd環境変数で縮小可能）
-- 同時推論: 1。使用中は`429`、`/health?fail_on_no_slot=true`は`503`を返す
+## 受け付ける入力
 
-`prompt`と0以外の`temperature`は未対応として明示的に拒否する。multipart本文はparserへ渡す前にも
-ASGI middlewareで上限を適用し、chunked uploadを含めて一時diskの無制限消費を防ぐ。
+- ファイルは従来の `POST /v1/audio/transcriptions` を使う。言語省略時は日本語、明示的な `auto` は自動判定。上限は256 MiB、3,600秒。空の発話には空の文字列を返す。
+- 逐次入力は `GET /v1/audio/transcriptions/stream` にWebSocketで接続する。LARMのBearerまたは確保したASRのProvider BearerをAuthorizationヘッダーで渡す。クエリに資格情報を置かない。
+- HTTPとWebSocketは同じFP32モデルと推論枠を共有する。使用中のリクエストに対する二重認識は行わない。
 
-依存関係はPython 3.13環境へ導入する。PyTorchはgfx1151対応ROCm wheelを先に入れ、その後で次を入れる。
+## 1発話の手順
+
+1. ASRのモデル名をカタログから取り、`{"type":"start","id":"turn-1","model":"qwen3-asr-1.7b","language":"ja","sample_rate":16000}` を送る。idは英数、ピリオド、ハイフン、アンダースコアで1〜128文字。
+2. `ready` の後、ヘッダーのない16 kHz、モノラル、符号付き16ビットリトルエンディアンのPCMをバイナリで送る。推奨20ms単位、1フレームは偶数かつ1〜65,536バイト、1発話は30秒まで。無音も送る。
+3. `partial` と `correction` は同じidの全文を新しいrevisionで置き換える。samplesは入力冒頭から認識に使った末尾までのサンプル数。correction後も続きの音声を受け付ける。
+4. 送信期限を持つクライアントはその時点の表示文を採用し、`{"type":"commit","id":"turn-1"}` を送る。追加の補正待ちはない。完了まで待てる場合は代わりに `finish`、破棄は `cancel` を使う。ASRはLLMへ送信しない。
+5. `done`（text、revision、corrected）、`cancelled`、`error` のいずれかを受け取ってから新しいidで次の発話を開始する。LARMへの接続は再利用できる。
+
+## 配備
+
+Python 3.13、gfx1151対応のPyTorch ROCmに `requirements.txt` を導入する。モデル、VAD、予測表はソース外に置く。
 
 ```bash
-python3.13 -m venv /srv/ai/apps/qwen-speech/asr/.venv
-/srv/ai/apps/qwen-speech/asr/.venv/bin/pip install -r apps/qwen-asr/requirements.txt
+python prepare_stream.py "$MODEL" "$FLEURS_JA/train.tsv" "$SILERO_ONNX" /srv/ai/models/qwen-asr/stream-ja-v1
 ```
 
-配備時は`api.py`を`/srv/ai/apps/qwen-speech/asr/api.py`へ配置する。モデルとdtypeはsystemdの環境変数で切り替えられる。
+FLEURS日本語の学習用原文（Google、CC BY 4.0）だけから短い続きを予測し、採用前に同じモデルで照合する。準備時に学習用メタデータとSilero VADのダイジェストを確認する。推論時に学習用の原文は不要。
 
-非発話入力は成功応答`{"text":""}`として扱い、言語を検出できなかった場合は`language`を省略する。
-
-production modelのsource、revision、配置先は
-[`../../deploy/local-node/models.yaml`](../../deploy/local-node/models.yaml)、実行時の値は
-[`../../deploy/local-node/systemd/qwen-asr.service`](../../deploy/local-node/systemd/qwen-asr.service)が正本です。
-modelを変更するときは両方を、dtypeだけを変更するときはsystemd unitを更新します。directory
-modelはchecksum付きdirectory snapshotとして無人stagingできます。Resident Runtimeのactivationは
-引き続きattended operationとし、healthと精度を再検証します。
+標準の [systemd unit](../../deploy/local-node/systemd/qwen-asr.service) は配備済みのアプリを使う。旧unitの作業ディレクトリが `/srv/ai/apps/qwen-speech/asr` の場合は、元のapi.pyを退避して `host_entry.py` を同ディレクトリのapi.pyとして置く。起動時のリリースに逐次認識が含まれる場合にFP32と資産パスを指定する。リリース変更後はプロセスの再読込と `/health` のdtype、streamingの確認が必要。

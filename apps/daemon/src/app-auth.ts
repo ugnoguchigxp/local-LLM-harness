@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 
-export const SERVICE_HARNESS_ASR_RUNTIME = "granite-asr";
-export const SERVICE_HARNESS_ASR_MODEL = "granite-speech-4.1-2b";
+export const SERVICE_HARNESS_ASR_RUNTIME = "qwen-asr";
+export const SERVICE_HARNESS_ASR_MODEL = "qwen3-asr-1.7b";
 export const SERVICE_HARNESS_ALLOCATION_ID = "alloc_service_harness";
 
 export function secretMatches(actual: string | undefined, expected: string): boolean {
@@ -34,7 +34,7 @@ export function acceptsProviderBearer(method: string, path: string): boolean {
       "/v1/vision/perceive", "/v1/images/vectorize", "/v2/images/vectorize", "/v1/systemone",
     ]).has(path)
   ) return true;
-  if (method === "GET" && ["/v1/audio/voices", "/v1/audio/speech/stream"].includes(path)) return true;
+  if (method === "GET" && ["/v1/audio/voices", "/v1/audio/speech/stream", "/v1/audio/transcriptions/stream"].includes(path)) return true;
   if (isPersonalStateApiPath(path)) {
     return method === "GET" || method === "POST";
   }

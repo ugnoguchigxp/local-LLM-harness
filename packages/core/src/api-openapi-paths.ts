@@ -74,7 +74,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
     const providerBearerOperation = operationId === "getAgentProviderHealth"
       || operationId === "createChatCompletion"
       || operationId === "createTranscription"
-      || operationId === "createSpeech" || operationId === "streamSpeech" || operationId === "listVoices"
+      || operationId === "createSpeech" || (operationId === "streamSpeech" || operationId === "streamTranscription") || operationId === "listVoices"
       || operationId === "createContext";
     const providerOnlyOperation = operationId === "countChatInputTokens" || operationId === "createEmbedding" || operationId === "createSystemOneDecision" || operationId === "createVisualPerception" || (operationId === "createImageVectorization" || operationId === "createImageVectorizationV2")
       || operationId === "getPersonalStateCapability"
@@ -100,7 +100,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
           "text/event-stream": { schema: { $ref: "#/components/schemas/ServerSentEvents" } },
         };
       }
-      if (operationId === "streamSpeech") return undefined;
+      if ((operationId === "streamSpeech" || operationId === "streamTranscription")) return undefined;
       if (operationId === "createSpeech") {
         return {
           "audio/wav": { schema: { $ref: "#/components/schemas/Binary" } },
@@ -156,7 +156,7 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
       }
       : undefined;
     const success = {
-      description: operationId === "streamSpeech" ? "Switching Protocols" : "Success",
+      description: (operationId === "streamSpeech" || operationId === "streamTranscription") ? "Switching Protocols" : "Success",
       ...(path.startsWith("/v1/docling/") && !["deleteDoclingDocument", "deleteDoclingFolder", "listDoclingDocuments", "getDoclingFileCapabilities"].includes(operationId) ? { headers: {
         ETag: { description: "Strong validator of this article, folder subtree or namespace library snapshot; send unchanged as If-Match to the corresponding operation",
           schema: { type: "string", pattern: '^"[a-f0-9]{64}"$' } },
@@ -168,7 +168,9 @@ export function createOpenApiPaths(): Record<string, Record<string, unknown>> {
     paths[path] ??= {};
     paths[path]![method] = {
       operationId,
-      ...(operationId === "streamSpeech" ? {
+      ...(operationId === "streamTranscription" ? {
+        description: "Upgrade with an ASR Bearer. Send start with id and model. After ready send mono 16 kHz s16le PCM binary frames. Each partial or correction replaces the displayed text. Use commit for the current text, finish for an explicit final decode, or cancel. Wait for done, cancelled or error before starting another turn.",
+      } : operationId === "streamSpeech" ? {
         description: "Upgrade to WebSocket using the speech Bearer. Send JSON start with id, model and voice. After ready, send text with the same id, then flush, finish or cancel. Receive mono 24 kHz signed 16-bit little-endian PCM binary frames. Wait for done, cancelled or error before a new start.",
       } : operationId === "createSpeech" ? {
         description: "Submit complete text. For a streaming provider set stream to true and response_format to pcm for incremental 24 kHz mono s16le audio.",

@@ -212,7 +212,7 @@ routes:
     capabilities:
       - speech.stt
     candidates:
-      - runtime: granite-asr
+      - runtime: qwen-asr
         purpose: primary
   stt-qwen:
     capabilities:

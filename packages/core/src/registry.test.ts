@@ -68,7 +68,7 @@ test("loads the Linux production registry", () => {
   expect(asr?.capability).toContain("speech.stt");
   expect(realtimeTts?.capability).toContain("speech.tts");
   expect(expressiveTts?.capability).toContain("speech.tts.expressive");
-  for (const runtime of registry.runtimes.filter((item) => item.backend === "systemd" && !["multilingual-e5-small", "laya-system-one", "d1-system-one", "router-system-one", "ruri-context", "qwen-asr", "ornith-general", "lfm3-vl-perception", "audio8-tts-realistic", "unlimited-svg", "unlimited-svg-photo", "vtracer"].includes(item.id))) {
+  for (const runtime of registry.runtimes.filter((item) => item.backend === "systemd" && !["multilingual-e5-small", "laya-system-one", "d1-system-one", "router-system-one", "ruri-context", "granite-asr", "ornith-general", "lfm3-vl-perception", "audio8-tts-realistic", "unlimited-svg", "unlimited-svg-photo", "vtracer"].includes(item.id))) {
     expect(runtime.policy.warm?.minInstances).toBe(1);
   }
   expect(model35b?.policy).toEqual({
@@ -690,13 +690,13 @@ test("production warm floor keeps shared Ornith STRIX and speech warm while admi
   expect(admitRuntimes({ registry: withoutRetention, state, allocations: [], candidateRuntimeIds: ["ornith-general"] }).ok).toBe(true);
   const context = admitRuntimes({
     registry, state, allocations: [],
-    candidateRuntimeIds: ["ornith15-strix-conversation", "laya-system-one", "multilingual-e5-small", "granite-asr", "voicevox-tts", "kittentts-nano"],
+    candidateRuntimeIds: ["ornith15-strix-conversation", "laya-system-one", "multilingual-e5-small", "qwen-asr", "voicevox-tts", "kittentts-nano"],
   });
   expect(context.ok).toBe(true);
   expect(context.nodes[0]?.reclaimableMemoryGB ?? 0).toBe(0);
   expect(registry.runtimes.find(runtime => runtime.id === "gemma4-26b-conversation")?.policy.warm?.minInstances).toBe(0);
-  expect(registry.runtimes.find(runtime => runtime.id === "qwen-asr")?.policy.warm?.minInstances).toBe(0);
-  for (const id of ["ornith15-strix-conversation", "granite-asr", "voicevox-tts", "kittentts-nano"]) {
+  expect(registry.runtimes.find(runtime => runtime.id === "granite-asr")?.policy.warm?.minInstances).toBe(0);
+  for (const id of ["ornith15-strix-conversation", "qwen-asr", "voicevox-tts", "kittentts-nano"]) {
     expect(registry.runtimes.find(runtime => runtime.id === id)?.policy.warm?.minInstances).toBe(1);
   }
 });
