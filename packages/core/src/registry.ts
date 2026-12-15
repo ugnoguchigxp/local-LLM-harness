@@ -93,6 +93,9 @@ export function parseRegistryDocuments(input: {
   }
 
   for (const runtime of runtimes) {
+    if (runtime.transcriptionStream && runtime.protocol !== "openai.audio-transcriptions.v1") {
+      throw new RegistryError(`runtime ${runtime.id}: transcription streaming requires the transcription protocol`);
+    }
     if (runtime.speech && runtime.protocol !== "openai.audio-speech.v1") {
       throw new RegistryError(`runtime ${runtime.id}: speech controls require the speech protocol`);
     }

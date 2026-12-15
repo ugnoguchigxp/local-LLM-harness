@@ -85,6 +85,7 @@ export function compileProviderRevision(input: {
     releaseDigest: input.release?.digest ?? null,
   };
   const resourceSpec = {
+    ...(runtime.transcriptionStream ? { transcriptionStream: true } : {}),
     ...(runtime.contextPools ? { contextPools: runtime.contextPools } : {}),
     ...(runtime.chatInput ? { chatInput: runtime.chatInput } : {}),
     ...(runtime.chatCompatibility ? { chatCompatibility: runtime.chatCompatibility } : {}),

@@ -1,0 +1,593 @@
+<article lang="ja">
+  <h1>みやびの音声認識・合成をColabで学習し、PCで3日以内に仕上げる案</h1>
+  <p>
+    <strong>日本語のASRとTTSを統合し、両方向のストリーミングを初めから学習する。</strong>
+    返答本文の生成は外部LLMに任せる。<a href="#ultra">UltraとTPUの1か月分の試算</a>では、
+    70億パラメーターを通常のAdamWで全層更新するとTPU v6e-1のメモリが足りない。
+    学習量から求めた時間には、メモリ不足を解決した上でその速度を出せるという仮定がある。
+  </p>
+  <p>
+    2026年12月15日試算。手元のPCで約140日かかるとした学習量は、H100を1枚使い、 実効200
+    TFLOPSを維持できれば<strong>正味337.5時間（約14日）</strong>に相当する。
+    毎日平均12時間を学習に使える場合は約28日。H100の割り当てと学習速度は未確認で、完了日は確定できない。
+    <a href="#plans">Google AI Proの月200 CUで試す場合</a>は、
+    <a href="#budget">音声1,000時間を認識と合成で各1周する実験</a>から始める。
+  </p>
+  <p>
+    <a href="#handoff">PCの仕上げを3日以内に収める案</a
+    >では、クラウドで音声5,000時間分を両タスクで各1周した時点
+    （H100で約19時間）から、基本的な認識と合成ができるか検証する。初めから70億パラメーターを学習する場合、
+    ここで終了できる根拠はない。<a href="#tpu">ColabのTPU v6e-1</a>は1チップのメモリが小さく、
+    全層更新には学習状態の保持方法が課題となる。<a href="#local">Radeon 8060Sの予備測定</a
+    >ではPCでの仕上げの一部を乱数で再現した。
+  </p>
+  <section id="workload">
+    <h2>約140日になる学習条件</h2>
+    <p>
+      <a href="./miyabi-full-duplex-dialogue-2026-12-14.html#streams"
+        >外部LLMと組み合わせる音声モデル</a
+      >のうち、 認識（ASR）と合成（TTS）でTransformerを共有し、タスクごとに専用層を通る案を扱う。
+      前回の概算では全体で70億、1フレームで使うのは約50億パラメーター。主な計算を担うTransformerに、
+      音声1秒当たり12.5フレームを渡す。ASRとTTSで同じ音声を各3周、別々に処理すると仮定した。
+    </p>
+    <p>
+      <a href="./miyabi-asr-training-research-2026-12-14.html#rocm"
+        >Ryzen AI MAX+ 395のRadeon 8060S</a
+      >
+      の実効性能を前回と同じ20 TFLOPSと置き、約140日になる音声量を3万時間と推定した。
+      この量は確保済みの教材量を示さない。以前の比較表にある3万5千時間を使うと、PCで164.1日、
+      H100が実効200 TFLOPSなら16.4日になる。いずれも24時間稼働での概算。
+    </p>
+    <ol>
+      <li>
+        延べフレーム数は 30,000時間 × 3,600秒/時間 × 12.5フレーム/秒 × 2タスク × 3周 ＝ 81億。
+      </li>
+      <li>
+        順伝播と逆伝播の概算は 6 × 有効パラメーター数 × 延べフレーム数 ＝ 2.43 × 10<sup>20</sup>
+        FLOP。 1フレームをTransformerの1位置として数える。
+      </li>
+      <li>必要な学習時間は 67,500 ÷ 実効TFLOPS。PCでは3,375時間、24時間換算で140.625日となる。</li>
+    </ol>
+    <p>
+      追加のテキスト系列、長い系列の注意計算、音響生成用の別のネットワークなどは個別に積算していない。
+      実効値はこの概算の演算量を学習中の経過秒で割った値とする。教材生成、コーデックの事前変換、
+      評価、保存、再開、GPUの空き待ちは別に見込む。外部LLMの学習は含めない。
+    </p>
+  </section>
+  <section id="speed">
+    <h2>H100の処理速度でどれだけ変わるか</h2>
+    <table>
+      <caption>
+        音声3万時間、12.5 Hz、ASRとTTSを各3周。1日の学習時間は空き待ちや中断を除いた平均
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">実効性能の仮定</th>
+          <th scope="col">有効フレーム/秒</th>
+          <th scope="col">正味GPU時間</th>
+          <th scope="col">24時間換算</th>
+          <th scope="col">1日平均12時間</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">40 TFLOPS</th>
+          <td>1,333</td>
+          <td>1,687.5時間</td>
+          <td>70.3日</td>
+          <td>140.6日</td>
+        </tr>
+        <tr>
+          <th scope="row">100 TFLOPS</th>
+          <td>3,333</td>
+          <td>675時間</td>
+          <td>28.1日</td>
+          <td>56.3日</td>
+        </tr>
+        <tr>
+          <th scope="row">200 TFLOPS</th>
+          <td>6,667</td>
+          <td>337.5時間</td>
+          <td>14.1日</td>
+          <td>28.1日</td>
+        </tr>
+        <tr>
+          <th scope="row">300 TFLOPS</th>
+          <td>10,000</td>
+          <td>225時間</td>
+          <td>9.4日</td>
+          <td>18.8日</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      H100 SXMの密行列でのBF16理論性能は約989 TFLOPS。100、200、300
+      TFLOPSはその約1、2、3割を使う仮定で、
+      統合モデルの実測範囲ではない。公開された小型言語モデルのH100単体試験には、勾配計算時に中間値を再計算し、
+      コンパイルを使わない条件で演算性能の利用率が20%の例がある。
+      一方、H100単体でQwen2.5-7Bを系列長128、マイクロバッチ1で全層更新した報告では、
+      512トークンに0.5837秒かかった。76.156億パラメーターで上式に当てはめると約40 TFLOPSになる。
+      短い発話を少数ずつ処理する場合は、表の上段も検討する。
+    </p>
+    <p>
+      <a href="./miyabi-chunkwise-trial-2026-12-13.html#training">既存のTTS蒸留実験</a>では、 25
+      Hzの音声特徴を使い、約8,201万パラメーターを更新した。 統合案で両タスクの全フレームを25
+      HzのままTransformerに渡すと、同じ実効速度でも計算量は約2倍。 200
+      TFLOPSでは675時間、24時間換算で28.1日になる。
+      <a href="./miyabi-dual-streaming-2026-12-13.html#optimizations">2フレームずつ束ねる方法</a>で
+      25 Hzの特徴を保持しても、音質、認識精度、遅延は再検証が必要になる。
+    </p>
+  </section>
+  <section id="colab">
+    <h2>1枚で学習できる条件とColabの制約</h2>
+    <p>
+      メモリは両タスクの重みと学習状態を保持するため、総数70億で見積もる。通常の混合精度AdamWで
+      重み、勾配、最適化状態に1パラメーター当たり18バイトを使う例では、中間値を含めず約126 GB。 H100
+      80 GB 1枚に収めるには、最適化状態の低精度化、重みや勾配の保持精度の変更、
+      中間値の再計算などを組み合わせて検証する。CPUへの退避が必要なら転送を含めて速度を測り直す。
+    </p>
+    <p>
+      個人向けGoogle Colabでは、2026年8月にColabチームがH100を当時のPro+向けと案内した。
+      有料でも機種や空きは保証されない。公式FAQの連続実行時間は通常最長12時間、
+      十分なコンピューティングユニット（CU）があるPro+では最長24時間。1日当たりの割当量は示していない。
+      337.5時間の学習には、毎回24時間使えても最低15回の実行が必要になる。
+      12月10日にはPro+で約1週間H100とG4を確保できなかったとの利用者報告もある。
+    </p>
+    <p>
+      CUの目安は課金対象時間に利用画面の時間単価を掛けて求める。2026年2月の利用者実測例 18.05
+      CU/時で試算すると、337.5時間の学習だけで約6,092 CU。
+      実際の消費率や残高、利用可能なプランは開始時に確認する。Colab
+      Enterpriseの従量料金は使っていない。
+    </p>
+  </section>
+  <section id="plans">
+    <h2>月額の範囲で確保できる計算量</h2>
+    <p>
+      2026年12月15日に確認した日本のGoogle AIプラン。Ultra 5xのColab枠はProの5倍、Ultra
+      20xでは10倍になる。
+      Ultraには長時間のバックグラウンド実行とプレミアムGPUへのアクセスが含まれる。 Google AI
+      ProでH100を選べなかった利用者報告もあり、下表は各機種が割り当てられた場合の換算値。
+    </p>
+    <table>
+      <caption>
+        月の全CUを1機種に使った場合の累計時間。各行の時間を足し合わせない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">契約</th>
+          <th scope="col">通常月額</th>
+          <th scope="col">CU/月</th>
+          <th scope="col">H100</th>
+          <th scope="col">RTX PRO 6000</th>
+          <th scope="col">TPU v6e-1</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Google AI Pro</th>
+          <td>2,900円</td>
+          <td>200</td>
+          <td>11.1時間</td>
+          <td>22.5時間</td>
+          <td>49.0時間</td>
+        </tr>
+        <tr>
+          <th scope="row">Google AI ProとColab Pro+の併用</th>
+          <td>8,667円</td>
+          <td>800</td>
+          <td>44.3時間</td>
+          <td>89.9時間</td>
+          <td>196.1時間</td>
+        </tr>
+        <tr>
+          <th scope="row">Google AI Ultra 5x</th>
+          <td>14,500円</td>
+          <td>1,000</td>
+          <td>55.4時間</td>
+          <td>112.4時間</td>
+          <td>245.1時間</td>
+        </tr>
+        <tr>
+          <th scope="row">Google AI Ultra 20x</th>
+          <td>32,000円</td>
+          <td>2,000</td>
+          <td>110.8時間</td>
+          <td>224.7時間</td>
+          <td>490.2時間</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      提示された月200 CUの表に合わせてRTX PRO 6000は8.90 CU/時、TPU v6e-1は4.08 CU/時、
+      H100は11.1時間と整合する18.05 CU/時を仮定した。11月にはRTX PRO 6000が11.20 CU/時、 v6e-1が6.09
+      CU/時という報告もある。この場合、月200 CUでは各17.9時間、32.8時間になる。 Colab
+      Pro+は日本向け料金画面の報告で月5,767円、600 CU。同じアカウントでGoogle AIの残高と合算でき、
+      付与日は個別に決まる。
+    </p>
+    <p>
+      前提どおり月ごとにH100で学習を進めても、約6,092 CUにはProで31回、Ultra 5xで7回、Ultra
+      20xで4回の 月次付与が必要。音声5,000時間を各1周なら約338 CU、1万時間では約677 CU、
+      3万時間では約2,031 CUを使う。いずれも12.5 Hz、実効200 TFLOPSで学習だけを数えた場合。
+    </p>
+  </section>
+  <section id="budget">
+    <h2>200 CUを使い切る前に両タスクを評価する</h2>
+    <p>
+      初月は試走、評価、保存、再開用に40 CUを取り、学習に160 CUを割り当てる案。 現状の25
+      Hzで同じ音声1,000時間をASRとTTSで各1周すると計1.8億フレームになる。
+      70億のモデルがメモリに収まり、H100で実効200 TFLOPSなら7.5時間、約135 CU。
+      この時点での認識精度や読みの自然さは未確認。12.5
+      Hzを使えるなら同じ計算量で音声2,000時間を扱える。
+    </p>
+    <table>
+      <caption>
+        必要な実効速度は総フレーム数を160 CUで使える秒数で割り、小数点以下を切り上げた。25
+        Hzで両タスク各1周
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">機種</th>
+          <th scope="col">160 CUの時間</th>
+          <th scope="col">音声1,000時間</th>
+          <th scope="col">音声5,000時間</th>
+          <th scope="col">H100と同じ学習量を1 CUで処理できる相対速度</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">H100 80 GB</th>
+          <td>8.86時間</td>
+          <td>5,641フレーム/秒</td>
+          <td>28,204フレーム/秒</td>
+          <td>100%</td>
+        </tr>
+        <tr>
+          <th scope="row">RTX PRO 6000 96 GB</th>
+          <td>17.98時間</td>
+          <td>2,782フレーム/秒</td>
+          <td>13,907フレーム/秒</td>
+          <td>49.3%</td>
+        </tr>
+        <tr>
+          <th scope="row">TPU v6e-1 32 GiB</th>
+          <td>39.22時間</td>
+          <td>1,275フレーム/秒</td>
+          <td>6,375フレーム/秒</td>
+          <td>22.6%</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      同じモデルと学習条件で毎秒の有効フレーム数を時間単価で割って機種を比較する。
+      ハーバード大学Kempner Instituteの約9.4億パラメーターのTransformerでは、
+      H100が毎秒73,899トークン、RTX PRO 6000が41,370トークン。 この比率ならRTX PRO
+      6000は同じCUで約14%多く学習できる。 音声モデルで同じ比率が出るかは、<a href="#pilot"
+        >短い試走</a
+      >で確認する。
+      小規模な試験では共通層を減らしたモデルを新たに学習し、同じ音声で認識と合成の干渉を調べる。
+      基本的な認識と合成が成立した場合に<a href="#handoff">PCでの仕上げ</a>に移る。
+    </p>
+  </section>
+  <section id="tpu">
+    <h2>ColabのTPUとH100を比較する</h2>
+    <p>
+      Google Colabの公式CLIで選択肢に挙がる専用チップはTPU v6e-1とv5e-1。 いずれも1チップで、Google
+      Cloudで複数のTPUをまとめて使う構成とは割当条件が異なる。
+      以下は同じ学習がメモリに収まり、密行列のBF16理論性能の約2割が出ると仮定した計算例。
+      本文と合わせてH100は200 TFLOPSに丸めた。稼働率やメモリ退避を含む実測比較は行っていない。
+    </p>
+    <table>
+      <caption>
+        音声3万時間、12.5 Hz、各タスクで同じ周回数。日数は連続稼働換算
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">機種</th>
+          <th scope="col">メモリ</th>
+          <th scope="col">理論BF16</th>
+          <th scope="col">仮定した実効性能</th>
+          <th scope="col">各1周</th>
+          <th scope="col">各3周</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">H100 SXM</th>
+          <td>80 GB</td>
+          <td>989 TFLOPS</td>
+          <td>200 TFLOPS</td>
+          <td>4.7日</td>
+          <td>14.1日</td>
+        </tr>
+        <tr>
+          <th scope="row">TPU v6e-1</th>
+          <td>32 GiB</td>
+          <td>918 TFLOPS</td>
+          <td>183.6 TFLOPS</td>
+          <td>5.1日</td>
+          <td>15.3日</td>
+        </tr>
+        <tr>
+          <th scope="row">TPU v5e-1</th>
+          <td>16 GiB</td>
+          <td>197 TFLOPS</td>
+          <td>39.4 TFLOPS</td>
+          <td>23.8日</td>
+          <td>71.4日</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      70億の重みだけでBF16なら約14 GB。勾配もBF16、Adamの二つの状態を各8ビットにしても合計約42
+      GBになり、
+      全層の同時更新にはv6e-1のメモリを超える。H100でも標準的な混合精度AdamWには容量が足りない。
+      v6e-1で統合モデルを新規に学習する際は、モデルの小型化や学習状態の退避を検討する。
+      TorchTPUを使ってPyTorchから実行できる。
+      音声長を数種類にまとめ、初回コンパイルと再コンパイルを含む所要時間を測る。 H100で実効200
+      TFLOPSなら、同じ全層更新でv6e-1が上回る目安は毎秒約6,667有効フレーム。
+      実行待ちが長ければ、先に確保できる機種の方が早く終わる場合もある。
+    </p>
+  </section>
+  <section id="ultra">
+    <h2>Google AI UltraとTPU v6e-1で30日間にできること</h2>
+    <p>
+      目標を総数70億、各タスクで使うパラメーターを50億とする。音声3万時間をASRとTTSで各3周し、 12.5
+      Hzの主Transformerで実効183.6 TFLOPSを維持できる場合、学習だけで367.65時間。
+      30日で毎日平均12.25時間、最後の3日間をPCに残すなら27日間で毎日平均13.62時間の正味学習が要る。
+      現行の25 Hzの特徴を1枚ずつ処理すると735.29時間で、30日間の720時間を超える。
+      先に2枚ずつ束ねる場合は日本語の音素の脱落、認識の遅れ、復号時のつなぎ目を検証する。
+    </p>
+    <table>
+      <caption>
+        月のCUの20%を試走・保存・再開・評価用に残す計画。必要CUは学習だけの概算で、時間は月間累計
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">TPUの消費率</th>
+          <th scope="col">Ultra 5xの学習枠（800 CU）</th>
+          <th scope="col">Ultra 20xの学習枠（1,600 CU）</th>
+          <th scope="col">12.5 Hzで各3周</th>
+          <th scope="col">25 Hzで各3周</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">4.08 CU/時</th>
+          <td>196.1時間</td>
+          <td>392.2時間</td>
+          <td>1,500 CU</td>
+          <td>3,000 CU</td>
+        </tr>
+        <tr>
+          <th scope="row">5.09 CU/時</th>
+          <td>157.2時間</td>
+          <td>314.3時間</td>
+          <td>1,871 CU</td>
+          <td>3,743 CU</td>
+        </tr>
+        <tr>
+          <th scope="row">6.09 CU/時</th>
+          <td>131.4時間</td>
+          <td>262.7時間</td>
+          <td>2,239 CU</td>
+          <td>4,478 CU</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      Ultra 20xで12.5 Hzの試算が学習枠に入る上限は約4.35 CU/時。 v6e-1で使用できるメモリは31.25
+      GiB。通常の混合精度AdamWの例では約126 GBに加え中間値が必要。
+      JAXで最適化状態などをホストに退避する場合は機種の対応状況を確かめ、
+      初回更新時のメモリと転送時間を含めて再測定する。特典のバックグラウンド実行にも割り当ての保証はない。
+    </p>
+    <h3>契約前の試走で確かめる条件</h3>
+    <p>
+      まず現在の枠でv6e-1を確保できれば、学習時と同じ構成で両方向の勾配を計算し、最適化状態を作り、
+      保存した状態から更新を再開する。コンパイル後の代表的な区間で、音声100時間分を両タスクで各1周するのに
+      何分かかるかを換算する。全体はこの900倍。Ultra 20xの学習枠に収める目安は100時間分につき約1.78
+      CU以内で、 4.08 CU/時なら約26.1分、6.09 CU/時なら約17.5分。Ultra
+      5xでは時間の上限も半分になる。
+      予定した学習量を処理できても、実用精度への到達には別の検証が要る。
+    </p>
+    <p>
+      70億の試走でメモリが足りない場合は、1回に動く部分を5億にした小型版で共通Transformerをランダム初期化し、
+      ASR・TTS両方向を新規に学習する案がある。同じ音声を25 Hzで各3周するには、 6.09
+      CU/時、学習枠1,600 CUなら実効51.4 TFLOPS以上が目安。小型版の速度や品質は未測定で、
+      70億の目標とは分けて評価する。
+    </p>
+  </section>
+  <section id="streaming">
+    <h2>新規学習で検証するストリーミングの動作</h2>
+    <p>
+      1本のWebSocketでマイク音声と読み上げる本文を順次受け取り、認識の差分と合成音声を並行して返す構成を想定する。
+      音声モデル自身による回答文の生成を学習対象から外す。共通層の重みを共有し、認識と合成の履歴は分ける。
+      合成入力が途切れても認識を続け、合成の取消時は未再生分だけを破棄する。
+    </p>
+    <p>
+      訓練時にも到着前の音声と文字を隠す。ASRは仮認識が正しい文字で安定するまでの遅れと訂正回数を測る。
+      TTSでは読みを確定できる語と音声の時刻を対応させ、本文の追記待ちと発話終了を区別する。
+      <a href="./miyabi-chunkwise-trial-2026-12-13.html#conclusion">現行TTSの区間生成試験</a>では
+      反復と欠落が残った。先頭の音声を出す時間と読み飛ばしの両方を比較する。
+      <a href="./miyabi-full-duplex-dialogue-2026-12-14.html#streams">合成中の同時認識</a>には
+      発話の重なりを含む別の評価を用意する。教材の収集・時刻合わせ、重なりを使った追加の訓練や
+      音声コーデックの新規学習は上記のCUに含めていない。
+    </p>
+  </section>
+  <section id="handoff">
+    <h2>PCでの仕上げを72時間までにする</h2>
+    <p>
+      元の3,375時間のうち72時間をPCに移すだけでは、10倍速を想定したH100の節約は7.2時間にとどまる。
+      基礎学習を早く切り上げられるかを途中で評価し、PCには特定の誤りを直すための小さな教材を渡す。
+      同じ品質に至るまでに必要な周回数は未確定。前回の3周も計算上の仮定である。
+    </p>
+    <ol>
+      <li>
+        H100で両タスクを各1周、累積で音声5,000時間（18.75時間）、1万時間（37.5時間）、
+        3万時間（112.5時間）の時点で重みを保存する。各時点までの累計で、3つの時間を足し合わせない。
+        この計算は実効200 TFLOPS、12.5 Hzの場合。25 Hzなら同じ処理速度で2倍を見込む。
+      </li>
+      <li>
+        学習と分けた話者の実声で文字誤り率と初文字の正答率を、未知の文の合成で読み飛ばし、反復、話者の声質を比較する。
+        <a href="./miyabi-asr-accuracy-2026-12-15.html#results">同じ音声と表記規則でのASR基準</a
+        >と現行の両声を比較先にする。
+        基本的な単語を頻繁に取り違えたり、一般文で発音が崩れたりする段階はクラウド側で学習を続ける。
+        誤りが数字、座標、発話長、話者などに絞れてきたら、まず短時間の部分更新で改善と副作用を調べる。
+      </li>
+      <li>
+        PCでは共有部分を固定し、タスク別の末尾層のLoRAや発話長予測器を更新する。初回は各タスクに音声100時間分を3周。
+        準備、保存、評価に計12時間を見込み、学習は60時間以内で止める。
+        実測の有効速度が毎秒250フレームなら12.5 Hzで30時間、25 Hzで60時間を要する。
+        250は余裕をみた計画値。学習に使える音声時間の上限は、同じ速度なら
+        <code>60 × 毎秒の有効フレーム数 ÷ (入力Hz × 2タスク × 3周)</code>。遅い場合は教材を減らす。
+      </li>
+    </ol>
+    <p>
+      <a href="./miyabi-chunkwise-trial-2026-12-13.html#short-phrase-adaptation"
+        >現行TTSの短文対策</a
+      >では
+      発話長予測器の約367万パラメーターを更新し、検証16件の目標との平均絶対差を0.551秒から0.128秒に縮めた。
+      未知語には誤りが残り、<a href="./miyabi-asr-accuracy-2026-12-15.html#mtp">小型ASRの追加学習</a
+      >でも 実声のかな精度が上がる一方で学習外の合成音声の正答率は下がった。一般文の評価も残す。
+      統合モデルの研究例Uni-Streamは学習済みの音声モデルを利用し、英語の同時学習には各タスク約4万時間を用いた。
+      みやびで各1周の学習が十分かを判断するには、実際の検証が必要になる。
+    </p>
+  </section>
+  <section id="local">
+    <h2>このPCでTransformerの末尾を部分更新したときの処理速度</h2>
+    <p>
+      2026年12月15日、Radeon 8060S、PyTorch 2.11.0+rocm7.13.0で、
+      タスク1本分のTransformerに乱数の特徴を入れて測定した。生成音声や学習済みモデルは使用していない。
+      音声の前処理、ASRとTTSの出力層、実際の損失、保存と評価は含まない。
+      広く層を更新する基礎学習や、長時間の連続運転の性能には外挿しない。
+    </p>
+    <table>
+      <caption>
+        2更新の準備後、5更新の総フレーム数を同期して測った経過秒で割った。メモリはPyTorchの割当ピーク
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">系列長</th>
+          <th scope="col">バッチ</th>
+          <th scope="col">フレーム/秒</th>
+          <th scope="col">メモリ</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">128</th>
+          <td>1</td>
+          <td>798</td>
+          <td>9.77 GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">128</th>
+          <td>8</td>
+          <td>1,496</td>
+          <td>10.54 GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">256</th>
+          <td>1</td>
+          <td>886</td>
+          <td>9.92 GiB</td>
+        </tr>
+        <tr>
+          <th scope="row">256</th>
+          <td>8</td>
+          <td>1,250</td>
+          <td>11.58 GiB</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      100時間をASR・TTS各3周すると、12.5 Hzなら2,700万フレーム、25 Hzなら5,400万フレーム。
+      60時間以内に必要な有効速度はそれぞれ毎秒125、250フレーム。
+      実際の学習でパディングと音声処理の負荷を含めてこの水準を超えるかを確認する。
+    </p>
+    <details>
+      <summary>予備測定の再現条件</summary>
+      <p>
+        乱数シード1215。共有24層と片方のタスク用5層、隠れ幅4,096、SwiGLU中間幅11,008、
+        RMSNorm、RoPE、32クエリヘッドと8組のKV、ヘッド幅128。KVを4回ずつ展開し、因果マスクのSDPAを使用。
+        既定のROCm設定で、実験的な高速Attentionを追加で有効にしていない。
+        固定行列は合計5,139,070,976要素、BF16。末尾5層のQとVにランク16のLoRAを挿入し、
+        計1,064,960個のFP32パラメーターをBF16で演算、AdamWで学習率0.0001、毎回更新した。
+        目標は同じ形の乱数で、出力との平均二乗誤差を使用。損失と勾配が有限で、差分の重みが更新されたことを確認した。
+      </p>
+    </details>
+  </section>
+  <section id="pilot">
+    <h2>短い試走で見積もりを更新する</h2>
+    <ol>
+      <li>
+        本番と同じ長さ分布の音声を使い、コーデックの特徴を事前に用意する。100時間分を各3周なら 12.5
+        Hz、200 TFLOPSで約68分。最初の重み更新後に最適化状態を含むピークメモリを確認する。
+      </li>
+      <li>
+        ウォームアップ後にASR・TTSそれぞれで例えば200更新を測る。パディングを除いた有効フレーム数を、
+        読み込み、逆伝播、勾配累積、重み更新まで含む経過秒で割る。両タスクの速度が違う場合、
+        各40.5億フレームをそれぞれの速度で割って所要秒を合計する。
+      </li>
+      <li>
+        重み、最適化状態、学習率、乱数、教材の読み込み位置を永続領域に保存し、別のランタイムで再開を試す。
+        保存と再開の所要時間、利用できた時間、実際のCU消費を記録して日程を見直す。
+      </li>
+    </ol>
+    <p>
+      実測はPC上の乱数による部分更新のみ。クラウドでの実行、教材の転送、課金、配備の変更は行っていない。
+    </p>
+  </section>
+  <section id="sources">
+    <h2>参照資料</h2>
+    <ul>
+      <li>
+        Kaplanほか <cite>Scaling Laws for Neural Language Models</cite>（arXiv
+        2001.08361、2.1節）の計算量近似。
+      </li>
+      <li>
+        NVIDIA NeMo AutoModel <cite>Performance Summary</cite> のH100 BF16基準値と、GitHub
+        <code>martinjaggi/llm-pretrain-baseline</code> の単体学習記録。
+      </li>
+      <li>
+        <cite>Beyond LoRA vs. Full Fine-Tuning</cite>（arXiv 2605.07111、表15）の全層更新と、Hugging
+        Face Transformers v4.33.2 <cite>Model training anatomy</cite> のメモリ内訳。
+      </li>
+      <li>
+        Google Colab公式FAQのリソース制限、GitHub
+        <code>googlecolab/colabtools</code> のIssue 6076、6147、6361、6436。
+      </li>
+      <li>
+        Google One「Google AI のプラン」、Geminiの日本向け通常料金、Google Colab公式FAQの
+        <cite>Colab and Google AI plans</cite>、Google Developers Blogの
+        <cite>Colab is now part of your Google AI plan</cite>。
+      </li>
+      <li>
+        AI解読局の日本向けColab料金画面の記録（2026年11月12日）と、Local AI Picksの
+        <cite>Google Colab GPUs &amp; TPUs</cite>（同年11月24日・25日のCU消費）。
+      </li>
+      <li>
+        Harvard University, Kempner Institute Computing Handbook,
+        <cite>Which Kempner Partition Should Your Job Run On?</cite> の単体GPUでのBF16学習速度。
+      </li>
+      <li>
+        Googleの <code>googlecolab/google-colab-cli</code> の対応機種、Google CloudのTPU
+        v5e・v6e仕様と <cite>PyTorch on Cloud TPU</cite>、JAXの
+        <cite>Memory spaces and host offloading</cite>。
+      </li>
+      <li>
+        <cite
+          >Uni-Stream: A Unified Streaming Speech Language Model for Speech Synthesis and
+          Recognition</cite
+        >
+        （arXiv 2610.32187、4.1節と表6）、<cite
+          >LoRA: Low-Rank Adaptation of Large Language Models</cite
+        >
+        （arXiv 2106.09685）。
+      </li>
+      <li>
+        Qiita、jin0g「Google
+        Colab料金比較とベンチマーク」の2026年2月26日時点のH100時間当たりCU消費。
+      </li>
+    </ul>
+  </section>
+</article>

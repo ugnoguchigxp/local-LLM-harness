@@ -169,7 +169,7 @@ export function apiOperationPolicy(
     ].includes(operationId)
     ? "provider-bearer"
     : [
-      "getAgentProviderHealth", "createChatCompletion", "createTranscription", "createSpeech", "streamSpeech", "listVoices", "createContext",
+      "getAgentProviderHealth", "createChatCompletion", "createTranscription", "createSpeech", "streamSpeech", "streamTranscription", "listVoices", "createContext",
     ].includes(operationId)
     ? "api-or-provider-bearer"
     : "api-bearer";

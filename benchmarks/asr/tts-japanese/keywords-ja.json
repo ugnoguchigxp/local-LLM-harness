@@ -1,0 +1,20 @@
+{
+  "split": "evaluation",
+  "terms": {
+    "ninnaji": { "surface": "仁和寺", "reading": "にんなじ" },
+    "niozo": { "surface": "仁王像", "reading": "におうぞう", "variants": ["二王像"] }
+  },
+  "cases": [
+    { "id": "temple-only", "kind": "isolated", "text": "{ninnaji}。" },
+    { "id": "statue-only", "kind": "isolated", "text": "{niozo}。" },
+    { "id": "temple-question", "kind": "neutral", "text": "{ninnaji}について教えて。" },
+    { "id": "statue-question", "kind": "neutral", "text": "{niozo}について教えて。" },
+    { "id": "temple-route", "kind": "context", "text": "京都駅から{ninnaji}までの行き方を教えて。" },
+    { "id": "statue-photo", "kind": "context", "text": "お寺の門に立つ{niozo}の写真を見せて。" },
+    { "id": "both", "kind": "paired", "text": "{ninnaji}の{niozo}について教えて。" },
+    { "id": "handwriting", "kind": "negative", "text": "みんな字がきれいですね。" },
+    { "id": "smell", "kind": "negative", "text": "この部屋、何か匂うぞ。" },
+    { "id": "gate", "kind": "negative", "text": "仁王門の写真を見せて。" },
+    { "id": "ninja", "kind": "negative", "text": "忍者寺のからくりについて教えて。", "spoken": "にんじゃでらのからくりについて教えて。" }
+  ]
+}

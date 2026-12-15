@@ -4,7 +4,8 @@ import type { WSContext } from "hono/ws";
 import type { AgentConnectionController } from "./agent-connection-controller";
 import type { GatewayRouteOptions } from "./app-gateway-ingress";
 
-const path = "/v1/audio/speech/stream";
+const speechPath = "/v1/audio/speech/stream";
+const transcriptionPath = "/v1/audio/transcriptions/stream";
 const maxBytes = 65536;
 export const speechWebsocket = {
   ...websocket, maxPayloadLength: maxBytes, idleTimeout: 60,
@@ -26,14 +27,39 @@ class Turn implements SpeechChannel {
   readonly controller = new AbortController();
   readonly signal = this.controller.signal;
   private upstream?: WebSocket;
-  private pending: string[] = [];
+  private pending: (string | ArrayBuffer)[] = [];
   private pendingBytes = 0;
   private ready = false;
   terminal?: string;
 
-  constructor(readonly id: string, readonly model: string, private send: Send) {}
+  private revision = 0;
+  private inputClosed = false;
 
-  forward(raw: string) {
+  constructor(readonly id: string, readonly model: string, private send: Send,
+    readonly transcription: boolean) {}
+
+  audio(data: ArrayBuffer) {
+    if (!this.transcription || !this.ready || this.inputClosed || !data.byteLength
+      || data.byteLength > maxBytes || data.byteLength % 2) return false;
+    this.forward(data);
+    return true;
+  }
+
+  control(type: string, raw: string) {
+    if (this.transcription) {
+      if (type === "cancel" && !this.ready) {
+        this.terminal = JSON.stringify({ type: "cancelled", id: this.id });
+        this.controller.abort();
+        return true;
+      }
+      if (!["commit", "finish", "cancel"].includes(type) || (this.inputClosed && type !== "cancel")) return false;
+      this.inputClosed = true;
+    } else if (!["text", "finish", "flush", "cancel"].includes(type)) return false;
+    this.forward(raw);
+    return true;
+  }
+
+  forward(raw: string | ArrayBuffer) {
     if (this.terminal) return;
     if (this.upstream?.readyState === WebSocket.OPEN && this.ready) {
       if (this.upstream.bufferedAmount > maxBytes) return this.controller.abort();
@@ -46,7 +72,7 @@ class Turn implements SpeechChannel {
   }
 
   async run(endpoint: string, signal: AbortSignal, valid: () => boolean) {
-    const url = new URL(path, endpoint);
+    const url = new URL(this.transcription ? transcriptionPath : speechPath, endpoint);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     signal.throwIfAborted();
     const upstream = this.upstream = new WebSocket(url);
@@ -67,19 +93,24 @@ class Turn implements SpeechChannel {
         upstream.onmessage = ({ data }) => {
           if (this.terminal || signal.aborted || this.signal.aborted) return;
           if (typeof data !== "string") {
-            if (!this.ready || !(data instanceof ArrayBuffer) || data.byteLength % 2) return failed();
+            if (this.transcription || !this.ready || !(data instanceof ArrayBuffer) || data.byteLength % 2) return failed();
             this.send(data);
             return;
           }
           let event;
           try { event = JSON.parse(data); } catch { return failed(); }
           if (event?.id !== this.id) return failed();
-          if (event.type === "ready" && !this.ready && event.sample_rate === 24000 &&
+          if (event.type === "ready" && !this.ready && event.sample_rate === (this.transcription ? 16000 : 24000) &&
               event.channels === 1 && event.format === "s16le" && event.model === this.model) {
             this.ready = true;
             this.send(data);
             for (const message of this.pending) upstream.send(message);
             this.pending = [];
+          } else if (this.transcription && this.ready && ["partial", "correction"].includes(event.type)) {
+            if (!Number.isSafeInteger(event.revision) || event.revision <= this.revision
+              || typeof event.text !== "string" || Buffer.byteLength(data) > maxBytes) return failed();
+            this.revision = event.revision;
+            this.send(data);
           } else if (["done", "cancelled", "error"].includes(event.type)) {
             // Delay the terminal until the execution gate has released the slot.
             this.terminal = data;
@@ -96,12 +127,19 @@ class Turn implements SpeechChannel {
 }
 
 export function registerSpeechSocket(app: Hono, handle: Dispatch, connections?: AgentConnectionController) {
+  registerSocket(app, handle, false, connections);
+  registerSocket(app, handle, true, connections);
+}
+
+function registerSocket(app: Hono, handle: Dispatch, transcription: boolean, connections?: AgentConnectionController) {
+  const path = transcription ? transcriptionPath : speechPath;
+  const protocol = transcription ? "openai.audio-transcriptions.v1" : "openai.audio-speech.v1";
   app.get(path, async (c, next) => {
     if (c.req.header("upgrade")?.toLowerCase() !== "websocket") return c.body(null, 426);
     const auth = c.req.header("authorization");
     if (auth?.startsWith("Bearer larm_conn_v1.")) {
       try {
-        if (connections?.verifyProviderToken(auth.slice(7)).provider.protocol !== "openai.audio-speech.v1") {
+        if (connections?.verifyProviderToken(auth.slice(7)).provider.protocol !== protocol) {
           return c.body(null, 403);
         }
       } catch { return c.body(null, 401); }
@@ -113,7 +151,7 @@ export function registerSpeechSocket(app: Hono, handle: Dispatch, connections?: 
         let code = "unavailable";
         try {
           const res = await handle(c, {
-            protocol: "openai.audio-speech.v1", upstreamPath: path, bodyMode: "none",
+            protocol, upstreamPath: path, bodyMode: "none",
             maxBodyBytes: 0, speechSocket: turn,
           });
           if (res.status === 429) code = "busy";
@@ -132,7 +170,12 @@ export function registerSpeechSocket(app: Hono, handle: Dispatch, connections?: 
         onClose() { active?.controller.abort(); },
         onMessage(event, ws) {
           const raw = event.data;
-          if (typeof raw !== "string") return ws.close(1003);
+          if (typeof raw !== "string") {
+            const pcm = raw instanceof ArrayBuffer ? raw
+              : ArrayBuffer.isView(raw) ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength).slice().buffer : undefined;
+            if (!pcm || !active?.audio(pcm)) ws.close(1003);
+            return;
+          }
           let message;
           try { message = JSON.parse(raw); } catch { return ws.close(1008); }
           const id = message?.id;
@@ -140,15 +183,15 @@ export function registerSpeechSocket(app: Hono, handle: Dispatch, connections?: 
           if (message.type === "start") {
             if (active) return ws.send(JSON.stringify({ type: "error", id, code: "busy" }));
             if (typeof message.model !== "string" || !message.model) return ws.close(1008);
-            if (message.sample_rate !== undefined && message.sample_rate !== 24000) {
+            if (message.sample_rate !== undefined && message.sample_rate !== (transcription ? 16000 : 24000)) {
               return ws.send(JSON.stringify({ type: "error", id, code: "unsupported_sample_rate" }));
             }
-            active = new Turn(id, message.model, data => ws.send(data));
+            active = new Turn(id, message.model, data => ws.send(data), transcription);
             active.forward(raw);
             void start(active, ws);
-          } else if (active && active.id === id && ["text", "finish", "flush", "cancel"].includes(message.type)) {
-            active.forward(raw);
-          } else ws.send(JSON.stringify({ type: "error", id, code: "invalid_state" }));
+          } else if (!active || active.id !== id || !active.control(message.type, raw)) {
+            ws.send(JSON.stringify({ type: "error", id, code: "invalid_state" }));
+          }
         },
       };
     })(c, next);

@@ -26,16 +26,6 @@ runtimeReleases:
     estimatedMemoryGB: 4
     healthPath: /health
     default: true
-  kittentts-nano-fp32-current:
-    runtime: kittentts-nano
-    artifacts:
-      - kitten-tts-nano-fp32
-      - kitten-tts-nano-voices
-      - kitten-tts-nano-config
-    providerConfigRevision: kittentts-0.8.1-nano-fp32-cpu4-clean-text-voice-catalog-v2
-    estimatedMemoryGB: 1.5
-    healthPath: /health
-    default: true
   ruri-system-one-current:
     runtime: ruri-system-one
     artifacts:
@@ -225,7 +215,7 @@ runtimeReleases:
     runtime: qwen-asr
     artifacts:
       - qwen3-asr-main
-    providerConfigRevision: qwen-asr-1.7b-v1
+    providerConfigRevision: qwen-asr-1.7b-ja-t3-160
     estimatedMemoryGB: 10
     healthPath: /health
     default: true

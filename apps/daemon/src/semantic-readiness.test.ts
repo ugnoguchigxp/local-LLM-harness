@@ -329,7 +329,7 @@ test("STT semantic probe sends the fixed 8,044-byte silence WAV", async () => {
 });
 
 test("TTS readiness never synthesizes, including after cache expiry and concurrent checks", async () => {
-  for (const capability of ["speech.tts", "speech.tts.english", "speech.tts.expressive"]) {
+  for (const capability of ["speech.tts", "speech.tts.expressive"]) {
     const { registry, control, provider } = fixture("openai.audio-speech.v1", capability);
     const requests: string[] = [];
     const executionGate = new ExecutionGate();

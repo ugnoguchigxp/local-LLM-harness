@@ -212,10 +212,8 @@ routes:
     capabilities:
       - speech.stt
     candidates:
-      - runtime: whisper-asr
-        purpose: primary
       - runtime: qwen-asr
-        purpose: fallback
+        purpose: primary
   stt-qwen:
     capabilities:
       - speech.stt
@@ -251,13 +249,6 @@ routes:
     explicitOnly: true
     candidates:
       - runtime: voicevox-tts
-        purpose: primary
-  tts-kittentts-nano:
-    capabilities:
-      - speech.tts.english
-    explicitOnly: true
-    candidates:
-      - runtime: kittentts-nano
         purpose: primary
   tts-expressive:
     capabilities:

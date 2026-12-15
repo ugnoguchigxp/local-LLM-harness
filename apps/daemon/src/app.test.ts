@@ -585,61 +585,56 @@ test("v3 public profile selectors return exact provider and service endpoints wi
     contextStill: {
       id: "contextstill-background",
       providers: [
-        { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
+        { name: "asr", endpoint: "/v1/audio/transcriptions", model: "qwen3-asr-1.7b" },
         { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "ornith1.5-strix-contextstill" },
         { name: "system-one", endpoint: "/v1/systemone", model: "laya-multilingual" },
         { name: "tts", endpoint: "/v1/audio/speech", model: "miyabi-tts" },
-        { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
       services: [],
     },
     "SAAA-w-Image": {
       id: "saaa-conversation-gemma4-26b-voice",
       providers: [
-        { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
+        { name: "asr", endpoint: "/v1/audio/transcriptions", model: "qwen3-asr-1.7b" },
         { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "gemma4-26b-a4b" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
         { name: "tts", endpoint: "/v1/audio/speech", model: "miyabi-tts" },
-        { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
       services: [{ name: "mesh", endpoint: "/v1/3d/generations", model: "trellis2-4b" }, { name: "image", endpoint: "/v1/images/generations", model: "minimax-h3-image" }],
     },
     "SAAA-w-music": {
       id: "saaa-conversation-gemma4-26b-voice",
       providers: [
-        { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
+        { name: "asr", endpoint: "/v1/audio/transcriptions", model: "qwen3-asr-1.7b" },
         { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "gemma4-26b-a4b" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
         { name: "tts", endpoint: "/v1/audio/speech", model: "miyabi-tts" },
-        { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
       services: [{ name: "mesh", endpoint: "/v1/3d/generations", model: "trellis2-4b" }, { name: "music", endpoint: "/v1/music/generations", model: "auto" }],
     },
     "ornith1.5Strix-vision": {
       id: "ornith1.5Strix-vision",
       providers: [
-        { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
+        { name: "asr", endpoint: "/v1/audio/transcriptions", model: "qwen3-asr-1.7b" },
         { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "ornith-1.5-strix-lean" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
         { name: "tts", endpoint: "/v1/audio/speech", model: "miyabi-tts" },
-        { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
       services: [],
     },
     "ornith1.5Strix-game": {
       id: "ornith1.5Strix-game",
       providers: [
-        { name: "asr", endpoint: "/v1/audio/transcriptions", model: "granite-speech-4.1-2b" },
+        { name: "asr", endpoint: "/v1/audio/transcriptions", model: "qwen3-asr-1.7b" },
         { name: "embedding", endpoint: "/v1/embed", model: "ruri-v3-130m" },
         { name: "game-decision", endpoint: "/v1/systemone", model: "d1-3b-game" },
         { name: "llm", endpoint: "/v1/chat/completions", model: "ornith-1.5-strix-lean" },
         { name: "system-one", endpoint: "/v1/systemone", model: "ruri-v3-30m-speaking-attitude" },
         { name: "tts", endpoint: "/v1/audio/speech", model: "miyabi-tts" },
-        { name: "tts-english", endpoint: "/v1/audio/speech", model: "kitten-tts-nano-0.8-fp32" },
       ],
       services: [],
     },
@@ -706,8 +701,7 @@ test("E2E: explicit Ornith profile provide returns every live provider over a re
   const productionCatalog = loadAgentConnectionCatalogForRegistry(configDir, productionRegistry);
   const liveRuntimeIds = new Set([
     "ornith15-strix-conversation",
-    "granite-asr",
-    "kittentts-nano",
+    "qwen-asr",
     "ruri-system-one",
     "miyabi-tts",
     "ruri-v3-130m",
@@ -816,7 +810,6 @@ test("E2E: explicit Ornith profile provide returns every live provider over a re
         { name: "llm", ready: true },
         { name: "system-one", ready: true },
         { name: "tts", ready: true },
-        { name: "tts-english", ready: true },
       ],
     });
 
@@ -833,7 +826,6 @@ test("E2E: explicit Ornith profile provide returns every live provider over a re
       "llm",
       "system-one",
       "tts",
-      "tts-english",
     ]);
 
     const providerHealth = await fetch(claim.providers[0]!.health.url, {
@@ -5645,7 +5637,7 @@ test("LLM foreground fences ContextStill while independent audio leaves its back
     expect(control.getAllocation(resumed.connection.allocationId)).toMatchObject({ status: "released" });
     const again = await ready("contextStill");
     expect(again.connection.id).not.toBe(background.connection.id);
-    for (const runtime of ["ornith15-strix-conversation", "granite-asr", "miyabi-tts", "kittentts-nano"]) expect(log.stop).not.toContain(runtime);
+    for (const runtime of ["ornith15-strix-conversation", "qwen-asr", "miyabi-tts"]) expect(log.stop).not.toContain(runtime);
     expect(control.getAllocation(foreground.connection.allocationId)?.status).toBe("ready");
   } finally {
     foregroundReleases.forEach(release => release());
@@ -5657,7 +5649,7 @@ test("LLM foreground fences ContextStill while independent audio leaves its back
 test("claimed image preflight exposes exact contract and retention and never bypasses model or bearer scope", async () => {
   const dir=join(import.meta.dir,"../../../config/local-node");
   const production=loadStubRegistry(dir);const catalog=loadAgentConnectionCatalogForRegistry(dir,production);
-  const live = new Set(["ornith15-strix-conversation", "granite-asr", "kittentts-nano", "ruri-system-one", "miyabi-tts", "ruri-v3-130m"]);
+  const live = new Set(["ornith15-strix-conversation", "qwen-asr", "ruri-system-one", "miyabi-tts", "ruri-v3-130m"]);
   const probes=new Map(production.runtimes.map(runtime=>[runtime.id,probe(runtime.id,live.has(runtime.id))]));
   const log={ensure:[] as string[],stop:[] as string[]};const observer=new Observer(production,stubBackend(probes,log));await observer.tick();
   const control=new ControlPlane(production,stubBackend(probes,log),observer,{idleTtlMs:0});

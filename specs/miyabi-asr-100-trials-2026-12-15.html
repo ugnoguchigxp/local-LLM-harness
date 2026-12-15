@@ -1,0 +1,512 @@
+<article lang="ja">
+  <h1>日本語ASRを100例で追加学習したときの正答率と初文字の遅延</h1>
+  <p>
+    2026年12月15日。<a href="./miyabi-asr-latency-trials-2026-12-15.html#papers">前回の論文調査</a
+    >から4方式を選び、 同じ音声と3通りの学習順で比較した。<strong
+      >次回は通常CTCと20ミリ秒入力を基準にする。</strong
+    >
+    通常CTCで学習外の合成100本の全文一致が55本から62本に増えた。
+    20ミリ秒入力でMiyabiの最初のかなが出るまでの中央値が316.4ミリ秒から296.4ミリ秒になった。
+    実験はCPU上で行い、公開API、配備、常駐サービスを変更していない。
+  </p>
+  <section id="accuracy">
+    <h2>どの程度正しく聞き取れたか</h2>
+    <p>
+      初文字正答率は、最初に表示したかなが参照の先頭と一致した割合。全文一致率は最終かな列が1文字も違わなかった割合。
+      かな誤り率（CER）は置換・挿入・削除の最小回数の合計を参照文字数で割った値で、小さいほどよい。
+      例えば最初の「な」が合っても、「ななまい」を「ななまえ」と認識した場合は全文不一致、誤り1文字になる。
+    </p>
+    <table>
+      <caption>
+        公開重みから通常CTCで追加学習した結果。矢印の右はシード42、73、2026の平均
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">音声</th>
+          <th scope="col">初文字正答率</th>
+          <th scope="col">全文一致率</th>
+          <th scope="col">かな誤り率</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">学習100本、1,997文字</th>
+          <td>98.0 → 98.7%</td>
+          <td>57 → 72%</td>
+          <td>3.51 → 1.89%</td>
+        </tr>
+        <tr>
+          <th scope="row">学習外の合成100本、2,091文字</th>
+          <td>100 → 100%</td>
+          <td>55 → 62%</td>
+          <td>3.11 → 2.33%</td>
+        </tr>
+        <tr>
+          <th scope="row">Miyabi 32本、322文字</th>
+          <td>68.8 → 75.0%</td>
+          <td>18.8 → 18.8%</td>
+          <td>16.77 → 15.53%</td>
+        </tr>
+        <tr>
+          <th scope="row">日本語実声266本、17,229文字</th>
+          <td>62.4 → 66.7%</td>
+          <td>0.38 → 0%</td>
+          <td>23.14 → 22.72%</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      学習100本は3回とも72本、別の100本は3回とも62本が全文一致した。合成音声には同じ声や似た定型句が含まれる。
+      実声はFLEURSの朗読で平均約65文字。公開重みで全文一致した1本も、学習後は一致しなかった。
+      <strong
+        >実声での判定を重視すると、最初の文字が約3分の1で誤り、自然な書き起こしには改善の余地が大きい。</strong
+      >
+      正解かなは自動転写と機械変換で作成した。漢字交じりの表記、話者の意図や割り込みの成否を採点したものではない。
+    </p>
+    <p>
+      文ごとの対応を保ち、同じ文を読んだ録音をまとめて1万回復元抽出した。通常CTCの公開重みからのCER差の95%区間は、
+      学習外の合成100文で−1.23〜−0.40ポイント、実声135文で−0.64〜−0.20ポイント。
+      シードは固定した。前回から繰り返し参照した開発用データであり、未使用の最終試験での精度は未確認。
+    </p>
+  </section>
+  <section id="methods">
+    <h2>優先順に試した4方式と追加の比較</h2>
+    <p>
+      同一の100本からシードごとに教材を並べ替え、8本ずつ160更新した。
+      各シードで学習順のハッシュが一致することを確認した。以下の割合は各条件3回の平均。
+      初文字の改善は同じ録音で正しい先頭かなが出た時刻を比べた。
+      誤ったかなを先に返すだけでも見かけ上は速くなるため、正答率の低い条件を除いた。
+    </p>
+    <table>
+      <caption>
+        4方式の主な比較。単位は%。末尾を切る上限と、末尾に残す無音の長さは別の操作
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">学習100本の全文一致</th>
+          <th scope="col">別の100本の全文一致</th>
+          <th scope="col">実声の初文字正答率</th>
+          <th scope="col">実声CER</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">通常CTC</th>
+          <td>72.0</td>
+          <td>62.0</td>
+          <td>66.7</td>
+          <td>22.72</td>
+        </tr>
+        <tr>
+          <th scope="row">Delayed-KD 0 ms</th>
+          <td>70.3</td>
+          <td>60.7</td>
+          <td>65.7</td>
+          <td>22.81</td>
+        </tr>
+        <tr>
+          <th scope="row">Delayed-KD 40 ms</th>
+          <td>70.0</td>
+          <td>61.3</td>
+          <td>66.3</td>
+          <td>22.78</td>
+        </tr>
+        <tr>
+          <th scope="row">Delayed-KD 80 ms</th>
+          <td>70.0</td>
+          <td>61.7</td>
+          <td>66.4</td>
+          <td>22.74</td>
+        </tr>
+        <tr>
+          <th scope="row">追加の無音を除去、切り込みなし</th>
+          <td>68.7</td>
+          <td>63.0</td>
+          <td>65.9</td>
+          <td>23.06</td>
+        </tr>
+        <tr>
+          <th scope="row">TrimTail 最大300 ms</th>
+          <td>65.3</td>
+          <td>62.3</td>
+          <td>61.0</td>
+          <td>23.29</td>
+        </tr>
+        <tr>
+          <th scope="row">TrimTail 最大500 ms</th>
+          <td>60.3</td>
+          <td>61.0</td>
+          <td>59.0</td>
+          <td>23.34</td>
+        </tr>
+        <tr>
+          <th scope="row">末尾の無音80 ms</th>
+          <td>72.0</td>
+          <td>63.0</td>
+          <td>65.7</td>
+          <td>22.90</td>
+        </tr>
+        <tr>
+          <th scope="row">末尾の無音160 ms</th>
+          <td>71.0</td>
+          <td>65.7</td>
+          <td>66.7</td>
+          <td>22.79</td>
+        </tr>
+        <tr>
+          <th scope="row">末尾の無音240 ms</th>
+          <td>72.0</td>
+          <td>62.0</td>
+          <td>66.7</td>
+          <td>22.71</td>
+        </tr>
+        <tr>
+          <th scope="row">末尾2層を省略、しきい値0.999</th>
+          <td>26.0</td>
+          <td>31.7</td>
+          <td>16.7</td>
+          <td>24.74</td>
+        </tr>
+        <tr>
+          <th scope="row">小型RNN-T、係数0</th>
+          <td>38.0</td>
+          <td>29.0</td>
+          <td>53.5</td>
+          <td>40.03</td>
+        </tr>
+        <tr>
+          <th scope="row">FastEmit 0.004</th>
+          <td>38.0</td>
+          <td>28.7</td>
+          <td>53.8</td>
+          <td>40.02</td>
+        </tr>
+        <tr>
+          <th scope="row">FastEmit 0.010</th>
+          <td>37.7</td>
+          <td>28.7</td>
+          <td>53.8</td>
+          <td>40.00</td>
+        </tr>
+      </tbody>
+    </table>
+    <ol>
+      <li>
+        <strong>Delayed-KD。</strong>Liら（arXiv
+        2505.22069、式1〜3）を参考に、末尾2層の注意だけ全文を参照できる教師を
+        同じ100本で240更新した。区切りを入れる前の教師の全文一致は学習86本、別の100本で77本。
+        教師を固定し、各時刻で生徒の分布と教師の分布のKLダイバージェンスが最小になる遅れを選んだ。
+        生徒の損失は通常CTCと蒸留項の和。原論文の注意デコーダーは使わない。
+        許容幅を広げても通常CTCから正しい初文字は早まらなかった。
+        別案で教師の40、80ミリ秒先を直接予測させると、実声CERは25.23%、30.65%に悪化した。
+      </li>
+      <li>
+        <strong>TrimTail。</strong>Songら（arXiv 2211.00522、手順1）を参考に、
+        人工的な末尾の無音を除き、10ミリ秒刻みの一様乱数で末尾を短くした。
+        因果モデルなので共通部分を再計算せず、CTCが使えるフレーム数を短縮した。
+        実声で両条件とも最後のかなが合った場合、無音の除去だけで通常CTCより平均22.6ミリ秒早まった。
+        さらに300、500ミリ秒を上限に切ると、除去だけの場合より平均15.4、15.8ミリ秒遅くなった。
+        これは語尾を出す時刻で、発話全体の確定時間は含めない。
+      </li>
+      <li>
+        <strong>CTC Blank Triggered Dynamic Layer-Skipping。</strong>Houら（arXiv
+        2401.02046、式5〜7）を参考に、 通常CTCを固定し、10層目に中間出力を追加して400更新した。
+        連続3フレームでblank確率がしきい値を超えたら末尾2層を省き、それらの層は残った時刻だけで履歴を更新する。
+        しきい値0.95、0.99、0.999で全区間の46.1%、44.6%、42.9%のフレームが該当した。
+        0.999のとき、Miyabi
+        32本を待機なしで処理した合計は6.90秒から6.51秒に減ったが、実声の先頭かなが崩れた。
+        省略時に強制的にblankを出す案でも実声の初文字正答率は9.6%にとどまった。
+      </li>
+      <li>
+        <strong>FastEmit。</strong>Yuら（arXiv 2010.11148、式11〜12）に従い、
+        RNN-Tで非blankの遷移の勾配だけを1＋係数倍した。
+        既存のCTC音響出力に34,554個のパラメーターを持つGRU予測器の出力を足す簡易構成。
+        直前と同じ文字へのバイアスを−12に初期化し、1時刻での出力を3文字までに制限した。
+        同じRNN-T内で比較すると正しい初文字の平均短縮は0ミリ秒。
+        100本で新たに作った予測器の精度が低く、十分に学習したRNN-Tへの効果は判断できない。
+      </li>
+    </ol>
+    <p>
+      <strong>追加で残す候補は無音160ミリ秒。</strong
+      >別の100本の全文一致は66、66、65本で、最後のかなの正答率は94%から98%に伸びた。
+      一方、実声CERは通常CTCより約0.07ポイント高い。240ミリ秒の実声CERの差は約0.01ポイントにとどまる。
+      反復中に選んだ条件なので独立した会話音声で確かめるまで通常CTCを優先する。
+    </p>
+  </section>
+  <section id="input">
+    <h2>40ミリ秒の音量判定を保ち、20ミリ秒ごとに音を渡す</h2>
+    <p>
+      前回は畳み込みに必要な特徴がそろい次第計算した。今回は入力を前後半に分けた。
+      最初の20ミリ秒を受け取った時点で、12.5ミリ秒先まで必要な周波数分析を始められる。
+      後半が届いたら40ミリ秒分で区切りを判定し、認識器には後半だけを追加する。
+      モデルの出力間隔は40ミリ秒のまま。音声がないときの判定や8秒上限での聞き直しは変えない。
+    </p>
+    <table>
+      <caption>
+        シード42の通常CTC。Miyabi 32本で発話開始から最初の空でない途中結果が返るまでを実時間で測定
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">入力</th>
+          <th scope="col">中央値</th>
+          <th scope="col">95パーセンタイル</th>
+          <th scope="col">50ミリ秒以内</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">40ミリ秒ずつ</th>
+          <td>316.4 ms</td>
+          <td>477.6 ms</td>
+          <td>0/32</td>
+        </tr>
+        <tr>
+          <th scope="row">20ミリ秒ずつ</th>
+          <td>296.4 ms</td>
+          <td>457.2 ms</td>
+          <td>0/32</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      同じCPUコアで3本ずつウォームアップし、先に流す方式を録音ごとに入れ替えた。録音ごとの短縮幅の中央値は20.1ミリ秒。
+      32本の初文字正解は24本、全文一致は6本で、どちらの方式でも同じだった。
+      別の実時間測定で40ミリ秒入力を固定すると、公開重み、通常CTC、無音160ミリ秒版の中央値は順に317.2、317.8、316.8ミリ秒。
+      短縮は入力の渡し方による。マイク、通信、LLM・TTSとの同時実行や途中結果の使いやすさは未検証。
+    </p>
+    <p>
+      さらに498本を待機なしで両方式に通した。<strong
+        >最初のかなと最終かな列はそれぞれ498本すべてで一致。</strong
+      >
+      必要な入力音声は学習100本、学習外の合成100本、Miyabi 32本、実声265本で20ミリ秒短くなった。
+      残る実声1本は同じで、遅くなった例はなかった。この比較では途中の全文の推移は照合していない。
+      実声は冒頭の環境音で発話開始を誤検出しやすいため、同じ録音の差で評価した。
+    </p>
+  </section>
+  <section id="quantization">
+    <h2>同じ重みをINT8に量子化すると初文字が早まるか</h2>
+    <p>
+      <strong>今回のCPUで初文字の短縮を優先するならFP32を維持する。</strong>
+      100本で追加学習した通常CTCのシード42を固定し、Miyabiの32本を20ミリ秒間隔で入力した。
+      どの条件でも初文字に必要な音の長さは全32本で変わらず、中央値は290ミリ秒だった。
+      初文字を返す呼び出しの処理は約6〜7ミリ秒。この部分を短くしても音声の到着を待つ時間は残る。
+    </p>
+    <table>
+      <caption>
+        Ryzen AI MAX+
+        395の1コアで実測。初文字は中央値／95パーセンタイル、推論は初文字を返した1回の中央値
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">保存サイズ</th>
+          <th scope="col">初文字まで</th>
+          <th scope="col">推論</th>
+          <th scope="col">待機なしで32本を処理</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">FP32</th>
+          <td>36.67 MB</td>
+          <td>296.60／457.50 ms</td>
+          <td>6.48 ms</td>
+          <td>6.95秒</td>
+        </tr>
+        <tr>
+          <th scope="row">全74線形層をINT8</th>
+          <td>13.02 MB</td>
+          <td>296.85／457.93 ms</td>
+          <td>6.87 ms</td>
+          <td>6.81秒</td>
+        </tr>
+        <tr>
+          <th scope="row">FFNの48線形層をINT8</th>
+          <td>18.86 MB</td>
+          <td>297.09／458.04 ms</td>
+          <td>6.97 ms</td>
+          <td>7.12秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      同じ録音での初文字までの時間差の中央値は全線形層で+0.29ミリ秒、FFNだけで+0.43ミリ秒。
+      同一コアで3本ずつ準備運転してから、録音ごとに測定順を交替した。待機なしの列は同じ逐次処理で音声の供給を待たず、
+      最終かな列まで処理した合計時間を3回測った中央値。全線形層をINT8にすると合計時間の中央値は約2%減った。
+      3回のうち初回は並行して精度を評価しており、FP32が8.31秒、全線形層のINT8が8.35秒で速さが逆転した。
+      この程度の差を安定した高速化とは判断しない。大きな一括入力の性能は測っていない。
+    </p>
+    <table>
+      <caption>
+        同じ498本で読みを照合。上の3シード平均とは別に、ここではシード42のみに固定
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">対象</th>
+          <th scope="col">学習100本の全文一致</th>
+          <th scope="col">学習外100本の全文一致</th>
+          <th scope="col">Miyabi 32本のCER</th>
+          <th scope="col">実声266本の初文字正解</th>
+          <th scope="col">実声のCER</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">FP32</th>
+          <td>72本</td>
+          <td>62本</td>
+          <td>15.53%</td>
+          <td>177本</td>
+          <td>22.72%</td>
+        </tr>
+        <tr>
+          <th scope="row">全線形層をINT8</th>
+          <td>73本</td>
+          <td>62本</td>
+          <td>16.15%</td>
+          <td>183本</td>
+          <td>22.62%</td>
+        </tr>
+        <tr>
+          <th scope="row">FFNだけINT8</th>
+          <td>72本</td>
+          <td>63本</td>
+          <td>15.53%</td>
+          <td>180本</td>
+          <td>22.60%</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      全線形層の量子化で保存サイズが約64.5%小さくなった。実声のCERの差は約0.1ポイントで、
+      実声266本のうち最終かな列がFP32と異なったのは全線形層で132本、FFNだけで125本あった。
+      Miyabiでは悪化した条件もある。読みは自動生成のため、精度が上がったとは判断しない。
+      この測定はPyTorch
+      2.11.0のCPU向け動的INT8に限定した。別の推論エンジン、静的量子化、GPU、NPUは対象外。
+    </p>
+    <details>
+      <summary>量子化の条件と再現方法</summary>
+      <p>
+        <code>torch.ao.quantization.quantize_dynamic</code>でx86バックエンドを使った。
+        線形層だけを対象に、全体で7,899,936個、FFNだけで5,947,392個の重みをINT8に変換。
+        畳み込みと正規化はFP32。サイズは各モデルの<code>state_dict</code>を同じ形式で直列化したバイト数を100万で割った。
+        実行時のメモリや変換にかかる時間は未測定。このAPIは使用した版で非推奨の警告が出るため、検証コードに限定した。
+        記録先は<code>/srv/ai/experiments/miyabi-asr/int8-20261215-ZfXWsaXO</code>。
+      </p>
+      <p>
+        以下はリポジトリのルートから実行する例。精度比較のFP32は前回保存した20ミリ秒入力の出力を再利用し、
+        INT8の両条件は全録音を再生した。実測では全件の再生を12分割し、別コアで時間計測を実施した。
+      </p>
+      <pre><code>set -eu
+b="$PWD/benchmarks/asr/streaming-ctc"
+py=/srv/ai/experiments/miyabi-revised-20261213/venv/bin/python
+root=/srv/ai/experiments/miyabi-asr/round100-20261215-kTxtNXNV
+out="$(mktemp -d /srv/ai/experiments/miyabi-asr/int8-XXXXXXXX)"
+export PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+"$py" "$b/quant_trial.py" "$root" "$out/part-0.jsonl" --panel --variants linear ffn
+taskset -c 15 "$py" "$b/quant_trial.py" "$root" "$out/paced.jsonl" &gt; "$out/model-sizes.json"
+taskset -c 15 "$py" "$b/quant_trial.py" "$root" "$out/fast.jsonl" --fast --repeat 3
+"$py" "$b/quant_trial.py" "$root" "$out" --report &gt; "$out/summary.json"</code></pre>
+    </details>
+  </section>
+  <section id="reproduce">
+    <h2>反復条件と検証記録</h2>
+    <ul>
+      <li>
+        <a href="./miyabi-asr-latency-trials-2026-12-15.html#reproduce"
+          >前回と同じモデル、教材、CPU環境</a
+        >を使用。 焼きマスクの <code>kikimimi-hiragana-9m-v2</code> とGoogleのFLEURSはCC BY
+        4.0。
+        保存済みの524本から、原文のハッシュ、音声IDの順に並べ、同じ原文や同じ参照かなを除いた。
+        最初の100本（302.1秒）を学習用、次の100本（318.5秒）を今回の学習外とした。
+        前回の追加学習版は引き継がず、公開重みから開始した。
+      </li>
+      <li>
+        全条件で教師を含め今回の学習用100本だけを使用した。
+        学習外の100本とMiyabiの参照は保存済みの自動転写。実声は日本語開発セット全266本を使用し、参照は元の文をpyopenjtalkで変換した。
+        人手確認済みの正解ではなく、読みの変換違いも誤りに含む。
+      </li>
+      <li>
+        通常CTCはPyTorchの標準損失を使用。前回と同じく末尾2層と出力層を更新し、人工的な無音を前に320ミリ秒、後ろに640ミリ秒追加した。
+        通常学習では前回と共通の、最後の40ミリ秒を保留した特徴を使う。
+        末尾の長さを指定した条件では元の音声の長さから有効な特徴数を決め直す。
+        実行時の音声は全条件で同じ長さとする。
+      </li>
+      <li>
+        採点を速めるため、配布版の区切り規則で切った2,091区間の凍結層の出力を保存し、各候補で後段だけを再計算した。
+        通常CTCのシード42で、40ミリ秒ごとの逐次処理と初文字、初文字に必要な音の長さ、最終列が全498本で一致した。
+        RNN-Tは同じ区間で予測器の状態を初期化し、引き継いだ音の出力を除いた。
+      </li>
+      <li>
+        実験先は<code>/srv/ai/experiments/miyabi-asr/round100-20261215-kTxtNXNV</code>。
+        <code>summary.json</code
+        >に公開重みと21条件の集計を、<code>kana100.csv</code>に
+        シード42の学習100本と学習外100本の参照、予測、初文字と全文の一致、誤り数を保存した。
+        モデル、音声、特徴量、学習ログはリポジトリ外に置いた。
+      </li>
+    </ul>
+    <details>
+      <summary>新しい実験先で再実行する手順</summary>
+      <p>
+        リポジトリのルートから実行する。前回と同じ保存済み教材、Python環境、torchaudio
+        2.11.0を使用する。
+        以下は順次実行の例。初回の全件再生は<code>--shards 8</code>と<code>--shard 0</code>から<code>--shard 7</code>までの8分割で行った。
+      </p>
+      <pre><code>set -eu
+b="$PWD/benchmarks/asr/streaming-ctc"
+py=/srv/ai/experiments/miyabi-revised-20261213/venv/bin/python
+data=/srv/ai/experiments/miyabi-asr/dpctc-20261214-jSLptYVq
+export ASR_TRIAL_DIR="$(mktemp -d /srv/ai/experiments/miyabi-asr/round100-XXXXXXXX)"
+export PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+cd "$ASR_TRIAL_DIR"
+for part in upstream real.json synthetic.json synthetic.safetensors dev.tsv dev.tar.gz; do
+  ln -s "$data/$part" .
+done
+"$py" -m unittest discover -v -s "$b"
+"$py" "$b/panel_eval.py" . base --cache
+"$py" "$b/round100.py" . teacher --teacher --steps 240
+for s in 42 73 2026; do
+  "$py" "$b/round100.py" . "ctc-$s" --seed "$s"
+  for n in 0 40 80; do
+    "$py" "$b/round100.py" . "kd$n-$s" --seed "$s" --kd-ms "$n"
+  done
+  for n in 0 300 500; do
+    "$py" "$b/round100.py" . "trim$n-$s" --seed "$s" --trim-ms "$n"
+  done
+  for n in 80 160 240; do
+    "$py" "$b/round100.py" . "keep$n-$s" --seed "$s" --keep-ms "$n"
+  done
+  for n in 40 80; do
+    "$py" "$b/round100.py" . "ahead$n-$s" --seed "$s" --advance-ms "$n"
+  done
+  "$py" "$b/panel_eval.py" . "ctc-$s" kd*-"$s" trim*-"$s" keep*-"$s" ahead*-"$s"
+  "$py" "$b/skip_trial.py" . "$s"
+  for n in 0 0.004 0.01; do
+    "$py" "$b/transducer.py" . "rnnt$n-$s" --seed "$s" --coefficient "$n"
+  done
+done
+taskset -c 14 "$py" "$b/live100.py" . gate-live.jsonl ctc-42 skip0.999-42
+taskset -c 15 "$py" "$b/live100.py" . paced.jsonl base ctc-42 keep160-42 --paced
+taskset -c 15 "$py" "$b/phase20.py" . pair.jsonl --paired
+"$py" "$b/phase20.py" . preview-0.jsonl
+"$py" "$b/phase20.py" . control-0.jsonl --control
+"$py" "$b/summarize100.py" .</code></pre>
+    </details>
+  </section>
+  <section id="next">
+    <h2>次の検証で優先すること</h2>
+    <p>
+      続く<a href="./miyabi-asr-accuracy-2026-12-15.html">FP32での文字起こし精度の検証</a>では、
+      実声の追加学習、先のかなを予測する補助学習と、漢字・数字を含む最終文の採点を行った。
+    </p>
+    <p>
+      実声では初文字の誤りが残る。次は話者と文を分け、短い返事、否定、訂正、無発話について、
+      人が付けた発話開始と重要語の終わりを基準に、正しい文字が安定した時刻を測る。
+      特に「うん」と「ううん」を取り違えた場合に、仮の結果を受け取ったLLMが発話を止めてしまう頻度を記録する。
+      <a href="./miyabi-asr-training-plan-2026-12-14.html#acceptance"
+        >実声と合成を組み合わせる本試験</a
+      >までは今回の候補を配備しない。
+    </p>
+  </section>
+</article>

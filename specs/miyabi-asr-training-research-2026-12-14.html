@@ -1,0 +1,416 @@
+<article lang="ja">
+  <h1>みやびの発話中にも聞き取れる日本語ASRの学習に必要なもの</h1>
+  <p>
+    2026年12月14日調査。<a href="./miyabi-full-duplex-dialogue-2026-12-14.html#overlap"
+      >外部LLMと全二重で会話する案</a
+    >を想定した。 最初は実機のマイクで「うん」「うん、でも違う」「待って」を録り分け、
+    学習前のモデルがどこで聞き落とすかを測る。その後、実声の書き起こしに不足する例を合成で足す。
+    約913万パラメーターの日本語モデルなら、手元で計算を確認できたCTCを使い、
+    みやびで試した数字や座標の読みも学習課題にできる。
+  </p>
+  <p>
+    調査範囲は公開資料と配布ファイル一覧、既存音声の長さとハッシュ、乱数を用いた損失と勾配の検査。
+    新たな録音、外部の音声や重みの取得、モデルの学習・推論、配備変更は行っていない。
+    以下の収録量や実験順は初回の提案であり、必要量の下限や達成済みの性能を示すものではない。
+  </p>
+
+  <section id="models">
+    <h2>何を学習させるか</h2>
+    <p>
+      CTCは各時刻の文字候補と無出力を表すblankから、正解の文字列に対応する並びをまとめて学習する。
+      RNN-Tは音の特徴と、そこまでに出した文字の両方を使う。
+      通常はどちらも発話区間と全文のペアで始められる。各文字の開始時刻は不要。
+      逐次認識には、未来の音をどこまで参照するかを制限し、チャンク間の状態を引き継ぐ実装も要る。
+    </p>
+    <table>
+      <caption>
+        日本語の公開重みと初回実験での役割
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">候補</th>
+          <th scope="col">使い道</th>
+          <th scope="col">事前に確かめること</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row"><code>Yakimask/kikimimi-hiragana-9m-v2</code></th>
+          <td>
+            最初の追加学習候補。約9.13M、因果的なConformer 12層とCTC。 16
+            kHz音声から80次元の対数メル特徴を取り、40ミリ秒ごとに発音かな85種とblankを予測する。
+            公開例は160ミリ秒ずつ音を足し、途中と確定の文字列を返す。
+          </td>
+          <td>
+            作者は数字・英字を含む字幕を除外した。出力はひらがなと長音のみ。
+            数字・英字を除いたFLEURS日本語100文でも作者スコアから換算した読みの文字誤り率は24.8%。
+            学習用ループは別途必要。標準の区切り判定は最短1秒、無音0.3秒なので短い割り込みの測定は途中結果も使う。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row"><code>moonshine-ai/moonshine-streaming-tiny-ja</code></th>
+          <td>
+            漢字交じりで外部LLMに渡したい場合の小型比較候補。約27M、日本語語彙12,288、16 kHz。
+            学習に戻せるsafetensorsがある。
+          </td>
+          <td>
+            短文や雑音下の繰り返しが作者の報告にある。上限長とattention maskを指定し、
+            同じ録音の一括推論と途中認識を分けて測る。配布時点の学習途中の重み。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row"><code>dena-ai/nemotron-3.5-asr-streaming-0.6b-ja-dialogue</code></th>
+          <td>
+            約0.6B。日本語の短い発話に合わせたFastConformerとRNN-Tを精度の比較に使う。
+            NeMoのキャッシュを使う経路で日本語を指定し、80、320、560ミリ秒の各設定を比較できる。
+          </td>
+          <td>
+            設定値から実際の応答遅延は分からない。学習には元の語彙とモデル設定を含む
+            <code>.nemo</code>を使う。ROCmでNeMoの学習が通るかは未確認。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>ゼロから学習する場合の規模</h3>
+    <p>
+      kikimimiの初版はYODASの日本語字幕付き音声約304時間で初期重みから学習し、
+      v2では約600時間に拡大して初版から継続した。雑音・音楽だけで正解が空の教材も入れた。
+      漢字交じりの例ではYangの123Mモデルが約3.5万時間のReazonSpeechからデータを選別し、
+      さらに最大約507時間の複数分野で追加学習した。論文の全工程はRTX 6000 Ada 48
+      GBを4枚使って約200時間。 対象の話者、出力語彙、雑音条件で費用は変わる。2声に限定した
+      <a href="./miyabi-small-tts-research-2026-12-14.html#corpus">小型TTSの合成教材</a>から
+      不特定話者のASRの学習時間を見積もる根拠はない。
+    </p>
+  </section>
+
+  <section id="audio">
+    <h2>手元の音声で試せること</h2>
+    <p>
+      みやびの学習用一覧を読み、各WAVのヘッダーとSHA-256を確認した。
+      2組の学習分を合わせて重複を除くと577本、1,665.15秒（27分45秒）。
+      検証分は分けたままにする。4一覧をまたぐ同一ハッシュはなかった。
+    </p>
+    <table>
+      <caption>
+        2026年12月14日の学習用WAVの実測。長さは無音を含み、同じファイルは1回だけ数えた
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">教材</th>
+          <th scope="col">内訳</th>
+          <th scope="col">ASR用に見直す点</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">
+            <a href="./miyabi-chunkwise-trial-2026-12-13.html#training">MeanFlow用の一般文</a>
+          </th>
+          <td>
+            524本、281文、1,617.04秒。24 kHzが505本、48 kHzが19本。1秒未満は0本。検証用は別に90本。
+          </td>
+          <td>
+            全件が一覧上は人手確認待ち。464本はトリミング前の音声に対する転写。
+            語頭・語尾の欠けや読み間違いを切り出し後の音で確認してから採用する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">短文の追加学習用</th>
+          <td>
+            55行、29表記、実音声53本、48.11秒。24 kHz。1秒未満は33本。検証用は別に15行、13本。
+          </td>
+          <td>
+            「d2の石を」と「ディーにの石を」が同一音声の例が2組ある。
+            ASRでは正解の読みを一本化し、元表記を別に保存する。「7枚」「七枚」「ななまい」も同じ方針。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      合成した「7枚」を正解付きの利用者役として使う場合と、同じ語をみやびがスピーカーから再生した場合で
+      目標が変わる。前者は「ななまい」、後者で利用者が無言なら出力は空。
+      音声の役割を記録し、再生の回り込みは実機のエコー除去を通した状態で評価する。
+    </p>
+    <details>
+      <summary>集計対象の一覧と再確認方法</summary>
+      <p>
+        <code>/srv/ai/experiments/miyabi-meanflow-20261213/train-manifest.jsonl</code>
+        のSHA-256は<code>dd92ae24003e00287ff89a60321358a485599b48a1d2cbe4870ab047e577b017</code>。
+        <code>/srv/ai/experiments/miyabi-phrase-20261214-xROtBBx0/train-pairs.jsonl</code>
+        は<code>e0fe00cb3af82afbf5ddd6b65cfb6d11347dbd736a0f22f18852a443f244a131</code>。
+        同じ場所の各valid一覧も照合した。各行の<code>audio</code>の内容を
+        <code>audio_sha256</code
+        >または<code>audio_hash</code>と照合し、
+        一意なWAVごとにサンプル数をサンプルレートで割って合計した。
+      </p>
+    </details>
+  </section>
+
+  <section id="corpus">
+    <h2>追加で用意する実声と合成音声</h2>
+    <ol>
+      <li>
+        <strong>評価用の実声を30〜60分確保する。</strong>
+        収録と利用に同意のある話者で、静かな部屋、生活音、ヘッドホン、スピーカー再生中を分ける。
+        相づち、明示的な停止、言い直し、数字・座標、通常文、再生だけ、生活音だけを含める。
+        開発用と最終試験用を別の収録にし、最終試験の誤りから学習語を選ばない。
+      </li>
+      <li>
+        <strong>追加学習用の実会話をまず2〜5時間集める。</strong>
+        特定の一人に合わせる場合は収録日や機器を分ける。一般化を測る場合は話者も分ける。
+        話す速さ、距離、声量、迷い、語尾が小さくなる発話を含める。
+        人手で正解を付け、別ASRの仮転写は聞き直しの下書きに限る。
+      </li>
+      <li>
+        <strong>一般文を保つために公開実声を混ぜる。</strong>
+        最初はFLEURS日本語のtrainを候補とする。発話単位の公開TSVにあるサンプル数を16,000で割り、
+        trainは2,292本で7.42時間、devは266本で0.94時間、testは650本で2.36時間と集計した。
+        devとtestは学習から外す。既存モデルが公開データを見た可能性を考慮し、実機の最終試験を優先する。
+      </li>
+      <li>
+        <strong>開発用の実声で見つけた弱点を合成で補う。</strong>
+        IrodoriやQwenで「うん」「ううん」「うん、でも」「いや」「待って」を単独・文頭・間を置いた続きで作る。
+        「7枚／8枚」「d2／b2」は周囲の文、話者、抑揚も変える。
+        元の発話、同じ台本から作った別声、速度変更版、雑音混合版には同じ分割を引き継ぐ。
+        合成元の利用条件と音声の出所を記録し、読み違いは修正または除外する。
+      </li>
+    </ol>
+    <p>
+      短い共通語は同じ単語を別の人が話す試験と、語句自体を学習から外す試験を分ける。
+      同じ録音から切り出した断片は会話単位でまとめる。 数を増やす場合はCommon
+      Voiceの日本語、自然会話が必要なら国立国語研究所の
+      日本語日常会話コーパス（CEJC、有償版約200時間）が候補になる。
+      放送字幕由来のReazonSpeechはsmallが約100時間、全量が約3.5万時間。
+      字幕が省いた相づちを「無音」として覚えないよう、音と字幕を点検する。
+      入手時に各配布元の条件を確認し、使用した版と許諾の範囲を記録する。
+    </p>
+    <aside>
+      <h3>合成でどこまで補えたか</h3>
+      <p>
+        DeNAはNemotron 3.5にCommon Voice v27、FLEURSとIrodori v4.1 Smallの合成を合わせ、
+        約10万発話、計約173時間で追加学習した。合成は相づちなど約25時間と数字など約12時間。
+        560ミリ秒設定で、学習とは別のTTSによる相づちなど768件の読みの文字誤り率が54.8%から17.3%に下がった。
+        これは複数の工夫を含む追加学習全体の結果。合成だけの効果、実マイクでの性能、割り込み検出率はこの値から求められない。
+      </p>
+      <p>
+        発話が終わるまで出力を待つ傾向には、末尾に2〜3秒の無音を足し、最後の語から0.5秒後で
+        損失の計算を打ち切る方法を使った。この方法を試すときは最後の語の実際の終了時刻が必要になる。
+        単にファイル末尾の時刻を使うと、もともとあった無音まで含めてしまう。
+      </p>
+    </aside>
+  </section>
+
+  <section id="labels">
+    <h2>1件の正解と会話の記録</h2>
+    <p>
+      原音を残し、学習時に候補の入力仕様に合わせて16 kHz、モノラルへ変換する。
+      NeMo形式では1行に音声パス、秒数、正解文を置く。下はかなCTC用に同じ3項目を使う架空の例。
+      別の管理表に収録ID、話者、音源、元表記、分割、確認状態、ハッシュ、使用条件を残す。
+    </p>
+    <pre><code>{"audio_filepath":"/data/asr/utt-0001.wav","duration":0.84,"text":"ちょっとまって"}</code></pre>
+    <table>
+      <caption>
+        利用者の発話だけを書き起こす場合の正解例
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">マイクに入る音</th>
+          <th scope="col">保存する利用者の逐語転写</th>
+          <th scope="col">別に記録する情報</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">発話途中の訂正</th>
+          <td>「えっと、火曜、じゃなくて水曜」をそのまま残す。</td>
+          <td>最終的な希望が水曜日であることはLLMの理解を測るときに使う。</td>
+        </tr>
+        <tr>
+          <th scope="row">みやびが話している途中の「うん」</th>
+          <td>「うん」</td>
+          <td>重なった範囲と、その後もみやびが話してよいかを記録する。</td>
+        </tr>
+        <tr>
+          <th scope="row">同じ出だしで利用者が話を引き取る</th>
+          <td>「うん、でも違う」</td>
+          <td>訂正が聞こえ始めた時刻と、端末が実際に音を止めた時刻を分ける。</td>
+        </tr>
+        <tr>
+          <th scope="row">再生音だけ、または環境音だけ</th>
+          <td>空文字列。利用者の声が重なればその声だけ採録する。</td>
+          <td>空の教師を読み飛ばす学習器もあるため、読み込み件数を確認する。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      かなCTCでは逐語転写を発音に変換し、助詞「を」は「お」、長音は「ー」に統一する。
+      辞書にない英数字や固有名詞は録音を聞いて読みを付ける。
+      「でぃーにのいしお」から「d2の石を」に戻す処理は、かなの認識とは別に評価する。
+      漢字交じりのモデルでは元モデルの語彙と表記規則を引き継ぐ。
+    </p>
+    <p>
+      同時発話では、マイク原音、実際に端末から再生したPCM、エコー除去後のマイク音を
+      同じ時刻軸で対応させる。再生遅延とずれ、利用者の発話開始・終了、重なりも残す。
+      初回のASR入力はエコー除去後のマイク音。再生参照はエコー除去と原因の切り分けに使う。
+      二者の音声と発話の継続・交代の記録は、後で<a
+        href="./miyabi-full-duplex-dialogue-2026-12-14.html#streams"
+        >相づちや停止の判断</a
+      >を学習する際にも使える。
+    </p>
+  </section>
+
+  <section id="rocm">
+    <h2>Strix Haloで確認した範囲</h2>
+    <p>
+      Ryzen AI MAX+ 395、Radeon 8060S（gfx1151）、システムメモリ約121 GiB。
+      <code>/srv/ai/experiments/miyabi-revised-20261213/venv</code>から Python
+      3.13.15、torchとtorchaudioの<code>2.11.0+rocm7.13.0</code>を使用した。
+      音声モデルを読み込まず、同じ乱数入力で損失と入力勾配を比較した。
+    </p>
+    <table>
+      <caption>
+        FP32、乱数シード42。CPUとの差は絶対許容誤差0.00001、相対許容誤差0.0001で照合
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">演算</th>
+          <th scope="col">実測</th>
+          <th scope="col">実験への影響</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row"><code>torch.nn.functional.ctc_loss</code></th>
+          <td>
+            GPUの順伝播・逆伝播とも成功。CPUとの勾配差の最大値は約1.41×10<sup>−6</sup>。
+            片方の正解を空にした場合も有限で、最大差は約3.76×10<sup>−6</sup>。
+          </td>
+          <td>短い発話と無発話を含む試験から開始できる。モデル全体の速度とメモリは未計測。</td>
+        </tr>
+        <tr>
+          <th scope="row"><code>torchaudio.functional.rnnt_loss</code></th>
+          <td>
+            このビルドの<code>torchaudio::rnnt_loss_forward</code>はCPU用のみ登録。
+            ROCm上の直接呼び出しは<code>NotImplementedError</code>。
+            GPU上の入力をCPUへ移して損失を求めると、GPUまで勾配が戻りCPUの結果と一致した。
+          </td>
+          <td>
+            転送量が増えるのでCPU経由は検算用。NeMoの既定のRNN-T損失は別実装でNumbaのCUDA経路を使う。
+            NeMoの動作は別途検証する必要がある。今回の失敗からRNN-Tの推論可否は判断できない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <details>
+      <summary>演算テストの再現条件</summary>
+      <p>
+        各試験で<code>torch.manual_seed(42)</code>を呼び、CPUの<code>torch.randn</code>から
+        CTCは形状<code>[50,2,16]</code>、RNN-Tは<code>[2,50,6,16]</code>の独立した入力を作る。
+        音響長は<code>[50,35]</code>、正解は<code>[[1,2,2,3,4],[5,6,7,3,0]]</code>、
+        正解長は<code>[5,4]</code>、blankは0、集約はmean。CTCは最後の軸でlog_softmaxを取り、
+        空の正解では2行目を0で埋めて正解長を<code>[5,0]</code>に変更。
+        RNN-Tの正解と長さはint32とした。PyTorchのROCm用デバイス指定は<code>cuda</code>。
+      </p>
+    </details>
+    <p>
+      ASR専用の環境をリポジトリ外に作る。既存のTTS用環境は他環境のパッケージも参照している。
+      初回のCTCにはPyTorch、音声の読み込みと再標本化、NumPy、safetensors、
+      辞書で発音形を取るfugashiとunidic-lite、文字誤り率を測る処理を用意する。
+      確認した環境にはfugashi、unidic-lite、NeMoがない。新規インストールは行っていない。
+    </p>
+    <p>
+      16 kHz、モノラル、16 bit PCMで1時間あたり約115 MB。600時間なら約69 GB、3.5万時間なら約4 TB。
+      調査時の<code>/srv/ai/experiments</code>側の空きは約151 GiB。
+      原本、変換後の音声、キャッシュ、チェックポイントを含めて予算を決め、小さな分割から始める。
+      重みや音声、学習出力はソースに加えない。
+    </p>
+  </section>
+
+  <section id="trial">
+    <h2>追加学習の進め方と判定</h2>
+    <ol>
+      <li>
+        学習前の各候補を同じ開発用実声で測る。かなで「うん」と「ううん」を区別できるか、
+        数字・座標を漢字交じりに復元できるか、再生中の「待って」を落とさないかを個別に見る。
+      </li>
+      <li>
+        kikimimi
+        v2の語彙と特徴抽出を固定し、<code>HiraASR</code>が返す出力と系列長からCTC損失を計算する。
+        時間方向の出力数が正解の長さと隣接同一文字の組数の和を下回る例は点検する。
+        まず16〜32件で損失低下、勾配、保存・再開、逐次と一括の文字列の一致を確認する。
+      </li>
+      <li>
+        最初は出力層と末尾2層だけをAdamWで更新する案とする。
+        学習前、実声のみ、実声の一部を合成に置き換えた条件、さらに再生と重なった実声を混ぜた条件を比べる。
+        学習する条件間で総音声秒数、更新回数、乱数、一般文の割合をそろえる。
+        開発用で短い発話の改善と通常文の劣化を比較して選び、最後に未使用の実声で判定する。
+      </li>
+      <li>
+        PCMを実時間で送り、単独時とみやび・外部LLMの同時稼働時を比べる。
+        認識内容は表記と読みの文字誤り率、短い語の完全一致率と無出力率、数字・座標の正答率、
+        重なり中の文字誤り率、無発話1分あたりの誤出力回数に分ける。かな専用モデルの表記は復元後に採点する。
+      </li>
+      <li>
+        発話開始から最初の安定した途中結果まで、実際の発話終了から確定までの遅延を中央値と95パーセンタイルで示す。
+        安定の基準は以後撤回されない先頭文字列とし、途中訂正の数、処理時間と音声長の比、最大メモリも残す。
+        相づちでの誤停止、割り込みを見逃した割合、発話開始から再生停止までの時間は会話全体の指標にする。
+      </li>
+    </ol>
+    <p>
+      LARMのソース<code>94419a93a37c</code>では、<code>ornith1.5Strix</code>のASR要求は
+      <code>lfm2.5</code
+      >、<code>stt-granite</code>、<code>granite-asr</code>を経て
+      systemdの<code>granite-asr.service</code>に解決する。
+      <a href="./granite-asr-standard-dialogue-provider-2026-10-13.html#contract">既存のHTTP転写</a
+      >は ファイルを受け取ってから結果を返すため、録音単位の対照に使う。 手元のspeech.cpp
+      0.12.0（<code>a2f6aaa</code>）でもNemotronの説明はリクエスト全体を認識する仕様。
+      <a href="./asr-http-compatibility-and-streaming-plan-2026-10-12.html#transport"
+        >途中結果の評価</a
+      >には、
+      セッションを保ったまま音を追加できる経路を使う。稼働中のモデルや配備状態は今回の確認範囲外。
+    </p>
+  </section>
+
+  <section id="sources">
+    <h2>参照資料と確認した版</h2>
+    <ul>
+      <li>
+        Hugging Faceの<code>Yakimask/kikimimi-hiragana-9m</code>と
+        <code>Yakimask/kikimimi-hiragana-9m-v2</code
+        >（<code>8d3a562d7ae2</code>、CC BY 4.0）。
+        v2のモデルカード、<code>model.py</code>、<code>hira.py</code>、<code>stream_cache.py</code>、配布一覧を照合。
+        Moonshineは<code>moonshine-ai/moonshine-streaming-tiny-ja</code>（<code>a82871d17fed</code>、MIT）。
+      </li>
+      <li>
+        DeNA Engineering、2026年11月、
+        <cite
+          >日本語 ASR
+          を音声対話向けに追加学習して公開：相づちの取りこぼしと雑音での幻聴を減らす</cite
+        >、
+        <code>dena-ai/nemotron-3.5-asr-streaming-0.6b-ja-dialogue</code
+        >（<code>066a05795cf1</code>）の学習・評価表。
+      </li>
+      <li>
+        Yinchang Yang、<cite>A Compact Fully-Open Cache-Aware Streaming Model for Japanese ASR</cite
+        >、 Interspeech 2026、DOI <code>10.21437/Interspeech.2026-3380</code>。
+        <code>streaming-ja-asr-anon/parakeet-streaming-ja-fully-open</code
+        >（<code>e5cf4b7549ea</code>）の M1-4、M1-6はCC BY-NC
+        4.0表記。用途を確認してから選ぶ。
+      </li>
+      <li>
+        <code>google/fleurs</code>（<code>70bb2e84b976</code>、CC
+        BY 4.0）の <code>data/ja_jp</code>配下の3つのTSVの第6列を集計。 Mozilla
+        Data Collectiveの<cite>Common Voice Scripted Speech 27.0 - Japanese</cite
+        >と再配布に関するFAQ、
+        国立国語研究所「コーパス利用・申込方法」、<code>reazon-research/reazonspeech</code>（<code>0df78f991f6a</code>）の規模と利用条件を確認。
+        ReazonSpeechは著作権法第30条の4に定める目的に限定する旨の同意を求めている。
+      </li>
+      <li>
+        PyTorch 2.11の<code>CTCLoss</code>、NVIDIA NeMoのASR Datasetsと
+        <code>nemo/collections/asr/losses/rnnt.py</code
+        >、Microsoftの<code>AEC-Challenge</code>、
+        二者の音声から将来の発話を予測する<code>inokoj/VAP-Realtime</code>を参照した。
+      </li>
+    </ul>
+  </section>
+</article>

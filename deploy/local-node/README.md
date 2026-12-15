@@ -213,14 +213,9 @@ consumerはclaimで返されたProviderごとのmodel、短期credential、Chat 
 session終了時にConnectionをreleaseします。
 
 Gemma 4 26B-A4Bを使用する場合は、明示selector `SAAA-gemma4-26b`を要求します。対応するAgent Profile
-`saaa-conversation-gemma4-26b-voice`は`llm`、`asr`、日本語`tts`（VOICEVOX）、英語`tts-english`（KittenTTS Nano FP32）、
-`embedding`、CPU上のRuri発話態度分類`system-one`を含みます。backchannelは起動しません。
-英語TTSはCPU 4スレッド・warm 1 instance、既定声Rosie、男性声Hugoを選べます。モデル名は
-`kitten-tts-nano-0.8-fp32`、capabilityは`speech.tts.english`です。consumerは言語と声の選択に応じてProviderを明示します。
-Eumenesの既存`speak`は`tts`を使用するため、この追加だけで英語へ自動切替しません。
-英語Providerだけを確認する場合は`bun run deploy/local-node/scripts/smoke-kittentts-profile.ts`を使います。
-実行環境は`bash deploy/local-node/scripts/prepare-kittentts-runtime.sh`で準備し、新規unitの増分登録には
-管理者権限で`bash deploy/local-node/scripts/install-kittentts-service.sh`を実行します。
+`saaa-conversation-gemma4-26b-voice`は`llm`、`asr`、日本語`tts`（みやび）、`embedding`、CPU上のRuri発話態度分類`system-one`を含みます。backchannelは起動しません。
+学習済み音声合成の採用に伴い、英語専用KittenTTS Providerと常駐サーバー実装はsource設定から削除しました。
+この変更はまだ配備していません。2026-12-15の確認時点では、稼働release `fc18ce26932b406154df8ee50cb8b0dfa74c9363`とcatalog `add52dd046077b2faea65516a5806706e9f74a9ee6e45349244e25e12c80b28a`にProviderが残り、`kittentts-tts.service`もactiveでした。
 
 Gemma runtimeは512Kの共有KV poolと4 session、plain decode、warm 1 instanceで定義されています。
 メインは256K、補助3 sessionは明示selector `SAAA-gemma4-26b-64k`（LLMのみの

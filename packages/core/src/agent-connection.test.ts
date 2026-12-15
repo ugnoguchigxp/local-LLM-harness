@@ -117,7 +117,6 @@ test("production agent profiles compile to strict protocol-aware provider contra
     "saaa-conversation-gemma4-26b-voice",
     "tts-audio8",
     "tts-default",
-    "tts-english",
     "tts-expressive",
     "tts-miyabi",
     "tts-voicevox",
@@ -158,9 +157,9 @@ test("production agent profiles compile to strict protocol-aware provider contra
       schedulingPriority: 1000,
       providers: [{
         name: "asr",
-        route: "stt-granite",
+        route: "stt-qwen",
         protocol: "openai.audio-transcriptions.v1",
-        publicModel: "granite-speech-4.1-2b",
+        publicModel: "qwen3-asr-1.7b",
         readiness: "stt-transcription",
       }, {
         name: "embedding",
@@ -183,11 +182,6 @@ test("production agent profiles compile to strict protocol-aware provider contra
       }, {
         name: "tts",
         route: "tts-miyabi",
-        protocol: "openai.audio-speech.v1",
-        readiness: "tts-speech",
-      }, {
-        name: "tts-english",
-        route: "tts-kittentts-nano",
         protocol: "openai.audio-speech.v1",
         readiness: "tts-speech",
       }],
@@ -260,8 +254,8 @@ test("production agent profiles compile to strict protocol-aware provider contra
         {
           name: "asr",
           capability: "speech.stt",
-          route: "stt-granite",
-          publicModel: "granite-speech-4.1-2b",
+          route: "stt-qwen",
+          publicModel: "qwen3-asr-1.7b",
         },
         {
           name: "embedding",
@@ -293,12 +287,6 @@ test("production agent profiles compile to strict protocol-aware provider contra
           capability: "speech.tts",
           route: "tts-miyabi",
           publicModel: "miyabi-tts",
-        },
-        {
-          name: "tts-english",
-          capability: "speech.tts.english",
-          route: "tts-kittentts-nano",
-          publicModel: "kitten-tts-nano-0.8-fp32",
         },
       ],
     });

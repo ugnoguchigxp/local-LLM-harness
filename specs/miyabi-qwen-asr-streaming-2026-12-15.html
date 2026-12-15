@@ -1,0 +1,495 @@
+<article lang="ja">
+  <h1>Qwen3-ASRで日本語の最初の文字を200ミリ秒以内に返せるか</h1>
+  <p>
+    2026年12月15日。<strong
+      >FP32のQwen3-ASR-1.7Bは確定文の比較基準に残す。200ミリ秒以内に正しい初文字を安定して渡す見通しは立っていない。</strong
+    >
+    音声検出直後に1トークンを求めると推論時間は中央値110ミリ秒だったが、原文の初文字に合ったのは266本中31本。
+    少し長く聞き、確かさに応じて表示を保留する方が実用に近かった。
+    <a href="./miyabi-asr-accuracy-2026-12-15.html#results">前回の全文文字精度93.66%</a
+    >は録音全体を渡したときの成績。 初文字正答率と全文文字精度は分けて判断する。
+  </p>
+  <section id="target">
+    <h2>何を起点に時間を測ったか</h2>
+    <ul>
+      <li>
+        本来の目標は発話開始から最初の正しい文字が届くまでの時間。日本語朗読のFLEURS開発用266本には発話開始の手動ラベルがない。
+        そこでSilero VAD v6.2が初めて音声確率0.5以上を返す32ミリ秒区間の末尾を起点にした。
+        <strong>検出までの遅れ、通信、待ち行列、モデル起動を除いた値</strong
+        >なので、発話開始基準より楽な条件になる。 雑音で先に反応した場合も録音を除外していない。
+      </li>
+      <li>
+        16 kHzの元波形を使い、検出時点までの256ミリ秒と、指定した待ち時間分だけを渡す。
+        未来を使った音量の正規化は行わない。各行は独立に1回問い合わせる仮定で、音声特徴の作成から
+        GPU推論、トークンをCPUに取り出し文字に戻すところまでを計測した。
+      </li>
+      <li>
+        1トークンに複数の文字が含まれることがある。NFKC正規化後、冒頭の空白や引用符を飛ばした最初の文字・数字を原文と比較する。
+        同じ発音でも漢字とかな、漢数字と算用数字が異なれば不一致。句読点だけの出力、バイト列の断片、空出力も失敗に含める。
+        「後でも正解」はその時点と以後の観測すべてで正しく、前回の1.7B確定文の初文字とも一致した本数。
+        観測間に起きた書き換えや未使用の会話音声は評価していない。
+      </li>
+    </ul>
+    <p>
+      公式の<cite>Qwen3-ASR Technical Report</cite>（arXiv
+      2601.21337、表2）は約2分の音声を入力したvLLM、 BF16、CUDA
+      Graphで同時実行1の平均TTFTを0.6Bで92ミリ秒、1.7Bで102ミリ秒と報告した。
+      同報告のストリーミング評価（表8）は2秒分ずつ入力して末尾5トークンを再検討する。
+      公開Python実装のストリーミングAPIはvLLM用で、手元のqwen-asr
+      0.0.6の既定は2秒、先頭2区間の仮説は引き継がない。
+      今回はTransformers上で途中入力と再認識を実装した。
+    </p>
+  </section>
+  <section id="prefix">
+    <h2>音声を待つ長さと最初の文字の正しさ</h2>
+    <table>
+      <caption>
+        日本語指定、単一ストリーム、FP32。検出後の時間は追加の音声待ちと処理を合計した中央値
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">規模</th>
+          <th scope="col">追加の音声待ち</th>
+          <th scope="col">処理時間の中央値</th>
+          <th scope="col">検出後の時間</th>
+          <th scope="col">初文字正解 / 266本</th>
+          <th scope="col">後でも正解</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">1.7B</th>
+          <td>0 ms</td>
+          <td>110 ms</td>
+          <td>110 ms</td>
+          <td>31本（11.7%）</td>
+          <td>26本</td>
+        </tr>
+        <tr>
+          <th scope="row">1.7B</th>
+          <td>64 ms</td>
+          <td>112 ms</td>
+          <td>176 ms</td>
+          <td>46本（17.3%）</td>
+          <td>41本</td>
+        </tr>
+        <tr>
+          <th scope="row">1.7B</th>
+          <td>96 ms</td>
+          <td>113 ms</td>
+          <td>209 ms</td>
+          <td>87本（32.7%）</td>
+          <td>79本</td>
+        </tr>
+        <tr>
+          <th scope="row">1.7B</th>
+          <td>320 ms</td>
+          <td>115 ms</td>
+          <td>435 ms</td>
+          <td>210本（78.9%）</td>
+          <td>203本</td>
+        </tr>
+        <tr>
+          <th scope="row">1.7B</th>
+          <td>640 ms</td>
+          <td>119 ms</td>
+          <td>759 ms</td>
+          <td>226本（85.0%）</td>
+          <td>222本</td>
+        </tr>
+        <tr>
+          <th scope="row">1.7B</th>
+          <td>1,280 ms</td>
+          <td>199 ms</td>
+          <td>1,479 ms</td>
+          <td>236本（88.7%）</td>
+          <td>231本</td>
+        </tr>
+        <tr>
+          <th scope="row">1.7B</th>
+          <td>2,000 ms</td>
+          <td>202 ms</td>
+          <td>2,202 ms</td>
+          <td>240本（90.2%）</td>
+          <td>234本</td>
+        </tr>
+        <tr>
+          <th scope="row">0.6B</th>
+          <td>0 ms</td>
+          <td>53 ms</td>
+          <td>53 ms</td>
+          <td>41本（15.4%）</td>
+          <td>31本</td>
+        </tr>
+        <tr>
+          <th scope="row">0.6B</th>
+          <td>32 ms</td>
+          <td>53 ms</td>
+          <td>85 ms</td>
+          <td>47本（17.7%）</td>
+          <td>42本</td>
+        </tr>
+        <tr>
+          <th scope="row">0.6B</th>
+          <td>128 ms</td>
+          <td>53 ms</td>
+          <td>181 ms</td>
+          <td>85本（32.0%）</td>
+          <td>79本</td>
+        </tr>
+        <tr>
+          <th scope="row">0.6B</th>
+          <td>320 ms</td>
+          <td>54 ms</td>
+          <td>374 ms</td>
+          <td>185本（69.5%）</td>
+          <td>176本</td>
+        </tr>
+        <tr>
+          <th scope="row">0.6B</th>
+          <td>640 ms</td>
+          <td>54 ms</td>
+          <td>694 ms</td>
+          <td>209本（78.6%）</td>
+          <td>204本</td>
+        </tr>
+        <tr>
+          <th scope="row">0.6B</th>
+          <td>1,280 ms</td>
+          <td>69 ms</td>
+          <td>1,349 ms</td>
+          <td>226本（85.0%）</td>
+          <td>221本</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      1.7Bは64ミリ秒待ちの処理時間が95パーセンタイル114ミリ秒、0.6Bは128ミリ秒待ちで55ミリ秒。
+      発話開始から検出までに仮に32ミリ秒かかると、中央値はそれぞれ208、213ミリ秒に延びる。
+      0.6Bの128ミリ秒待ちで最初のトークンの確率が0.99以上の文字だけを選んでも、26本中23本の正解にとどまった。
+      既存の全文認識で原文と初文字が合ったのは249本だった。
+    </p>
+  </section>
+  <section id="gate">
+    <h2>仮表示を2段階にした場合</h2>
+    <p>
+      320ミリ秒時点で文字を含み、選択したトークンの確率が0.9以上なら表示する。保留した音声だけ640ミリ秒時点で再判定する。
+      どちらも満たさない場合は後続の認識を待つ。正解を使わずに、記録した処理時間と確率から逐次実行を模擬した。
+      確率の数値と実際の正答率が一致する保証はない。
+    </p>
+    <table>
+      <caption>
+        表示できた録音に対する初文字正答率と、保留した件数
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">規模</th>
+          <th scope="col">初回表示</th>
+          <th scope="col">2回目までの表示</th>
+          <th scope="col">正解 / 表示</th>
+          <th scope="col">保留</th>
+          <th scope="col">表示時刻の中央値 / 95パーセンタイル</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">1.7B</th>
+          <td>170本</td>
+          <td>227本</td>
+          <td>207 / 227（91.2%）</td>
+          <td>39本</td>
+          <td>435 / 759 ms</td>
+        </tr>
+        <tr>
+          <th scope="row">0.6B</th>
+          <td>150本</td>
+          <td>203本</td>
+          <td>186 / 203（91.6%）</td>
+          <td>63本</td>
+          <td>374 / 695 ms</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      1.7Bの正解207本は全録音の77.8%。このうち204本は後の観測と確定文でも同じ初文字だった。
+      原文135種類を単位として1万回復元抽出した表示時正答率の95%区間は1.7Bで86.6〜95.0%、0.6Bで87.0〜95.4%。
+      この開発用の条件から、別の会話でも常に90%以上とは判断できない。
+    </p>
+  </section>
+  <section id="tuning">
+    <h2>日本語の冒頭だけを追加学習した効果</h2>
+    <p>
+      日本語を指定して言語識別の出力を省き、最初のトークンに必要な末尾位置だけ語彙のスコアを計算した。
+      同じ音声で標準の<code>generate(max_new_tokens=1)</code>と比較した230件のトークンはすべて一致した。
+      標準処理から短縮した時間の中央値は、1.7Bの64ミリ秒待ちで12.3ミリ秒、0.6Bの128ミリ秒待ちで5.5ミリ秒。
+      それぞれ10本と20本の比較。日本語指定は両方で共通であり、短縮量には言語識別を省く効果を含めていない。
+    </p>
+    <p>
+      次に、短い音声に対して「え」「まあ」などを返しやすい傾向を減らせるか調べた。
+      各モデルを固定し、最終隠れ状態から日本語学習用原文の先頭トークンのスコアに補正を加えるランク16の層を学習した。
+      先頭の記号を除いた原文をトークン化し、最初の1トークンを正解とした。
+      語彙の残りの確率質量を含めて交差エントロピーを計算し、AdamW、学習率0.003、バッチ32、4周、
+      シード42・73・2026で比較した。これは音声エンコーダーや全文の追加学習に先立つ小規模な実験である。
+    </p>
+    <table>
+      <caption>
+        学習用と開発用で原文の重複なし。各モデル内で音声待ちを固定
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">規模・待ち時間</th>
+          <th scope="col">学習本数</th>
+          <th scope="col">補正前の正解</th>
+          <th scope="col">補正後の正解、開発用266本</th>
+          <th scope="col">補正後の平均正答率</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">1.7B・64 ms</th>
+          <td>100本</td>
+          <td>46本</td>
+          <td>49、49、47本</td>
+          <td>18.2%</td>
+        </tr>
+        <tr>
+          <th scope="row">1.7B・64 ms</th>
+          <td>500本</td>
+          <td>46本</td>
+          <td>67、67、71本</td>
+          <td>25.7%</td>
+        </tr>
+        <tr>
+          <th scope="row">0.6B・32 ms</th>
+          <td>100本</td>
+          <td>47本</td>
+          <td>49、50、50本</td>
+          <td>18.7%</td>
+        </tr>
+        <tr>
+          <th scope="row">0.6B・32 ms</th>
+          <td>2,292本</td>
+          <td>47本</td>
+          <td>82、72、77本</td>
+          <td>28.9%</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      シード42の500本版と2,292本版をGPUの認識処理に組み込むと、検出後の時間は中央値で176.5ミリ秒と84.6ミリ秒だった。
+      各266本でCPUに保存した特徴から計算したトークンとすべて一致した。
+      予測対象には複数文字をまとめたトークンもあり、この短い音声にまだ含まれない情報を要求する場合がある。
+      補正は先頭の試験だけに使った。後続の認識と確定文では補正を外している。
+    </p>
+  </section>
+  <section id="paced">
+    <h2>200ミリ秒以内に読めた短文の数</h2>
+    <p>
+      <a href="./miyabi-asr-100-trials-2026-12-15.html#input">前回のMiyabi合成音声</a
+      >16文・2声、計32本を実時間の間隔で再生した。 先頭に320ミリ秒の無音を置き、最初に実効値が−40
+      dBFSに達した10ミリ秒区間の先頭を起点とした。
+      その区間を受け取り、さらに64または128ミリ秒待って日本語指定のモデルで最初のトークンを1回だけ求めた。
+      この試験では補正層を使っていない。
+    </p>
+    <table>
+      <caption>
+        仮の1トークンが空や句読点だけの場合は無出力に数える
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">規模</th>
+          <th scope="col">文字が出た例の中央値・95パーセンタイル</th>
+          <th scope="col">200 ms以内の出力</th>
+          <th scope="col">200 ms以内の初文字正解</th>
+          <th scope="col">200 ms以内の最初のかな正解</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">1.7B・64 ms待ち</th>
+          <td>179.6 / 181.3 ms</td>
+          <td>30 / 32</td>
+          <td>3 / 32</td>
+          <td>18 / 32</td>
+        </tr>
+        <tr>
+          <th scope="row">0.6B・128 ms待ち</th>
+          <td>188.5 / 190.7 ms</td>
+          <td>32 / 32</td>
+          <td>11 / 32</td>
+          <td>24 / 32</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      1.7Bは1本で文字が出ず、1本は200ミリ秒を超えた。「スペース」に対する「す」は文字で不正解、発音かなで正解。
+      読みは最初のトークンをpyopenjtalkで自動変換し、前回の参照かなと比較した参考値。
+      座標や数字を含む短い合成文であり、実声での正答率とは分ける。
+    </p>
+  </section>
+  <section id="stream">
+    <h2>途中の文字を直しながら録音の末尾まで認識した結果</h2>
+    <p>
+      FLEURS開発用でファイル名のSHA-256順に先頭8本を固定した。発話検出直後の仮表示を一度出し、
+      以後は2秒ごとに検出256ミリ秒前からの累積音声を渡す。最初の2回は前の文字を使わず、
+      3回目から直前の仮説の末尾5トークンを外して残りを引き継ぐ。生成中は同じ問い合わせ内のKVキャッシュを再利用した。
+      区間ごとに音声特徴を更新しており、過去の音声を一度だけ処理する方式への移行は未検証。
+    </p>
+    <p>
+      最後の更新では、前の仮説の末尾を候補として渡し、各位置でモデルが選ぶトークンと一致するかを1回の計算でまとめて調べた。
+      最初に異なった位置で後ろの候補と対応するキャッシュを捨て、そこから通常の生成に戻る。
+      前の結果を利用するため、MTPの追加学習は必要ない。早い段階で誤って固定した文字は末尾の照合だけでは直らない。
+    </p>
+    <table>
+      <caption>
+        同じ8本、参照348文字。音声の到着時刻と各処理の実測時間から、前の処理の残りを含めて直列実行を模擬
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">方式</th>
+          <th scope="col">誤り数と文字精度</th>
+          <th scope="col">録音末尾から確定までの中央値</th>
+          <th scope="col">95パーセンタイル</th>
+          <th scope="col">200 ms以内</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">1.7B、末尾を逐次生成</th>
+          <td>22文字、93.68%</td>
+          <td>1,029 ms</td>
+          <td>3,646 ms</td>
+          <td>0 / 8</td>
+        </tr>
+        <tr>
+          <th scope="row">1.7B、末尾を並列照合</th>
+          <td>22文字、93.68%</td>
+          <td>593 ms</td>
+          <td>788 ms</td>
+          <td>0 / 8</td>
+        </tr>
+        <tr>
+          <th scope="row">0.6B、末尾を並列照合</th>
+          <td>31文字、91.09%</td>
+          <td>155 ms</td>
+          <td>282 ms</td>
+          <td>6 / 8</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      <strong>録音末尾は実際に話し終えた瞬間とは異なる。</strong
+      >ファイルの末尾に含まれる無音の間にも認識は進む。
+      端末での発話終了判定の時間は未計測。表は独立した実行であり、GPUの初回最適化や混雑の影響が残る。
+      最後の処理だけを同じ入力で順序を交替して比較すると、逐次生成から並列照合で1.7Bは中央値786から377ミリ秒、
+      0.6Bは327から152ミリ秒に短縮した。各モデルで8本すべての最終文が逐次生成と一致した。
+      8本だけの結果なので別の会話での再現性は未確認。
+    </p>
+    <p>
+      同じ8本で前回の1.7B一括認識は誤り7文字、97.99%だった。1.7Bの逐次認識で誤りは15文字増えた。
+      入力範囲、音量の正規化、前の仮説の引き継ぎが異なる。
+      前回と同じ全波形で、直前の仮説を全文にわたって照合し直すと、1.7Bでは一括認識と8本すべてが一致した。
+      この処理だけで中央値2,026ミリ秒を要した。0.6Bでの全文照合は342ミリ秒、誤り24文字、93.10%だった。
+    </p>
+  </section>
+  <section id="decision">
+    <h2>初回の比較で選んだ構成</h2>
+    <p>
+      以下は0.6Bで追加学習を始めた時点の判断。続く
+      <a href="./miyabi-asr-base-comparison-2026-12-15.html">Graniteを含む比較</a>の後は
+      <a href="./miyabi-qwen17-asr-post-training-plan-2026-12-15.html">1.7Bをベースにした学習計画</a
+      >を使う。
+    </p>
+    <ol>
+      <li>
+        1.7Bは今回の確定文の比較値として残す。以後は
+        <a href="./miyabi-qwen06-japanese-2026-12-15.html"
+          >0.6B単体で日本語の追加学習と途中認識を評価する</a
+        >。 200ミリ秒で必要な反応は発話の検出に割り当て、
+        外部LLMが発話を止める判断や数字・否定の確定には初文字だけを使わない。
+      </li>
+      <li>
+        仮の文字は検出後320、640ミリ秒で判定し、出せない場合は保留する。
+        途中の文字の見直しと確定には同じ0.6Bの重みを使う。
+      </li>
+      <li>
+        日本語の途中音声に実際に聞こえた範囲の読みと時刻を付け、まだ区別できない区間は保留できるように学習する。
+        全文の学習と、短い音声で冒頭も予測させる学習を比較した。
+        会話試験では人手で印を付けた開始・終了から測り、保留、撤回、数字、否定、
+        <a href="./miyabi-asr-training-plan-2026-12-14.html#acceptance">実声の確定文でCER 10%以下</a
+        >を確認する。
+      </li>
+    </ol>
+  </section>
+  <section id="reproduce">
+    <h2>条件と再実行方法</h2>
+    <p>
+      これは配備から分離した単体の評価。リポジトリ上では明示指定する<code>asr-qwen</code>から
+      <code>stt-qwen</code
+      >、<code>qwen-asr</code>、<code>qwen-asr.service</code>を経由して1.7Bを使う。
+      既存のソースはファイルの一括転写を行い、ユニットの指定はFP16。
+      今回はサービスを起動せず、直接ロードしたモデルで試した。配備やProfile、公開APIは変更していない。
+    </p>
+    <ul>
+      <li>
+        AMD Radeon 8060S、PyTorch 2.11.0 ROCm、qwen-asr 0.0.6、Transformers 4.57.6、SDPA、バッチ1。
+        配布されたBF16重みをFP32で読み込み、全パラメーターの型を確認した。量子化なし。初回のモデル読込を除く。
+        対象は<code>Qwen/Qwen3-ASR-1.7B</code>（取得記録<code>7278e1e70fe206f11671096ffdd38061171dd6e5</code>）と
+        <code>Qwen/Qwen3-ASR-0.6B</code>（<code>5eb144179a02acc5e5ba31e748d22b0cf3e303b0</code>）。
+      </li>
+      <li>
+        <a href="./miyabi-asr-accuracy-2026-12-15.html#reproduce">前回と同じGoogle FLEURS日本語</a
+        >（CC BY 4.0）。 追加学習はtrainのアーカイブ順、開発用はdev全件。testは未使用。Silero VAD
+        v6.2の
+        <code>silero_vad.onnx</code
+        >をCPUで実行し、256ミリ秒の履歴が足りない場合は先頭を無音で埋めた。
+        長さを変えた最初の問い合わせは独立に計測し、GPUで計算したトークンをCPUで取り出して時刻を記録した。
+      </li>
+      <li>
+        出力先は<code>/srv/ai/experiments/miyabi-asr/qwen200-20261215-skJ5nqNq</code>。
+        <code>qwen200.json</code
+        >は集計と8本の転写、<code>prefix.csv</code>は266本×13条件の初文字の内訳。
+        前回の一括認識値と比較できるよう録音IDを保持した。学習済み補正層とログはリポジトリ外に保存した。
+      </li>
+    </ul>
+    <details>
+      <summary>保存済みの入力から別ディレクトリで再実行するBashの例</summary>
+      <pre><code>set -eu
+umask 077
+b="$PWD/benchmarks/asr/streaming-ctc"
+data=/srv/ai/experiments/miyabi-asr/accuracy-20261215-0qn5Kqlk
+src=/srv/ai/experiments/miyabi-asr/qwen200-20261215-skJ5nqNq
+big=/srv/ai/models/qwen-asr/Qwen3-ASR-1.7B
+py=/srv/ai/experiments/miyabi-revised-20261213/venv/bin/python
+qpy=/srv/ai/apps/qwen-speech/asr/.venv/bin/python
+export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+cd "$(mktemp -d /srv/ai/experiments/miyabi-asr/qwen200-XXXXXXXX)"
+ln -s "$src/small" "$src/silero.onnx" .
+for split in dev train; do
+  "$py" "$b/qwen_panel.py" "$data" . --split "$split"
+done
+function run_qwen_prefix_trial() {
+  taskset -c 6,7 "$qpy" "$b/qwen_prefix.py" "$data" . "$@"
+}
+run_qwen_prefix_trial small small-dev --wait 0 32 128 320 640 1280 --check 20
+run_qwen_prefix_trial "$big" big-dev --wait 0 96 320 640 --check 20
+run_qwen_prefix_trial "$big" big-extra --wait 64 1280 2000 --check 10
+run_qwen_prefix_trial small small-train --wait 32 --split train
+run_qwen_prefix_trial "$big" big-train --wait 64 --split train --limit 500
+"$qpy" "$b/qwen_adapter.py" "$data" .
+"$qpy" "$b/qwen_adapter.py" "$data" . --big "$big"
+run_qwen_prefix_trial small small-tuned --wait 32 --adapter adapter-2292-42.safetensors
+run_qwen_prefix_trial "$big" big-tuned --wait 64 --adapter big-adapter-500-42.safetensors
+"$qpy" "$b/qwen_miyabi.py" "$big" miyabi-big.jsonl --wait 64
+"$qpy" "$b/qwen_miyabi.py" small miyabi-small.jsonl --wait 128
+"$qpy" "$b/qwen_stream.py" "$data" . "$big" stream-big.jsonl
+"$qpy" "$b/qwen_stream.py" "$data" . "$big" stream-big-verified.jsonl --verify-last
+"$qpy" "$b/qwen_stream.py" "$data" . small stream-small.jsonl --verify-last
+"$qpy" "$b/qwen_verify.py" "$data" . "$big"
+"$qpy" "$b/qwen_verify.py" "$data" . small --small
+"$py" "$b/qwen_report.py" "$data" .
+ASR_TRIAL_DIR="$data" "$py" -B -m unittest discover -s "$b"</code></pre>
+    </details>
+  </section>
+</article>

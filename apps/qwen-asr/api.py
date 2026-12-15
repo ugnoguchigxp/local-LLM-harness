@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import os
@@ -10,16 +11,19 @@ from pathlib import Path
 
 import soundfile as sf
 import torch
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket
 from fastapi.responses import JSONResponse, PlainTextResponse
 from qwen_asr import Qwen3ASRModel
+from japanese_adapter import apply_t3
 
 
 LOGGER = logging.getLogger("qwen-asr-api")
 MODEL_PATH = os.getenv("QWEN_ASR_MODEL", "/srv/ai/models/qwen-asr/Qwen3-ASR-1.7B")
 MODEL_ID = os.getenv("QWEN_ASR_MODEL_ID", "qwen3-asr-1.7b")
 CACHE_DIR = Path(os.getenv("QWEN_SPEECH_CACHE", "/srv/ai/cache/qwen-speech"))
-DTYPE_NAME = os.getenv("QWEN_ASR_DTYPE", "float16").lower()
+STREAM_ASSETS = os.getenv("QWEN_ASR_STREAM_ASSETS")
+ADAPTER_PATH = Path(os.getenv("QWEN_ASR_ADAPTER", "/srv/ai/models/qwen-asr/ja-t3-160.safetensors"))
+DTYPE_NAME = os.getenv("QWEN_ASR_DTYPE", "float32").lower()
 
 
 def bounded_int_env(name: str, default: int, minimum: int, maximum: int) -> int:
@@ -39,6 +43,8 @@ MAX_AUDIO_SECONDS = bounded_int_env("QWEN_ASR_MAX_AUDIO_SECONDS", 3600, 1, 24 * 
 MAX_REQUEST_BYTES = MAX_UPLOAD_BYTES + 1024 * 1024
 
 DTYPES = {
+    "float32": torch.float32,
+    "fp32": torch.float32,
     "bfloat16": torch.bfloat16,
     "bf16": torch.bfloat16,
     "float16": torch.float16,
@@ -60,6 +66,9 @@ LANGUAGES = {
 }
 
 model: Qwen3ASRModel | None = None
+adapter = None
+decoder = None
+stream_slot = None
 inference_lock = threading.Lock()
 ALLOWED_SUFFIXES = {".aac", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav", ".webm"}
 
@@ -131,7 +140,7 @@ class RequestBodyLimitMiddleware:
 
 def normalize_language(language: str | None) -> str | None:
     if not language:
-        return None
+        return "Japanese"
     return LANGUAGES.get(language.strip().lower(), language)
 
 
@@ -150,9 +159,12 @@ def copy_upload_limited(source, destination) -> int:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    global model
+    global model, decoder, stream_slot, adapter
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     torch.backends.cudnn.benchmark = False
+    torch.set_num_threads(2)
+    torch.set_float32_matmul_precision("highest")
+    torch.backends.cudnn.allow_tf32 = False
     LOGGER.info("loading ASR model from %s", MODEL_PATH)
     model = Qwen3ASRModel.from_pretrained(
         MODEL_PATH,
@@ -162,8 +174,20 @@ async def lifespan(_: FastAPI):
         max_inference_batch_size=MAX_BATCH_SIZE,
         max_new_tokens=MAX_NEW_TOKENS,
     )
+    adapter = apply_t3(model.model.thinker, ADAPTER_PATH)
+    LOGGER.info("ASR adapter %s merged into %d projections", adapter["id"], adapter["merged_projections"])
+    if STREAM_ASSETS:
+        from stream_decoder import JapaneseDecoder
+        from stream_session import LIMIT, RATE, StreamSlot
+        decoder = JapaneseDecoder(model, Path(STREAM_ASSETS))
+        LOGGER.info("warming Japanese streaming ASR before accepting connections")
+        await asyncio.to_thread(decoder.warmup, LIMIT // RATE)
+        stream_slot = StreamSlot(inference_lock)
     LOGGER.info("ASR model ready on %s", torch.cuda.get_device_name(0))
     yield
+    adapter = None
+    stream_slot = None
+    decoder = None
     model = None
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -184,6 +208,9 @@ def health(fail_on_no_slot: bool = False):
         "model": MODEL_ID,
         "backend": "pytorch-rocm",
         "dtype": DTYPE_NAME,
+        "adapter": adapter,
+        "streaming": decoder is not None,
+        "default_language": "Japanese",
         "max_new_tokens": MAX_NEW_TOKENS,
         "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
     }
@@ -199,6 +226,15 @@ def models() -> dict[str, object]:
         "object": "list",
         "data": [{"id": MODEL_ID, "object": "model", "owned_by": "Qwen"}],
     }
+
+
+@app.websocket("/v1/audio/transcriptions/stream")
+async def stream_transcription(ws: WebSocket):
+    if decoder is None or stream_slot is None:
+        await ws.close(code=1013)
+        return
+    from stream_session import serve
+    await serve(ws, decoder, MODEL_ID, stream_slot)
 
 
 @app.post("/v1/audio/transcriptions")

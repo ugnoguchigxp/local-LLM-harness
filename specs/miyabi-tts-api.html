@@ -96,8 +96,8 @@
       <code>/srv/ai/experiments/miyabi</code> のVulkanワーカー、2ステップのQ8_0モデル、
       2声の参照音声。起動時にファイルのハッシュとロード結果を確認する。
       <code>deploy/local-node/scripts/prepare-miyabi-provider.sh</code> でユーザー用の
-      <code>miyabi-tts.service</code> とPython環境を準備する。起動管理はLARMが担当する。
-      内部の
+      <code>miyabi-tts.service</code>
+      とPython環境を準備する。起動管理はLARMが担当する。 内部の
       <code>127.0.0.1:8107/health</code>
       は合成を行わない。VOICEVOXのユニットと資産は維持する。
     </p>
@@ -150,5 +150,32 @@
         </tr>
       </tbody>
     </table>
+  </section>
+  <section id="short-phrase-release">
+    <h2>2026年12月14日の追加学習版への更新</h2>
+    <p>
+      07時56分（日本時間）に、<a
+        href="./miyabi-chunkwise-trial-2026-12-13.html#short-phrase-adaptation"
+        >短い発話の追加学習版</a
+      >を dandyとladyの共通モデルに採用した。Q8_0のSHA-256は
+      <code>5de97a7ede8ddc205042bf9270f912f54a2c7652617c1b99c62e91c1a5ea0e9b</code>。
+      試聴時と同一のGGUFを使い、起動時に照合する内部名を
+      <code>LARM-Miyabi-Daytrial-natural</code
+      >に更新した。公開名は<code>miyabi-tts</code>のまま。
+    </p>
+    <p>
+      ソースの基点は<code>94419a93a37c443ed82233575804b5b3f265b8f1</code>。
+      常駐Providerに反映した<code>miyabi_worker.py</code>のSHA-256は
+      <code>0a28e0a78226a9f4b124378388164311b0afdccbbd7dda171f8c7de6a5ae1d3e</code>。
+      <code>miyabi-tts.service</code>だけを再起動し、LARMの稼働リリース
+      <code>17adecf751db7db90e96f87edc4c3745bb030569</code>と実効カタログ
+      <code>41278033a62da0c31fa49113c154a02fcd8a696ce271b2f986199aafdd018a09</code>を維持した。
+    </p>
+    <p>
+      本番のLARM経由で、各声につきWAVを7件、一括PCMと逐次PCMを各1件、WebSocketを2件合成した。
+      計22件のPCMが、音量を比較用に調整する前の試聴版とバイト単位で一致した。
+      旧モデル、チェックサムとワーカーは実験ディレクトリの
+      <code>production-iQT71CBO/rollback</code>に保存した。復元時は3ファイルを一緒に戻す。
+    </p>
   </section>
 </article>

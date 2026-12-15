@@ -384,3 +384,7 @@ Canary後は`larm_active_allocations`、`larm_execution_active`、`larm_executio
 - local-node installerはPreferredの`qwen-tts.service`だけをstart / stopできるpolkit ruleを導入します。
 - Resident systemd serviceはbackendとpolkitの両方でlifecycle変更の対象外です。
 - llama-swap process自体の寿命はsystemdが管理し、daemonはmodelのload/unloadだけを委譲します。
+
+### ASR WebSocket
+
+`GET /v1/audio/transcriptions/stream` accepts an authenticated WebSocket upgrade for a streaming ASR runtime. PCM input and transcript updates share the HTTP provider's admission and model. See [the turn protocol](../qwen-asr/README.md). The client chooses when to commit the latest text.

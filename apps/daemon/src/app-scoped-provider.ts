@@ -17,7 +17,9 @@ export async function validateScopedProviderModel(input: {
 }): Promise<ScopedProviderModelValidation> {
   try {
     let modelValues: unknown[] = [];
-    if (input.protocol === "larm.embedding.v1") {
+    if (input.protocol === "openai.audio-transcriptions.v1" && input.speechSocketModel !== undefined) {
+      modelValues = [input.speechSocketModel];
+    } else if (input.protocol === "larm.embedding.v1") {
       modelValues = [input.publicModel];
     } else if (input.protocol === "larm.visual-perception.v1") {
       modelValues = input.prepared.visualPerceptionRequest ? [input.prepared.visualPerceptionRequest.model] : [];

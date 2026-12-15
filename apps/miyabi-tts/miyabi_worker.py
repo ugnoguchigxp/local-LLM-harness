@@ -17,7 +17,8 @@ MODEL = "miyabi-tts"
 RATE = 24000
 NATIVE_RATE = 48000
 BINARY_SHA256 = "9aebee58867b99903c3833f32b86690be3ce1d75ef0259a36b6bd2e1f37a6fb8"
-MODEL_SHA256 = "827f1e3fe006a92d6a06d59d781e7209cc68ae25f778f38e2d2a4d1feb85f823"
+GGUF_NAME = "LARM-Miyabi-Daytrial-natural"
+MODEL_SHA256 = "5de97a7ede8ddc205042bf9270f912f54a2c7652617c1b99c62e91c1a5ea0e9b"
 CATALOG = json.loads((Path(__file__).resolve().parents[2] /
                       "benchmarks/tts/miyabi/avatars.json").read_text(encoding="utf-8"))
 VOICES = CATALOG["avatars"]
@@ -97,7 +98,7 @@ class Worker:
                  "IRODORI_MF_FIRST": "8", "IRODORI_MF_BLOCK": "0", "IRODORI_MF_DEBUG_MASK": "0"})
         msg = await asyncio.wait_for(self.read(), 60)
         model = msg.get("model", {})
-        if (msg.get("type") != "ready" or msg.get("protocol") != 4 or model.get("name") != "Miyabi"
+        if (msg.get("type") != "ready" or msg.get("protocol") != 4 or model.get("name") != GGUF_NAME
                 or model.get("sample_rate") != NATIVE_RATE or model.get("weight_type") != "Q8_0"
                 or {v["name"] for v in model.get("voices", [])} != {"none", *VOICES}):
             raise WorkerError("Unexpected worker protocol, model or voices")

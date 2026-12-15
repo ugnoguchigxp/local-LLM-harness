@@ -68,7 +68,7 @@ test("loads the Linux production registry", () => {
   expect(asr?.capability).toContain("speech.stt");
   expect(realtimeTts?.capability).toContain("speech.tts");
   expect(expressiveTts?.capability).toContain("speech.tts.expressive");
-  for (const runtime of registry.runtimes.filter((item) => item.backend === "systemd" && !["multilingual-e5-small", "laya-system-one", "d1-system-one", "router-system-one", "ruri-context", "qwen-asr", "ornith-general", "lfm3-vl-perception", "audio8-tts-realistic", "unlimited-svg", "unlimited-svg-photo", "vtracer"].includes(item.id))) {
+  for (const runtime of registry.runtimes.filter((item) => item.backend === "systemd" && !["multilingual-e5-small", "laya-system-one", "d1-system-one", "router-system-one", "ruri-context", "granite-asr", "ornith-general", "lfm3-vl-perception", "audio8-tts-realistic", "unlimited-svg", "unlimited-svg-photo", "vtracer"].includes(item.id))) {
     expect(runtime.policy.warm?.minInstances).toBe(1);
   }
   expect(model35b?.policy).toEqual({
@@ -649,7 +649,7 @@ test("ContextStill resolves the default Ornith STRIX backend shared with the dis
   expect(context.providers.find(provider => provider.name === "llm")).toMatchObject({
     publicModel: "ornith1.5-strix-contextstill", contextWindow: { maxTokens: 200000 },
   });
-  for (const name of ["asr", "tts", "tts-english", "embedding"]) {
+  for (const name of ["asr", "tts", "embedding"]) {
     expect(context.providers.find(provider => provider.name === name))
       .toEqual(voice.providers.find(provider => provider.name === name));
   }
@@ -690,13 +690,13 @@ test("production warm floor keeps shared Ornith STRIX and speech warm while admi
   expect(admitRuntimes({ registry: withoutRetention, state, allocations: [], candidateRuntimeIds: ["ornith-general"] }).ok).toBe(true);
   const context = admitRuntimes({
     registry, state, allocations: [],
-    candidateRuntimeIds: ["ornith15-strix-conversation", "laya-system-one", "multilingual-e5-small", "granite-asr", "voicevox-tts", "kittentts-nano"],
+    candidateRuntimeIds: ["ornith15-strix-conversation", "laya-system-one", "multilingual-e5-small", "qwen-asr", "voicevox-tts"],
   });
   expect(context.ok).toBe(true);
   expect(context.nodes[0]?.reclaimableMemoryGB ?? 0).toBe(0);
   expect(registry.runtimes.find(runtime => runtime.id === "gemma4-26b-conversation")?.policy.warm?.minInstances).toBe(0);
-  expect(registry.runtimes.find(runtime => runtime.id === "qwen-asr")?.policy.warm?.minInstances).toBe(0);
-  for (const id of ["ornith15-strix-conversation", "granite-asr", "voicevox-tts", "kittentts-nano"]) {
+  expect(registry.runtimes.find(runtime => runtime.id === "granite-asr")?.policy.warm?.minInstances).toBe(0);
+  for (const id of ["ornith15-strix-conversation", "qwen-asr", "voicevox-tts"]) {
     expect(registry.runtimes.find(runtime => runtime.id === id)?.policy.warm?.minInstances).toBe(1);
   }
 });
@@ -726,30 +726,17 @@ test("Gemma uses the dedicated Ruri attitude route while ContextStill retains La
   });
 });
 
-test("Gemma adds an English CPU speech provider while Japanese TTS and auxiliary LLM sessions keep their routes", () => {
+test("Gemma retains Japanese TTS and no longer registers the retired English KittenTTS provider", () => {
   const registry = loadRegistry(repoConfig);
   const catalog = loadAgentConnectionCatalogForRegistry(repoConfig, registry);
   const gemma = catalog.profiles.find((profile) => profile.id === "saaa-conversation-gemma4-26b-voice")!;
   expect(gemma.providers.find((provider) => provider.name === "tts")).toMatchObject({
     capability: "speech.tts", route: "tts-miyabi", publicModel: "miyabi-tts",
   });
-  expect(gemma.providers.find((provider) => provider.name === "tts-english")).toMatchObject({
-    capability: "speech.tts.english", route: "tts-kittentts-nano",
-    publicModel: "kitten-tts-nano-0.8-fp32", protocol: "openai.audio-speech.v1", readiness: "tts-speech",
-  });
-  expect(registry.routes.find((route) => route.id === "tts-kittentts-nano")).toMatchObject({
-    explicitOnly: true, candidates: [{ runtime: "kittentts-nano", purpose: "primary" }],
-  });
-  expect(registry.runtimes.find((runtime) => runtime.id === "kittentts-nano")).toMatchObject({
-    policy: { lifecycle: "managed", warm: { minInstances: 1 } },
-    backend: "systemd", capability: ["speech.tts.english"],
-    resources: { estimatedMemoryGB: 1.5, maxConcurrentRequests: 1, maxQueuedRequests: 2 },
-    deployment: { service: "kittentts-tts.service", endpoint: "http://127.0.0.1:8088" },
-  });
-  for (const profileId of ["saaa-conversation-gemma4-26b-64k"]) {
-    expect(catalog.profiles.find((profile) => profile.id === profileId)?.providers
-      .some((provider) => provider.name === "tts-english")).toBe(false);
-  }
+  expect(gemma.providers.some((provider) => provider.name === "tts-english")).toBe(false);
+  expect(catalog.profiles.some((profile) => profile.id === "tts-english")).toBe(false);
+  expect(registry.routes.some((route) => route.id === "tts-kittentts-nano")).toBe(false);
+  expect(registry.runtimes.some((runtime) => runtime.id === "kittentts-nano")).toBe(false);
 });
 
 test("ornith1.5Strix-vision is an explicit Gemma voice copy routed to the tested artifact", () => {

@@ -624,6 +624,7 @@ runtimes:
       - qwen3-asr-main
     capability:
       - speech.stt
+    transcriptionStream: true
     protocol: openai.audio-transcriptions.v1
     backend: systemd
     node: local-node
@@ -631,7 +632,7 @@ runtimes:
       class: preferred
       lifecycle: managed
       warm:
-        minInstances: 0
+        minInstances: 1
         idleTtlSeconds: 60
     resources:
       startupMemory: accelerator
@@ -750,34 +751,6 @@ runtimes:
       service: voicevox-tts.service
       healthPort: 8084
       endpoint: http://127.0.0.1:8084
-  kittentts-nano:
-    speech:
-      speed: { minimum: 0.5, maximum: 2, default: 1 }
-    artifacts:
-      - kitten-tts-nano-fp32
-      - kitten-tts-nano-voices
-      - kitten-tts-nano-config
-    capability:
-      - speech.tts.english
-    protocol: openai.audio-speech.v1
-    backend: systemd
-    node: local-node
-    policy:
-      class: preferred
-      lifecycle: managed
-      warm:
-        minInstances: 1
-        idleTtlSeconds: 60
-    resources:
-      startupMemory: cpu
-      estimatedMemoryGB: 1.5
-      maxConcurrentRequests: 1
-      maxQueuedRequests: 2
-      queueTimeoutMs: 5000
-    deployment:
-      service: kittentts-tts.service
-      healthPort: 8088
-      endpoint: http://127.0.0.1:8088
   qwen-tts:
     artifacts:
       - qwen3-tts-expressive
@@ -961,7 +934,7 @@ runtimes:
       class: preferred
       lifecycle: managed
       warm:
-        minInstances: 1
+        minInstances: 0
         idleTtlSeconds: 60
     resources:
       startupMemory: accelerator

@@ -26,7 +26,7 @@ test("GPU context scoring requires explicit selection while ordinary conversatio
     expect(discovery.profiles[0].providers.find((p: any) => p.name === "system-one")).toMatchObject({
       model: "ruri-v3-30m-speaking-attitude", capability: "decision.system-one" });
     expect(discovery.profiles[0].providers.map((p: any) => p.name)).toEqual([
-      "asr", "embedding", "llm", "system-one", "tts", "tts-english",
+      "asr", "embedding", "llm", "system-one", "tts",
     ]);
     const alias = await (await harness.request("/v3/agent-profiles?profile=ornith1.5Strix")).json() as any;
     expect(alias.profiles[0].providers.some((p: any) => p.name === "context-judgment")).toBe(false);

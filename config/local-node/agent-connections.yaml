@@ -116,7 +116,7 @@ agentProfiles:
         readiness: system-one
         description: 汎用d1判断。claimのendpointへPOST {model,state,questions,adapter?,questionSet?}。 stateはJSON objectまたはtext、画像だけならnull。questionsはid→{type,instructions,criteria?}で1〜16問。 noulはP(yes)のnoulとconfidence、choiceは名前→基準文のcriteriaに対するchoice/confidence/probabilities、 scoreは2〜10段階の基準文配列に対する期待値score/confidence/probabilities/legend（0始まり）。 応答は{model,adapter:null|{id,version},answers,usage,routing}。 stateはUTF-8 JSONで50000 bytes、stateと全質問・画像を含む入力4096 tokens、要求全体2MiB。 imagesはPNG/JPEG/WebPのbase64 data URLを1枚まで、復号後1MiB・1048576 pixels、内部で最大辺384pxへ縮小。 adapter:{id,version}とquestionSet:{id,version}で学習済みheadを選択、省略時は基本モデル。質問定義も照合する。 学習例はControl BearerでPOST /v1/decision/datasetsへJSONL（8MiB・2000行まで、train/eval必須、課題単位分割）。 POST /v1/decision/training-jobs {model,datasetId,questionSet:{id,version,questions}}は202/jobIdを返し、GET /v1/decision/training-jobs/{jobId}で進捗・adapter・eval指標を取得。 データはGET/DELETE /v1/decision/datasets/{id}、adapterはGET /v1/decision/adapters、GET/DELETE /v1/decision/adapters/{id}/versions/{version}。 変更APIはIdempotency-Key必須。学習state/ラベルを推論時にロードせず、headのみCPUメモリ常駐。 未登録/削除済みはdecision_adapter_not_found、質問セット不一致はdecision_adapter_mismatch。 低遅延の継続利用はConnectionを保持してrenewする。最終解放後は120秒でidle停止。学習特徴抽出は会話のidle時に進め、会話中はwaiting_for_idleとなる。
   saaa-conversation-gemma4-26b-voice:
-    description: SAAA Gemma 4 26B-A4B profile with warm LLM, ASR, Japanese Miyabi and English KittenTTS, embedding, and Ruri speaking-attitude System One
+    description: SAAA Gemma 4 26B-A4B profile with warm LLM, ASR, Japanese Miyabi, embedding, and Ruri speaking-attitude System One
     schedulingPriority: 4000
     requestScheduling: foreground-exclusive
     usageProtection:
@@ -142,8 +142,8 @@ agentProfiles:
           safetyMarginTokens: 1976
       - name: asr
         capability: speech.stt
-        route: stt-granite
-        publicModel: granite-speech-4.1-2b
+        route: stt-qwen
+        publicModel: qwen3-asr-1.7b
         publishModel: false
         readiness: stt-transcription
       - name: tts
@@ -158,12 +158,6 @@ agentProfiles:
         publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
-      - name: tts-english
-        capability: speech.tts.english
-        route: tts-kittentts-nano
-        publicModel: kitten-tts-nano-0.8-fp32
-        publishModel: false
-        readiness: tts-speech
       - name: system-one
         capability: decision.system-one
         route: system-one-ruri
@@ -198,8 +192,8 @@ agentProfiles:
           safetyMarginTokens: 1976
       - name: asr
         capability: speech.stt
-        route: stt-granite
-        publicModel: granite-speech-4.1-2b
+        route: stt-qwen
+        publicModel: qwen3-asr-1.7b
         publishModel: false
         readiness: stt-transcription
       - name: tts
@@ -214,12 +208,6 @@ agentProfiles:
         publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
-      - name: tts-english
-        capability: speech.tts.english
-        route: tts-kittentts-nano
-        publicModel: kitten-tts-nano-0.8-fp32
-        publishModel: false
-        readiness: tts-speech
       - name: system-one
         capability: decision.system-one
         route: system-one-ruri
@@ -273,20 +261,14 @@ agentProfiles:
         description: Ornith 1.5 STRIX_LEAN。接続時contextTokens省略は131072、200000指定は主担当枠。入力cacheはRAM 6 GiB、一時2 GiB。履歴は毎回messagesへ送信。
       - name: asr
         capability: speech.stt
-        route: stt-granite
-        publicModel: granite-speech-4.1-2b
+        route: stt-qwen
+        publicModel: qwen3-asr-1.7b
         publishModel: false
         readiness: stt-transcription
       - name: tts
         capability: speech.tts
         route: tts-miyabi
         publicModel: miyabi-tts
-        publishModel: false
-        readiness: tts-speech
-      - name: tts-english
-        capability: speech.tts.english
-        route: tts-kittentts-nano
-        publicModel: kitten-tts-nano-0.8-fp32
         publishModel: false
         readiness: tts-speech
       - name: system-one
@@ -357,7 +339,7 @@ agentProfiles:
         publicModel: qwen-nightworker
         readiness: llm-inference
   asr-qwen:
-    description: On-demand Qwen3 ASR OpenAI-compatible provider
+    description: Japanese Qwen3-ASR 1.7B FP32 with T3 LoRA step 160, file upload and WebSocket /v1/audio/transcriptions/stream
     providers:
       - name: asr
         capability: speech.stt
@@ -396,14 +378,6 @@ agentProfiles:
         route: tts-voicevox
         publicModel: voicevox-core
         readiness: tts-speech
-  tts-english:
-    description: Resident CPU English KittenTTS Nano FP32 provider with Rosie and Hugo voices
-    providers:
-      - name: tts-english
-        capability: speech.tts.english
-        route: tts-kittentts-nano
-        publicModel: kitten-tts-nano-0.8-fp32
-        readiness: tts-speech
   tts-expressive:
     description: Explicit Qwen3 expressive speech provider
     providers:
@@ -422,7 +396,7 @@ agentProfiles:
         publicModel: ruri-v3-130m
         readiness: embedding
   asr-granite:
-    description: Granite Speech 4.1 2B Q8 Vulkan provider for Japanese and English short voice dialogue
+    description: Optional Granite Speech 4.1 2B Q8 Vulkan, explicit selection only
     providers:
       - name: asr
         capability: speech.stt
@@ -458,8 +432,8 @@ agentProfiles:
           safetyMarginTokens: 1976
       - name: asr
         capability: speech.stt
-        route: stt-granite
-        publicModel: granite-speech-4.1-2b
+        route: stt-qwen
+        publicModel: qwen3-asr-1.7b
         publishModel: false
         readiness: stt-transcription
       - name: tts
@@ -474,12 +448,6 @@ agentProfiles:
         publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
-      - name: tts-english
-        capability: speech.tts.english
-        route: tts-kittentts-nano
-        publicModel: kitten-tts-nano-0.8-fp32
-        publishModel: false
-        readiness: tts-speech
       - name: system-one
         capability: decision.system-one
         route: system-one-ruri
@@ -523,8 +491,8 @@ agentProfiles:
           safetyMarginTokens: 1976
       - name: asr
         capability: speech.stt
-        route: stt-granite
-        publicModel: granite-speech-4.1-2b
+        route: stt-qwen
+        publicModel: qwen3-asr-1.7b
         publishModel: false
         readiness: stt-transcription
       - name: tts
@@ -539,12 +507,6 @@ agentProfiles:
         publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
-      - name: tts-english
-        capability: speech.tts.english
-        route: tts-kittentts-nano
-        publicModel: kitten-tts-nano-0.8-fp32
-        publishModel: false
-        readiness: tts-speech
       - name: system-one
         capability: decision.system-one
         route: system-one-ruri
@@ -579,8 +541,8 @@ agentProfiles:
           safetyMarginTokens: 1976
       - name: asr
         capability: speech.stt
-        route: stt-granite
-        publicModel: granite-speech-4.1-2b
+        route: stt-qwen
+        publicModel: qwen3-asr-1.7b
         publishModel: false
         readiness: stt-transcription
       - name: tts
@@ -595,12 +557,6 @@ agentProfiles:
         publicModel: ruri-v3-130m
         publishModel: false
         readiness: embedding
-      - name: tts-english
-        capability: speech.tts.english
-        route: tts-kittentts-nano
-        publicModel: kitten-tts-nano-0.8-fp32
-        publishModel: false
-        readiness: tts-speech
       - name: system-one
         capability: decision.system-one
         route: system-one-ruri

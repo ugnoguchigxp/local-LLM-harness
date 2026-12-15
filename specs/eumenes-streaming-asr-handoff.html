@@ -1,0 +1,214 @@
+<article lang="ja">
+  <h1>Eumenesの通常音声対話で日本語を逐次認識するための実装依頼</h1>
+  <p>
+    2026年12月15日にEumenesの <code>origin/main</code>
+    <code>b8b844d3a178ac43ced9b7f8704a21962212b2e2</code> と、LARMの配備用ソース・稼働版
+    <code>e9035dc4ae6ce0e9b1f0df486c9b5c1490b57a19</code>、実効カタログ
+    <code>73a2efc1646274d79c66ed86299d64e0561e798156963bcd2bf86ede9e2e1e49</code>
+    を照合した。<a href="./miyabi-qwen17-stream-readiness-2026-12-15.html#deployment"
+      >LARMの配備記録と実測結果</a
+    >
+    と<a href="./eumenes-streaming-speech-handoff.html">音声合成側の実装依頼</a>を参照できる。
+    以下はEumenesの実装担当に渡す依頼文。Eumenes側での受入はこれから行う。
+  </p>
+  <section id="prompt">
+    <h2>実装担当に渡すプロンプト</h2>
+    <p>
+      Eumenesの通常音声対話で、マイク入力を発話中からLARMの日本語ASRへ送り、話している途中に文字起こしを表示・訂正できるようにしてください。
+      利用者が言い終わってから送信するまでの無音待ちを補正に使い、送信時に録音全体を再認識する待ち時間をなくすのが目的です。
+      発話終了と会話への送信はEumenesが管理し、同じ発話から起こすLLMの応答は1回にしてください。
+      LARM側は配備済みです。変更範囲はEumenesです。
+    </p>
+    <h3>現状を把握して変更範囲を決める</h3>
+    <p>
+      Eumenesの
+      <code>AGENTS.md</code
+      >、<code>docs/larm.md</code>、<code>spec/sdk-refactoring-2026-12-13/voice.md</code>、
+      <code>spec/streaming-speech-2026-12-13.md</code> と既存の音声入力設計を先に確認してください。
+      旧設計書の「LARM側の追加仕様（未実装）」に対応する実際の通信仕様を以下に記します。
+      Webとbackend間で追加する通信、発話の所有者、取消、30秒の区切りを設計に明記し、設計変更時の合意手順に従ってください。
+    </p>
+    <ul>
+      <li>
+        <code>web/src/domains/audio/controller/</code> の
+        <code>index.ts</code>、<code>speech-detector.ts</code>、
+        <code>resample.ts</code> で録音・発話判定・変換を確認してください。
+        <code>web/src/domains/voice-dialogue/hooks/</code> の
+        <code>index.ts</code>、<code>segment-upload.ts</code>、
+        <code>input-session.ts</code
+        >、<code>transcription.ts</code>、<code
+          >input-commit.ts</code
+        >
+        で発話IDの発行から送信までを追ってください。
+      </li>
+      <li>
+        <code>client/voice-dialogue.ts</code> と
+        <code>api/domains/voice-dialogue/</code> のコントローラー、
+        <code>service/intake.ts</code
+        >、<code>service/input.ts</code>、<code
+          >service/input-events.ts</code
+        >
+        が担当する受付・順序・採用・画面通知を維持してください。従来の
+        <code>voiceSend</code> は録音完了後にWAVを渡すため、
+        発話開始時に送信経路を開き、WebからbackendへPCMを順次渡せるようにしてください。
+      </li>
+      <li>
+        <code>api/domains/inference/service/voice-inference.ts</code> と
+        <code>attempt-work.ts</code> を通るASR依頼に逐次入力を接続してください。
+        <code>api/domains/larm/service/transcription.ts</code> の言語検証と、同じディレクトリの
+        <code>speech-socket.ts</code>
+        の接続先検証、認証、取消時の処理を参考にしてください。
+        ASR用とTTS用のソケットは独立させ、両者を同時に使えるようにしてください。
+      </li>
+    </ul>
+    <h3>接続と音声の送り方</h3>
+    <ol>
+      <li>
+        保存済みのLARM設定、選択中のProfileとcatalogから
+        <code>asr</code>（<code>speech.stt</code>、
+        <code>openai.audio-transcriptions.v1</code>）を取得し、既存のAgent
+        Connectionでclaimしてください。 <code>asrRequestLanguage</code> が
+        <code>ja</code> になる通常のLARM音声入力を対象にします。
+        モデル名、Profile名、ホスト、ポートは固定しないでください。非日本語、クラウド、ファイル入力、Liveの既存経路を保ってください。
+      </li>
+      <li>
+        LARMへの接続はbackendが担当します。claimに対応する検証済みのASR endpoint
+        <code>/v1/audio/transcriptions</code> に
+        <code>/stream</code> を足し、HTTPはWS、HTTPSはWSSに変換します。
+        同一オリジン、パス、権限を照合し、接頭辞を保って
+        <code>/v1</code> の重複を防いでください。
+        <code>GET /v1/audio/transcriptions/stream</code> のUpgrade時に
+        <code>Authorization: Bearer &lt;ASR Providerのtoken&gt;</code> をヘッダーに付けます。
+        資格情報をブラウザー、URL、ログに渡さず、更新・再claim・解放・失効を既存の管理に合わせてください。
+        保存済み設定と
+        <code>ready</code>
+        で対応を確認し、モデル名から対応を推測しないでください。
+      </li>
+      <li>
+        既存の発話検出で開始を確認したら <code>utteranceId</code> を確保します。
+        検出前の最大1秒の音声を含め、接続準備中のサンプルを上限のあるメモリに保持し、順番に一度ずつ送ります。
+        既存の連続リサンプラーの状態をフレームごとにリセットせず、末尾の残りも回収してください。
+        Webとbackend間は既存の認証・画面所有権を守り、音声と途中の認識結果を双方向に渡せる方式を選んでください。
+      </li>
+    </ol>
+    <h3>backendとLARMの通信例</h3>
+    <p>
+      山括弧内はclaimの実値に置き換えてください。区間ごとに新しいidを使います。UUIDを利用でき、
+      許容文字は半角英数字、ピリオド、ハイフン、アンダースコアで1〜128文字です。以下の文とサンプル位置は説明用です。
+    </p>
+    <pre><code>送信  {"type":"start","id":"u1","model":"&lt;provider.model&gt;","language":"ja","sample_rate":16000,"channels":1,"format":"s16le"}
+受信  {"type":"ready","id":"u1","model":"&lt;provider.model&gt;","language":"Japanese","sample_rate":16000,"channels":1,"format":"s16le","max_samples":480000}
+送信  PCMのバイナリフレームを順次送信。無音中も継続
+受信  {"type":"partial","id":"u1","revision":1,"text":"三十","samples":32000,"language":"Japanese"}
+受信  {"type":"correction","id":"u1","revision":2,"text":"三十分です。","samples":44800,"language":"Japanese"}
+送信  {"type":"commit","id":"u1"}
+受信  {"type":"done","id":"u1","revision":2,"text":"三十分です。","language":"Japanese","corrected":true}</code></pre>
+    <ul>
+      <li>
+        <code>ready</code> のid、モデル、音声形式、上限を照合してから、16
+        kHz・モノラル・符号付き16ビットリトルエンディアンの生PCMを送ります。
+        推奨は20ミリ秒ごとに320サンプル、640バイト。1フレームは正の偶数バイトで最大65,536バイトです。
+        WAVヘッダーやBase64を付けず、無音も送ってください。送信待ちの量を制限し、音声を黙って落とさないでください。
+      </li>
+      <li>
+        <code>partial</code> と
+        <code>correction</code> はその区間の全文です。新しい
+        <code>revision</code> ごとにその区間だけを置き換えます。
+        短くなる訂正も反映し、重複・逆順・別id・旧世代の更新を無視してください。<code
+          >samples</code
+        >
+        は区間先頭から認識に使った末尾までのサンプル数です。 ASRのrevisionとEumenesの
+        <code>VoiceTurn.revision</code> は別々に扱います。
+      </li>
+      <li>
+        <code>done</code>
+        のrevisionは直前の表示と同じ場合があります。終端として処理し、全文を追記しないでください。
+        <code>done</code
+        >、<code>cancelled</code>、<code
+          >error</code
+        >
+        の受信後に次のidを開始できます。 確定処理まで待つ操作は
+        <code>{"type":"finish","id":"u1"}</code>、 破棄は
+        <code>{"type":"cancel","id":"u1"}</code> です。終端を確認できない接続は破棄します。
+      </li>
+    </ul>
+    <h3>発話終了と会話への送信を分ける</h3>
+    <ol>
+      <li>
+        LARMは約160ミリ秒の無音で補正を始めます。補正は発話中にも届きます。
+        表示だけ更新し、Eumenesの無音待ちが終わる前に発話が再開したら同じ区間への送信を続けてください。
+        認識結果の到着で無音待ちを延長しないでください。
+      </li>
+      <li>
+        発話終了はEumenesの既存VADと保存済みの
+        <code>silenceMs</code> で判定します。
+        検証条件は最後の有声フレームから1,400ミリ秒です。ソースの初期値は1,500ミリ秒なので、利用者設定を固定値で上書きしないでください。
+        終了判定時に残りのPCMを送り、直ちにLARMへ
+        <code>commit</code> を送って最新の文を受け取ります。
+        さらに無音待ちや <code>finish</code> を重ねません。<code
+          >corrected:false</code
+        >
+        でも最新の文が返る場合があります。
+      </li>
+      <li>
+        画面の途中表示は未確定です。backendで
+        <code>done.text</code>
+        と言語を検証し、既存の推論結果の採用根拠、権限、世代、順序を照合して
+        <code>input_ready</code>
+        に進めてください。認識中にDBの書き込みを占有しないでください。
+        空の結果だけで新規の応答を起こさず、前の未送信入力との結合は既存規則を守ります。
+        画面所有者・未編集・送信待ち・新しい発話の有無を再確認し、既存の
+        <code>voiceCommit</code> から一度だけ会話へ送ります。 LARMの
+        <code>commit</code> 自体にLLM送信の効果はありません。
+      </li>
+      <li>
+        手修正、認識遅延による保留、購読切断、マイク停止、割り込み、世代変更、Liveとの排他を維持してください。
+        古い結果が手入力や次の手番を上書きしないようにし、破棄した認識からの履歴保存・自動送信を防ぎます。
+        確定済みの未送信文は既存の扱いを保ちます。TTS中の割り込みと半二重設定も尊重してください。
+      </li>
+    </ol>
+    <h3>長い発話と障害時の扱い</h3>
+    <p>
+      LARMは開始前の取り込み分と無音を含めて1区間最大480,000サンプル、30秒です。Eumenesの録音上限は60秒です。
+      <code>ready.max_samples</code> を超える前に、可能なら休止位置で内部区間を区切り、
+      <code>finish</code> と
+      <code>done</code>
+      で先行区間を閉じて次のidへ移る方式を検討してください。
+      待っている間の音声を保持し、区間をまたいでサンプルを欠落・重複させないでください。
+      区間と会話の手番を区別し、先行区間の確定だけではLLMに送らず、手番全体の採用根拠を残します。
+      分割中の失敗や取消で不完全な文を自動送信しないでください。
+    </p>
+    <p>
+      既存の
+      <code>POST /v1/audio/transcriptions</code>
+      とWAV分割処理を残します。WebSocketとRESTは同じASRの1枠を共有します。
+      同じ音声の二重認識、途中失敗時の無断再送、モデルの自動切替を避けてください。
+      非対応、<code>busy</code>、認証失効、切断、送信詰まりでは既存のエラー・保留・再接続規則に従ってください。
+      音声、認識本文、認証情報、Providerの生応答をログに残さないでください。
+    </p>
+    <h3>試験と報告</h3>
+    <ul>
+      <li>
+        固定時計と模擬ソケットで、録音終了前にPCMが届くこと、途中結果の全文置換、短い休止後の再開、同じrevisionの終端、
+        補正未完了、無音、旧世代、手修正、取消、切断、30秒境界、連続発話、LLM二重送信ゼロを試験してください。
+        1,400ミリ秒と別の設定値で、無音待ちを二重に足していないことを確認します。
+      </li>
+      <li>
+        <code>bun run verify -- --domain audio --domain voice-dialogue --domain inference --domain larm</code>
+        と影響を受けた利用側の検査を行い、<code>tests/browser/voice-input.spec.ts</code>
+        などを個別に消音実行してください。
+        ASRとTTSの同時動作、割り込み、Live切替も確認してください。
+      </li>
+      <li>
+        同じ日本語音声を実時間で再生し、従来のWAV経路と逐次経路を別々に比較してください。
+        発話開始から初回表示まで、最後の有声フレームから補正・入力確定・LLM送信まで、無音待ち終了からLLM送信までを分け、
+        件数、中央値、P95、補正完了率、同じ正規化による文字誤り率、欠落・重複・取消後の誤送信件数を報告してください。
+        過去の100例を利用できる場合は、1.4秒時点の文字精度90%以上を目標として同条件で評価してください。
+      </li>
+      <li>
+        変更ファイル、設定方法、従来経路への戻し方、固定試験・実接続・実機器の結果と未確認事項を分けて報告してください。
+        実機器での3往復を確認するまでは実会話の受入を未完了として扱ってください。
+      </li>
+    </ul>
+  </section>
+</article>

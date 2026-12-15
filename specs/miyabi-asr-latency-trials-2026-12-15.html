@@ -1,0 +1,462 @@
+<article lang="ja">
+  <h1>日本語ASRの初文字を早める論文と比較実験</h1>
+  <p>
+    2026年12月15日、<a href="./miyabi-asr-training-plan-2026-12-14.html#latency">前回の初文字測定</a
+    >を起点に、 日本語の因果Conformerで学習法2つと入力の待ち方を比較した。
+    <strong>次の対照条件には、公開重みのまま畳み込みの開始を早めた版を残す。</strong>
+    Miyabiの32本で発話開始から初文字までの中央値は356.8ミリ秒から317.4ミリ秒になった。
+    遅延を抑える追加学習による上積みはこの規模では確認できなかった。実験はローカルに限定し、配備は変更していない。
+  </p>
+  <p>
+    続く<a href="./miyabi-asr-100-trials-2026-12-15.html">100例での反復試験</a>では、
+    Delayed-KD、TrimTail、層の省略、FastEmitを比較し、別に入力の前半20ミリ秒で処理を始める方法を確認した。
+  </p>
+  <aside>
+    <h2>会話で欲しい速さ</h2>
+    <p>
+      利用者が話し始めてから、外部LLMが最初の空でない途中結果を受け取れるまでをTTFTとする。
+      ここでは認識関数が返るまでを測った。マイク、通信、エコー除去とLLMの処理は含まない。
+      「待って」の「ま」を早く返せても「まだ」との区別には続きが要る。
+      初文字の正否、撤回、重要語の確定、最終的な読みの誤りを併記する。
+    </p>
+    <p>
+      40ミリ秒は入力間隔。短縮後も50ミリ秒以内の初文字は32本中0本。
+      かなを出すモデルなので、漢字・数字・句読点を含む自然な書き起こしは別途評価する。
+    </p>
+  </aside>
+  <section id="papers">
+    <h2>論文から選んだ7つの候補</h2>
+    <p>
+      最初は、推論時に先読みや別のモデルを追加せず、手元のCTCで損失だけを差し替えられる2本を選んだ。
+      論文の遅延は多くが単語・文字の参照時刻との差で、発話開始からのTTFTとは起点が違う。
+      それぞれの改善幅を足して日本語の予測値にはしない。
+    </p>
+    <table>
+      <caption>
+        原論文の条件と、このモデルで確かめること
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">出典</th>
+          <th scope="col">得られた知見</th>
+          <th scope="col">次の判断</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">
+            Yaoら <cite>Delay-penalized CTC</cite> <code>2305.11539</code>
+          </th>
+          <td>
+            正解文字に入るのが遅い経路ほど重みを下げる。表1のLibriSpeech
+            test-cleanで係数0から0.010にすると、正しく認識した単語の平均開始遅延は273から108ミリ秒、単語誤り率は4.56%から5.32%。
+          </td>
+          <td>試行済み。係数を大きくしただけで遅延と精度を両立できるとは限らない。</td>
+        </tr>
+        <tr>
+          <th scope="row">
+            Tianら <cite>Peak-First CTC</cite> <code>2211.03284</code>
+          </th>
+          <td>
+            次フレームの予測を今の予測の教師にする。表1のAISHELL-1
+            test、先読み510ミリ秒のTransformerで係数3の平均ピーク遅延は384.95から283.22ミリ秒、文字誤り率は7.03%から6.84%。
+          </td>
+          <td>
+            試行済み。手元は先読み0のConformerで、学習量も異なる。平均ピークと先頭1文字を分ける。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">
+            Songら <cite>TrimTail</cite> <code>2211.00522</code>
+          </th>
+          <td>
+            訓練中に末尾の特徴をランダムに短くする。表1のAISHELL-1、640ミリ秒チャンクのConformer
+            CTCで上限50のとき、先頭遅延の中央値は230から220ミリ秒、末尾は210から60ミリ秒。
+          </td>
+          <td>
+            短い返事の語尾に使う候補。終端判定の待ちと文字を出す時間を別に測り、否定の脱落を調べる。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">
+            Liら <cite>Delayed-KD</cite> <code>2505.22069</code>
+          </th>
+          <td>
+            全文を見られる教師と逐次処理する生徒の出力時刻にずれを許して蒸留する。表1のAISHELL-1で40ミリ秒チャンク、ずれ80ミリ秒の逐次CERは6.11%、先頭文字の参照終了からの遅延中央値は140ミリ秒。比較元のU2++は7.76%、170ミリ秒。
+          </td>
+          <td>
+            初文字の学習で次に試す候補。同じかな語彙を持つ教師を用意し、許容幅0、40、80ミリ秒を比較する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">
+            Norooziら <cite>Stateful Conformer with Cache-based Inference</cite>
+            <code>2312.17279</code>
+          </th>
+          <td>
+            参照できる時間の範囲を制限し、前の計算を再利用する。何秒分を待つかと何フレーム再計算するかを分離できる。
+          </td>
+          <td>
+            現行版も注意と畳み込みの履歴を保持する。今回の入力待ちの短縮は、手元の前処理を読み解いて作った独自の変更。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">
+            Houら <cite>CTC Blank Triggered Dynamic Layer-Skipping</cite>
+            <code>2401.02046</code>
+          </th>
+          <td>中間層が高い確率で文字なしと予測する時刻に、後段の演算を省く。</td>
+          <td>
+            同時発話でCPU負荷が問題になったときに試す。処理時間、状態の更新、小声の消失を調べる。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">
+            Yuら <cite>FastEmit</cite> <code>2010.11148</code>
+          </th>
+          <td>Transducerの系列学習で文字の出力を促す。現在のCTCとは経路の定義が異なる。</td>
+          <td>RNN-Tとの比較に進んだ場合に限り、同じ認識器で係数の有無を比べる。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      表の番号はarXivの識別子。Miyabiで使ったMeanFlowについては、<a
+        href="./miyabi-asr-training-plan-2026-12-14.html#speedup"
+        >CTCと生成モデルの計算の違い</a
+      >を参照。
+    </p>
+  </section>
+  <section id="release">
+    <h2>最初の40ミリ秒をどこで取り戻せたか</h2>
+    <p>
+      周波数分析は16 kHzの音を10ミリ秒ごとに処理し、窓の中心より12.5ミリ秒先まで使う。
+      最初の40ミリ秒の入力で確定できる特徴は3個。配布版は4個そろうまで待つので、
+      40ミリ秒ずつ渡すと最初の計算は2回目の呼び出しになる。
+    </p>
+    <p>
+      時間方向に幅3、歩幅2の因果畳み込みを2回使うため、0から数えた出力時刻
+      <var>t</var> に必要な特徴は <code>4t−6</code> から
+      <code>4t</code> まで。先頭より前はゼロで埋める。
+      出力0は特徴0が確定すれば計算できる。試作版はこの条件で出力し、直前2出力分までの特徴を再利用する。
+      前処理の一部を再計算するが、エンコーダーに渡すのは新しい出力だけ。音声の先読み、重み、区切り方は変えない。
+    </p>
+    <table>
+      <caption>
+        Miyabi 16文×2声を初文字まで実時間で供給。単位はミリ秒、中央値／95パーセンタイル
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">重み</th>
+          <th scope="col">配布版の待ち方</th>
+          <th scope="col">短縮後</th>
+          <th scope="col">録音ごとの短縮幅の中央値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">公開重み</th>
+          <td>356.8／617.2</td>
+          <td>317.4／578.1</td>
+          <td>39.8</td>
+        </tr>
+        <tr>
+          <th scope="row">通常CTC</th>
+          <td>356.2／517.3</td>
+          <td>316.5／477.6</td>
+          <td>39.6</td>
+        </tr>
+        <tr>
+          <th scope="row">Delay-penalized CTC、0.025</th>
+          <td>356.4／517.4</td>
+          <td>316.4／477.7</td>
+          <td>39.8</td>
+        </tr>
+        <tr>
+          <th scope="row">Peak-First CTC、1</th>
+          <td>355.9／517.0</td>
+          <td>316.2／477.3</td>
+          <td>39.7</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      追加学習版の実時間試験はすべて乱数シード42。同じ行の変更前後で32本すべての最初の表示と最終かな列が一致した。
+      公開重みでは最初のかなが自動参照と合ったのは22本。初文字に必要な入力の中央値は350から310ミリ秒になり、
+      その呼び出しの処理時間の中央値は6.19から6.46ミリ秒に増えた。約40ミリ秒の短縮は音を待つ時間の差で説明できる。
+      異なる重み間の1ミリ秒未満の差は優劣の根拠にしない。
+    </p>
+    <p>
+      日本語の実声266本でも、公開重みで同じ音を40ミリ秒ずつ送り、必要な入力の長さを比較した。
+      <strong>265本で40ミリ秒分早まり、1本は同じ。遅くなった録音は0本。</strong>
+      変わらなかった1本は8秒の区切りで初めて文字が現れた。最初の表示と最終かな列は前後でそれぞれ全件一致。
+      参照の先頭かなに合った166本に絞っても165本が早くなった。双方で7本は最初のかなと最終結果の先頭が異なる。
+      実声は待機を省いた再生なので、ここでの差は入力音声の長さであり、実時間の計測値は上表だけである。
+    </p>
+  </section>
+  <section id="training">
+    <h2>同じ教材で損失だけを変えた15回の追加学習</h2>
+    <p>
+      焼きマスク（Yakimask）の
+      <code>kikimimi-hiragana-9m-v2</code> は、注意機構と畳み込みを組み合わせた
+      12層の因果Conformer。9,129,446個のパラメーターのうち、末尾2層と出力層の1,455,958個を更新した。
+      通常CTC、遅延ペナルティ2段階、Peak-First
+      2段階を、シード42、73、2026でそれぞれ公開重みから学習した。
+      各条件は8本ずつ160更新。シードごとに教材順のハッシュを照合し、更新回数と学習率をそろえた。
+    </p>
+    <ul>
+      <li>
+        遅延ペナルティはYaoらの式9をPyTorchで実装した。長さ
+        <var>T</var> の発話で新しい正解文字へ入るときだけ、 経路の対数スコアに
+        <code>λ × ((T−1)/2 − t)</code>
+        を加える。同じ文字にとどまる間とblankには加えない。
+      </li>
+      <li>
+        Peak-FirstはTianらの式3〜5に従い、時刻 <var>t</var> の分布が次の時刻の分布に近づくよう、
+        <code>KL(p[t+1] || p[t])</code>
+        の和を通常CTC損失に加えた。温度は10。次の時刻の教師側には勾配を流さない。
+      </li>
+    </ul>
+    <table>
+      <caption>
+        初文字が出る時刻と最終的な読みの比較。時刻の基準は同じシードの通常CTC
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">学習条件</th>
+          <th scope="col">実声で早い／同じ／遅い</th>
+          <th scope="col">実声の初文字の平均差</th>
+          <th scope="col">実声の最終かなCER</th>
+          <th scope="col">Miyabiの最終かなCER</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">公開重み</th>
+          <td>比較前</td>
+          <td>比較前</td>
+          <td>23.14%</td>
+          <td>16.77%</td>
+        </tr>
+        <tr>
+          <th scope="row">通常CTC</th>
+          <td>対照</td>
+          <td>0 ms</td>
+          <td>22.92%</td>
+          <td>15.84%</td>
+        </tr>
+        <tr>
+          <th scope="row">遅延ペナルティ 0.010</th>
+          <td>2／796／0</td>
+          <td>−0.10 ms</td>
+          <td>22.93%</td>
+          <td>15.84%</td>
+        </tr>
+        <tr>
+          <th scope="row">遅延ペナルティ 0.025</th>
+          <td>3／795／0</td>
+          <td>−0.15 ms</td>
+          <td>22.93%</td>
+          <td>15.84%</td>
+        </tr>
+        <tr>
+          <th scope="row">Peak-First 1</th>
+          <td>7／778／13</td>
+          <td>+1.35 ms</td>
+          <td>23.04%</td>
+          <td>15.73%</td>
+        </tr>
+        <tr>
+          <th scope="row">Peak-First 3</th>
+          <td>13／730／55</td>
+          <td>+5.86 ms</td>
+          <td>23.39%</td>
+          <td>15.63%</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      <strong>初文字の比較。</strong
+      >同じ録音を区切らず因果モデルに通し、最初の非blankが出るフレームの差を40ミリ秒単位で比較した。
+      凍結層の出力を再利用し、推論の実行時間は含めていない。実声266本×3シードの延べ798組で、録音は同じものを繰り返している。
+      平均差が1ミリ秒未満でも、個々の録音は40ミリ秒単位で変わる。全条件で初文字があり、Miyabiは各条件とも96組すべてで時刻が同じだった。
+      0.025で両方が正しい先頭かなを返した実声は延べ500組で、早まったのは2組。 Peak-First
+      3では先頭かなの正解が通常CTCの500組から476組に減った。
+    </p>
+    <p>
+      <strong>読みの評価。</strong
+      >かなの編集距離の合計を参照文字数で割り、追加学習版ではシード間で平均した。
+      最終列は配布版の<code>Live.push</code>に音声をまとめて渡し、無音、8秒上限での分割、直前の音の再利用、最終処理を含めて採点した。
+      公開重みでは40ミリ秒ずつ渡した場合と全298本で最終列が一致した。区切りを省いた公開重みの実声CERは53.89%となり、
+      区切りを含めた23.14%から大きく外れる。フレームの比較に使った計算から最終精度を判断しない。
+    </p>
+    <p>
+      実声の同じ文を読んだ録音をまとめ、135文を復元抽出する対応付きブートストラップを1万回行った。
+      シードは固定し、各文の誤り数を3シードで平均した。通常CTCの公開重みからの差は−0.217ポイント。
+      95%区間は約−0.426〜+0.00005ポイントで0を含む。通常CTCからの差は遅延ペナルティ0.025で
+      +0.008ポイント（−0.015〜+0.031）、Peak-First 3で+0.462ポイント（+0.304〜+0.636）。
+      この区間は文の選び方に対する変動だけを示す。読みの自動変換の誤りや会話音声への適用までは評価できない。
+    </p>
+    <p>
+      通常CTCにも共通してMiyabiの遅い側の初文字が早まった。32本の95パーセンタイルは数本の影響を強く受けるので、
+      今回はどの追加学習版も採用を保留する。限られた教材と更新範囲での結果で、論文の大規模学習における効果は否定できない。
+    </p>
+  </section>
+  <section id="next">
+    <h2>小さな改善を積み上げる順番</h2>
+    <ol>
+      <li>
+        <strong>正しい初文字が安定するまでの時間を測れるようにする。</strong>
+        会話の実声で発話開始、最初のかなと重要語の終わりを人手で付ける。
+        同じ話者の「ま」「まだ」「待って」や「うん」「ううん」、無発話、Miyabiの再生だけを含める。
+        最初の表示、正しい先頭かながその後も残った時刻、割り込みの誤判定を別に集計する。
+      </li>
+      <li>
+        <strong>先頭にはDelayed-KDを試す。</strong>
+        同じかな語彙で全文を見られるCTC教師が必要。教師の精度を先に確認し、通常CTC、ずれ0、40、80ミリ秒を同じ実声と合成音声で比べる。
+        現在の因果モデルの注意マスクだけを外した教師は精度確認が済むまで使わない。
+      </li>
+      <li>
+        <strong>末尾にはTrimTailを試す。</strong>
+        比較用に加えた末尾の無音を除いてから、学習中だけ末尾を最大0、300、500ミリ秒切る。
+        短い発話では半分以上切らず、正解のCTC経路が残る場合を対象にする。
+        最後のかなが出る時刻と発話確定の時刻を分け、「行かない」の「ない」や訂正の後半が消える条件を落とす。
+      </li>
+      <li>
+        <strong>同時実行で演算が詰まる場合は層の省略を試す。</strong>
+        中間層でblankの確率を測り、まず後段を省略できそうな割合だけを記録する。
+        次にキャッシュの整合と小声の再現率を確認し、推論時間と音切れの改善を判断する。
+      </li>
+    </ol>
+    <p>
+      次回からは短縮版を固定して1条件ずつ変える。比較行に、変更点、同一の対照、データ版、更新数、正しい初文字の中央値と
+      95パーセンタイル、読みCER、重要語の取りこぼし、誤反応、採否を書く。
+      単独で有望だった方法だけを組み合わせ、同じ音声で再び測る。 最終試験には<a
+        href="./miyabi-asr-training-plan-2026-12-14.html#acceptance"
+        >未使用の実声と同時発話の評価</a
+      >を残す。
+    </p>
+  </section>
+  <section id="reproduce">
+    <h2>教材、測定条件、再現方法</h2>
+    <table>
+      <caption>
+        学習と開発用のデータ。表記が同じ文と波形のハッシュについて、学習用と評価用の重複を除外した
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">用途</th>
+          <th scope="col">音声／異なる文</th>
+          <th scope="col">参照と限界</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">学習</th>
+          <td>524本／281文、約27分</td>
+          <td>
+            Miyabiの学習用に保存していたQwen系505本と再利用19本。採用済み、音素誤り率0、WAVのハッシュ一致を確認した。刈り込み前の区間も含むkana-whisper由来の自動転写を仮の教師とした。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">同じ教材の検証用</th>
+          <td>90本／48文</td>
+          <td>すべて「準備ができたので」で始まるため、初文字の汎化を判断する材料から外した。</td>
+        </tr>
+        <tr>
+          <th scope="row">Miyabi</th>
+          <td>32本／16文、322文字</td>
+          <td>
+            前回の1.4倍速、ladyとdandy。保存済みの自動転写を参照とする。TTSの読み違いとASRの誤りの切り分けには聴取が必要。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">日本語の実声</th>
+          <td>266本／135文、17,229文字</td>
+          <td>
+            ConneauらのFLEURS日本語開発用の全朗読。元のテキストをpyopenjtalkの発音からかなに変換した。固有名や助詞などの読みは人手確認をしていない。学習と最終試験には使用しない。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      実声はファイルごとに最大振幅を0.8にそろえた。ファイル全体を使うオフラインの処理で、実機の音量調整は未検証。
+      冒頭の環境音がしきい値を超えることがあるため、実声は同じ録音の時刻差に限って評価した。
+      全入力を16 kHzに変換し、前に320ミリ秒、後ろに640ミリ秒と40ミリ秒境界までの無音を追加。
+      Miyabiの発話開始は10ミリ秒ごとの実効値が初めて−40 dBFS以上になった区間の先頭で近似した。
+    </p>
+    <details>
+      <summary>固定した版、出典と実行記録</summary>
+      <ul>
+        <li>
+          焼きマスクのモデルと推論コードは <code>Yakimask/kikimimi-hiragana-9m-v2</code>、 版
+          <code>8d3a562d7ae2fa637e3e133271a1afa950f94fab</code>、CC BY 4.0。
+          重みとコードは実験先の<code>upstream</code>に置き、<code>kikimimi.py</code>で照合する。
+          変更は実験用の別クラスと追加学習した層の別保存で行った。
+        </li>
+        <li>
+          Googleの<code>google/fleurs</code>、版
+          <code>70bb2e84b976b7e960aa89f1c648e09c59f894dd</code>、
+          <code>data/ja_jp</code
+          >の<code>dev.tar.gz</code>と<code>dev.tsv</code>、CC
+          BY 4.0。 Conneauら <cite>FLEURS</cite>（arXiv
+          2205.12446）。テスト用の音声は使用していない。
+        </li>
+        <li>
+          Ryzen AI MAX+ 395、CPU、FP32。Python 3.13.15、PyTorch 2.11.0、NumPy 2.4.6、SciPy 1.18.1、
+          soundfile 0.14.0、safetensors 0.8.0、pyopenjtalk-plus 0.4.1.post10。
+          学習は2スレッド。AdamW、重み減衰0.01、学習率は末尾2層が0.00001、出力層が0.00005、
+          16更新で引き上げ、勾配ノルム上限1。バッチ正規化の統計を固定。損失は各発話の参照文字数で割って平均した。
+        </li>
+        <li>
+          実時間試験は各重みでCPUの1コアに固定し、各方式を3本でウォームアップした。
+          録音ごとに先に試す方式を交替し、初文字まで実時間で640サンプルずつ渡した。残りは待機を省いて最終列だけを確認した。
+          95パーセンタイルは線形補間。異なる重みの試験は別コアで実行した。
+        </li>
+        <li>
+          実験先は<code>/srv/ai/experiments/miyabi-asr/dpctc-20261214-jSLptYVq</code>。
+          学習順、損失、更新した層、予測、再生記録、集計<code>score.json</code>はリポジトリ外に保存した。
+          <code>prepare.py</code
+          >が参照する2つの保存済み教材と、上記の固定ファイルを使う。
+        </li>
+      </ul>
+    </details>
+    <details>
+      <summary>別の実験ディレクトリで再現するコマンド</summary>
+      <p>
+        ソースは<code>benchmarks/asr/streaming-ctc</code>。以下はリポジトリのルートで、実験時のPython環境を使用する例。
+        重みと公開開発セットは初回と同じファイルを参照する。実声の比較は1プロセスの例で、初回は8分割して実施した。
+      </p>
+      <pre><code>set -eu
+scripts="$PWD/benchmarks/asr/streaming-ctc"
+py=/srv/ai/experiments/miyabi-revised-20261213/venv/bin/python
+data=/srv/ai/experiments/miyabi-asr/dpctc-20261214-jSLptYVq
+export ASR_TRIAL_DIR="$(mktemp -d /srv/ai/experiments/miyabi-asr/repeat-XXXXXXXX)"
+export PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+cd "$ASR_TRIAL_DIR"
+ln -s "$data/upstream" "$data/dev.tar.gz" "$data/dev.tsv" .
+"$py" -m unittest discover -v -s "$scripts"
+"$py" "$scripts/prepare.py" .
+for seed in 42 73 2026; do
+  for cost in 0 0.01 0.025; do
+    "$py" "$scripts/trial.py" . "run-$seed-$cost" --seed "$seed" --penalty "$cost"
+  done
+  for weight in 1 3; do
+    "$py" "$scripts/trial.py" . "run-$seed-pfr-$weight" --seed "$seed" --pfr "$weight"
+  done
+done
+"$py" "$scripts/segmented.py" . base run-*
+taskset -c 2 "$py" "$scripts/replay.py" . base-replay.jsonl
+for run in run-42-0 run-42-0.025 run-42-pfr-1; do
+  taskset -c 2 "$py" "$scripts/replay.py" . "$run-replay.jsonl" --run "$run"
+done
+"$py" "$scripts/replay.py" . base-fleurs-0.jsonl --fast --fleurs
+"$py" "$scripts/score.py" . &gt; score.json</code></pre>
+      <p>
+        テストで係数0の損失・勾配を標準CTCと照合し、係数ありは小さい入力で全経路を列挙した。
+        Peak-Firstの教師側の勾配、可変長、途中で切った入力の畳み込み、無出力時の採点も検証した。
+        別ディレクトリで特徴量を再生成し、シード42の遅延ペナルティ0.025を再学習したところ、
+        特徴量、メタデータ、損失記録、更新した重み、予測の各ファイルが初回とバイト単位で一致した。
+      </p>
+    </details>
+  </section>
+</article>

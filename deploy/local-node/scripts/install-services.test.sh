@@ -54,6 +54,11 @@ fi
 mkdir -p "${test_root}/etc/systemd/system"
 printf '[Unit]\nDescription=obsolete native Provider\n' \
   >"${test_root}/etc/systemd/system/larm-native-qwen-provider.service"
+printf '[Unit]\nDescription=retired KittenTTS Provider\n' \
+  >"${test_root}/etc/systemd/system/kittentts-tts.service"
+mkdir -p "${test_root}/etc/polkit-1/rules.d"
+printf '// retired KittenTTS rule\n' \
+  >"${test_root}/etc/polkit-1/rules.d/52-larm-kittentts-runtime-control.rules"
 mkdir -p "${test_root}/usr/local/libexec/larm"
 printf '#!/usr/bin/env bash\n' \
   >"${test_root}/usr/local/libexec/larm/retire-legacy-websocket"
@@ -122,6 +127,9 @@ grep -F "disable llama-server.service qwen-asr.service whisper-asr.service voice
 [[ ! -e "${test_root}/usr/local/libexec/larm/retire-legacy-websocket" ]]
 [[ ! -e "${test_root}/etc/systemd/system/larm-native-qwen-provider.service" ]]
 grep -F "disable --now larm-native-qwen-provider.service" "${systemctl_log}" >/dev/null
+[[ ! -e "${test_root}/etc/systemd/system/kittentts-tts.service" ]]
+[[ ! -e "${test_root}/etc/polkit-1/rules.d/52-larm-kittentts-runtime-control.rules" ]]
+grep -F "disable --now kittentts-tts.service" "${systemctl_log}" >/dev/null
 [[ "$(stat -c '%a' "${test_root}/var/lib/larm/release-builder/signing-key.pem")" == "600" ]]
 [[ "$(stat -c '%a' "${test_root}/etc/larm/release-signing.pub")" == "644" ]]
 openssl pkey -pubin -in "${test_root}/etc/larm/release-signing.pub" -noout >/dev/null
@@ -170,7 +178,7 @@ LARM_INSTALL_TEST_MODE=1 \
 [[ -f "${gateway_root}/etc/systemd/system/larm-release-activator.path" ]]
 [[ -f "${gateway_root}/etc/systemd/system/larm-http-provider-monitor.timer" ]]
 for unit in llama-server.service llama-swap-worker.service qwen-asr.service whisper-asr.service qwen-tts.service larm-embedding.service laya-system-one.service ruri-system-one.service d1-system-one.service \
-  voicevox-tts.service kittentts-tts.service larm-music-ace-step.service larm-image-qwen21.service; do
+  voicevox-tts.service larm-music-ace-step.service larm-image-qwen21.service; do
   [[ ! -e "${gateway_root}/etc/systemd/system/${unit}" ]]
 done
 grep -F "enable larm-daemon.service" \

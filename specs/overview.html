@@ -22,6 +22,22 @@
         </tr>
       </thead>
       <tbody>
+        <tr data-kind="plan" data-state="proposed" data-domain="eumenes-streaming-asr-handoff">
+          <th scope="row">
+            <a href="./eumenes-streaming-asr-handoff.html"
+              >Eumenesの通常音声対話で日本語を逐次認識するための実装依頼</a
+            >
+          </th>
+          <td>
+            マイク入力、ASRのWebSocket、補正、会話への送信と受入条件をまとめた実装プロンプト。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>eumenes-streaming-asr-handoff</code></small
+            >
+          </td>
+          <td>2026-12-15。LARMは配備済み。Eumenesの実装と実機器での検証は別途行う。</td>
+        </tr>
         <tr data-kind="plan" data-state="proposed" data-domain="eumenes-streaming-speech-handoff">
           <th scope="row">
             <a href="./eumenes-streaming-speech-handoff.html"
@@ -119,6 +135,306 @@
             >
           </td>
           <td>2026-12-13。試聴でladyとdandyを選び、開発用の両声を1.4倍速に固定。配備変更なし。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-tts-dictionary">
+          <th scope="row">
+            <a href="./miyabi-tts-dictionary-2026-12-15.html"
+              >みやびの日本語TTS用音声辞書と公開コーパスの選定</a
+            >
+          </th>
+          <td>
+            専門語を読み上げた教師音声と公開音声の利用範囲、試聴と学習候補の区分を記録する。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-tts-dictionary</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。13語、合成122本のうち83本を学習候補とし、公開音声の一覧424件を照合した。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-ja-reading-regression">
+          <th scope="row">
+            <a href="./miyabi-ja-reading-regression-2026-12-15.html"
+              >Miyabi TTS の日本語読み上げ診断（2026-12-15）</a
+            >
+          </th>
+          <td>
+            短い語句と長い文で合成音声の読みがどう変わるかを比較する。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-ja-reading-regression</code></small
+            >
+          </td>
+          <td>2026-12-15。かな出力の音声認識による読みの診断。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="asr-keywords-ja">
+          <th scope="row">
+            <a href="./asr-keywords-ja-2026-12-15.html"
+              >日本語ASRの検証用辞書で寺院名と5分野の専門用語を測る</a
+            >
+          </th>
+          <td>
+            日本語の固有名詞と専門語について、指定表記・別表記・誤変換を分けて確認する。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>asr-keywords-ja</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。寺院関連22本と専門用語の試験60本で、T3の1.4秒時点、補正完了後、ファイル入力を比較した。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-qwen17-stream-readiness">
+          <th scope="row">
+            <a href="./miyabi-qwen17-stream-readiness-2026-12-15.html"
+              >Qwen3-ASR-1.7Bの逐次入力と日本語ASRの配備</a
+            >
+          </th>
+          <td>
+            下書きの再利用、20ミリ秒の逐次入力、発話中の補正、WebSocketと従来のファイル入力を確認。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-qwen17-stream-readiness</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。100本の速度と文字精度を比較。日本語追加学習版T3を既定にし、ファイルと逐次入力で動作を確認した。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-qwen17-asr-100-trials">
+          <th scope="row">
+            <a href="./miyabi-qwen17-asr-100-trials-2026-12-15.html"
+              >Qwen3-ASR-1.7Bの日本語ストリーミングと追加学習を100本で比較する</a
+            >
+          </th>
+          <td>
+            同じ日本語音声で初文字、全文精度、録音末尾からの確定時間を計測。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-qwen17-asr-100-trials</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。学習100本と評価100本を分離。日本語指定のFP32モデル1個で検証。配備変更なし。
+          </td>
+        </tr>
+        <tr data-kind="plan" data-state="proposed" data-domain="miyabi-qwen17-asr-post-training">
+          <th scope="row">
+            <a href="./miyabi-qwen17-asr-post-training-plan-2026-12-15.html"
+              >Qwen3-ASR-1.7Bを日本語会話向けにポストトレーニングする計画</a
+            >
+          </th>
+          <td>
+            FP32の1.7B単体で、音声計算の再利用、途中で待つ判断、日本語の短語・数字・訂正を順番に検証。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>miyabi-qwen17-asr-post-training</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。日本語指定を固定し、8本での再生試験と100本での教師作成から開始。200ミリ秒以内の初文字と発話終了後の確定を別々に判定する。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-asr-base-comparison">
+          <th scope="row">
+            <a href="./miyabi-asr-base-comparison-2026-12-15.html"
+              >日本語の会話に使うASRをGranite、Qwen3-ASR、kikimimiから選ぶ</a
+            >
+          </th>
+          <td>
+            実声266本で全文と200ミリ秒以内の初文字を採点。現行APIの上限に収まる136本も別に比較。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-asr-base-comparison</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。数字表記をそろえると12秒以内でGraniteは93.75%、1.7Bは94.49%。1.7Bは日本語512本の学習と日本語指定で、冒頭の出力が266本とも一致。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-qwen06-japanese">
+          <th scope="row">
+            <a href="./miyabi-qwen06-japanese-2026-12-15.html"
+              >Qwen3-ASR-0.6B単体で日本語100本を追加学習した結果</a
+            >
+          </th>
+          <td>
+            FP32のまま、合成と実声の配分を変えて日本語の全文と途中の初文字を比較。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-qwen06-japanese</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。記号11行の調整で実声の文字精度が89.69%から90.07%に改善。200ミリ秒以内の初文字正解は85/266のまま。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-qwen-asr-streaming">
+          <th scope="row">
+            <a href="./miyabi-qwen-asr-streaming-2026-12-15.html"
+              >Qwen3-ASRで日本語の最初の文字を200ミリ秒以内に返せるか</a
+            >
+          </th>
+          <td>
+            発話検出後の文字、初文字の追加学習、逐次認識、末尾の並列照合を評価。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-qwen-asr-streaming</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。初文字の正確な確定は200ミリ秒では困難。1.7Bの2段階判定で227本に表示し207本が正解。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-asr-accuracy">
+          <th scope="row">
+            <a href="./miyabi-asr-accuracy-2026-12-15.html"
+              >FP32で日本語の文字起こし精度90%を検証する</a
+            >
+          </th>
+          <td>
+            日本語朗読での確定文、先のかなを予測する補助学習、実声と合成音声の配分。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-asr-accuracy</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。Qwen3-ASRで確定文の文字精度93.66%。小型モデルの発音かなは実声100本で追加学習して78.26%。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-asr-100-trials">
+          <th scope="row">
+            <a href="./miyabi-asr-100-trials-2026-12-15.html"
+              >日本語ASRを100例で追加学習したときの正答率と初文字の遅延</a
+            >
+          </th>
+          <td>
+            4方式の反復比較、学習内外の全文一致、実声の誤り、20ミリ秒入力の検証。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-asr-100-trials</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。通常CTCで学習100本中72本、別の100本中62本が全文一致。Miyabiで初文字の中央値296.4ミリ秒。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-asr-latency-trials">
+          <th scope="row">
+            <a href="./miyabi-asr-latency-trials-2026-12-15.html"
+              >日本語ASRの初文字を早める論文と比較実験</a
+            >
+          </th>
+          <td>
+            論文7本、CTCの追加学習2方式、入力待ちの短縮、次に試す条件と採点方法。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-asr-latency-trials</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。Miyabiの32本で実時間の初文字を約40ミリ秒短縮。実声266本でも出力を照合。配備変更なし。
+          </td>
+        </tr>
+        <tr data-kind="plan" data-state="proposed" data-domain="miyabi-asr-training">
+          <th scope="row">
+            <a href="./miyabi-asr-training-plan-2026-12-14.html"
+              >Miyabi・Qwen・Irodoriの合成音声を使う日本語ASRの学習計画</a
+            >
+          </th>
+          <td>
+            24文の共通台本、生成後の読みと音質の検査、実声を使った比較学習、同時発話の評価。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>miyabi-asr-training</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。保存済み教材による遅延の予備実験を別記。3種類のTTSと実声を使う比較学習は未実施。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="proposed" data-domain="miyabi-asr-training">
+          <th scope="row">
+            <a href="./miyabi-asr-training-research-2026-12-14.html"
+              >みやびの発話中にも聞き取れる日本語ASRの学習に必要なもの</a
+            >
+          </th>
+          <td>
+            小型モデルの候補、実声と合成音声の使い分け、書き起こし、ROCmでの損失計算、重なりの評価案。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>miyabi-asr-training</code></small
+            >
+          </td>
+          <td>
+            2026-12-14の事前調査。既存WAVとCTC、RNN-Tの演算を確認。その後の学習結果は比較実験に記載。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="proposed" data-domain="miyabi-colab-training">
+          <th scope="row">
+            <a href="./miyabi-colab-training-2026-12-15.html"
+              >みやびの音声認識・合成をColabで学習し、PCで3日以内に仕上げる案</a
+            >
+          </th>
+          <td>
+            日本語ASRとTTSを統合したストリーミングモデルの新規学習。UltraとTPUでの月間予算、H100との比較、PCへの引き継ぎ条件。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>miyabi-colab-training</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。PCでは乱数でLoRAの更新を測定。クラウドの速度と統合モデルの精度は未検証。
+          </td>
+        </tr>
+        <tr data-kind="research" data-state="proposed" data-domain="miyabi-full-duplex-dialogue">
+          <th scope="row">
+            <a href="./miyabi-full-duplex-dialogue-2026-12-14.html"
+              >外部LLMとみやびで、話しながら聞ける日本語対話を作る案</a
+            >
+          </th>
+          <td>
+            認識の訂正、相づち、話者交代と、再生済みの範囲に応じた会話履歴の扱い。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>miyabi-full-duplex-dialogue</code></small
+            >
+          </td>
+          <td>2026-12-14。公開例とソース設定を確認。全二重対話の実機評価は未実施。</td>
+        </tr>
+        <tr data-kind="research" data-state="proposed" data-domain="miyabi-small-tts">
+          <th scope="row">
+            <a href="./miyabi-small-tts-research-2026-12-14.html"
+              >合成音声から日本語2声の小型TTSをゼロから学習する案</a
+            >
+          </th>
+          <td>
+            IrodoriとQwen3-TTSを教師にした公開例、台本の作り方、未学習の文での評価案。
+            <small
+              >分類: <code>research</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>miyabi-small-tts</code></small
+            >
+          </td>
+          <td>2026-12-14。既存の教材を再集計。小型モデルの学習と実機評価は未実施。</td>
         </tr>
         <tr data-kind="research" data-state="proposed" data-domain="miyabi-dual-streaming">
           <th scope="row">
@@ -1946,8 +2262,12 @@
         </tr>
         <tr
           data-kind="evidence"
-          data-state="current"
+          data-state="historical"
           data-domain="gemma4-kittentts-resident-provider"
+          data-successor="english-tts-provider-retirement-2026-12-15.html"
+          data-audit="point-in-time"
+          data-observed-on="2026-10-12"
+          data-target-revision="c5f5c318201ae2004cf3bc3c3a61c2573cf4bb62"
         >
           <th scope="row">
             <a href="./gemma4-kittentts-resident-provider-2026-10-12.html"
@@ -1957,13 +2277,40 @@
           <td>
             対象識別、英日TTS併存、CPU HTTP adapter、署名release準備と適用手順。<small
               >分類: <code>evidence</code> · 状態:
-              <code>current</code> · 正本領域:
+              <code>historical</code> · 正本領域:
               <code>gemma4-kittentts-resident-provider</code></small
             >
           </td>
           <td>
             2026-10-12
-            JST。本番反映済み。CPU常駐、Rosie／HugoのLARM経由生成とrelease後の常駐維持を検証。Eumenesの通常ttsはVOICEVOXを維持。
+            JST。本番反映済み。CPU常駐、Rosie／HugoのLARM経由生成とrelease後の常駐維持を検証。Eumenesの通常ttsはVOICEVOXを維持。<a
+              href="./english-tts-provider-retirement-2026-12-15.html"
+              rel="successor"
+              >後継の提供終了判断</a
+            >を参照。
+            <small data-audit-summary="true"
+              >2026-10-12のsource／release記録。対象release:
+              c5f5c318201ae2004cf3bc3c3a61c2573cf4bb62。</small
+            >
+          </td>
+        </tr>
+        <tr data-kind="decision" data-state="current" data-domain="english-tts-provider-retirement">
+          <th scope="row">
+            <a href="./english-tts-provider-retirement-2026-12-15.html"
+              >英語専用KittenTTS Providerの提供終了</a
+            >
+          </th>
+          <td>
+            学習済みTTSの品質を理由に、英語KittenTTSの常駐サーバー実装、Runtime、route、artifact登録、Profileをsourceから削除。<small
+              >分類: <code>decision</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>english-tts-provider-retirement</code></small
+            >
+          </td>
+          <td>
+            2026-12-15
+            JST。source変更を実施。稼働release・catalogにはまだ反映しておらず、確認時のsystemd
+            unitはactive。Ruri発話態度判定は別Providerとして維持。
           </td>
         </tr>
         <tr
@@ -2265,6 +2612,28 @@
             初回評価完了。Granite Vulkanが先行候補、本番変更なし。<small data-audit-summary="true"
               >時点監査: 2026-10-12、対象revision 05f0222eda4420fe86fb28efb4d89dec312afd0a。</small
             >
+          </td>
+        </tr>
+        <tr
+          data-kind="evidence"
+          data-state="current"
+          data-domain="whisper-large-v3-vs-turbo-hip-benchmark"
+        >
+          <th scope="row">
+            <a href="./whisper-large-v3-vs-turbo-hip-benchmark-2026-12-15.html"
+              >Whisper Large-v3とTurboの同一条件HIP速度比較</a
+            >
+          </th>
+          <td>
+            日本語TTS音声24本、Q5_0、beam 5、16 threadで全体応答と初回HTTP responseを測定。<small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>whisper-large-v3-vs-turbo-hip-benchmark</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。Turboの応答p95 0.479秒、Large-v3 0.893秒。HTTP
+            batch測定で部分文字streamingは未対応。
           </td>
         </tr>
         <tr data-kind="research" data-state="proposed" data-domain="asr-short-voice-model-research">

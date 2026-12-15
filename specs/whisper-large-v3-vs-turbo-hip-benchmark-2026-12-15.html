@@ -1,0 +1,135 @@
+<article lang="ja">
+  <h1>Whisper Large-v3とTurboのQ5_0・HIP速度比較</h1>
+
+  <p>
+    2026年12月15日、Ryzen AI Max+ 395 / Radeon 8060S上で、Whisper large-v3とlarge-v3-turboを
+    whisper.cpp HIP、Q5_0、同じ音声、同じデコード設定で測定した。通常稼働中のProviderには接続せず、
+    ループバックの一時サーバーを使った。両モデルを同時にロードし、推論要求は直列に送った。
+    モデルの認識精度は今回採点していない。
+  </p>
+
+  <aside>
+    <p>
+      <strong>結果。</strong
+      >Turboの全体応答p95は0.479秒、Large-v3は0.893秒で、今回の条件ではTurboが約1.87倍速かった。
+      ただしHTTP
+      endpointは音声ファイル全体を受け取ってから文字起こし結果を返すため、この値は発話中の初回部分文字までの
+      TTFTではない。
+    </p>
+  </aside>
+
+  <section id="method">
+    <h2>測定方法</h2>
+    <ul>
+      <li>
+        AMD Ryzen AI Max+ 395 / Radeon 8060S。whisper.cpp HIP build
+        <code>eacbd8234c6654cdbf2c377f72b2106875479bdc</code>。
+      </li>
+      <li>両方ともQ5_0、beam size 5、16 thread、日本語、timestampなし。</li>
+      <li>VOICEVOXで生成した日本語24音声。短文12本、長文12本、合計114.902秒。</li>
+      <li>
+        モデルごとにwarm-upを1回行い除外。各音声を3回、モデルの順を入れ替えながら測定。各モデル72リクエスト。
+      </li>
+      <li>
+        HTTP multipartの全音声を送った後、最初のresponse
+        byteまでの時間とresponse完了までの時間を記録。
+      </li>
+    </ul>
+
+    <table>
+      <caption>
+        全72リクエスト。時間は秒、RTFは処理時間／音声時間。p95はnearest-rank。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">モデル</th>
+          <th scope="col">初回response byte p50 / p95</th>
+          <th scope="col">全体応答 p50 / p95</th>
+          <th scope="col">RTF p50 / p95</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">large-v3-turbo Q5_0 / HIP</th>
+          <td>0.357 / 0.458</td>
+          <td>0.390 / 0.479</td>
+          <td>0.103 / 0.198</td>
+        </tr>
+        <tr>
+          <th scope="row">large-v3 Q5_0 / HIP</th>
+          <td>0.719 / 0.861</td>
+          <td>0.756 / 0.893</td>
+          <td>0.164 / 0.282</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <table>
+      <caption>
+        音声の長さ別の全体応答。各区分36リクエスト。
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">モデル</th>
+          <th scope="col">短文 p50 / p95</th>
+          <th scope="col">長文 p50 / p95</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">large-v3-turbo Q5_0 / HIP</th>
+          <td>0.345 / 0.389</td>
+          <td>0.457 / 0.487</td>
+        </tr>
+        <tr>
+          <th scope="row">large-v3 Q5_0 / HIP</th>
+          <td>0.487 / 0.631</td>
+          <td>0.851 / 0.910</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>
+      全体応答の中央値比はLarge-v3 / Turboで約1.94、p95比は約1.87。すべてのリクエストがHTTP
+      200だった。
+      日本語TTS音声24本での結果であり、自然発話、雑音、別の音声長に同じ比率が出る保証はない。
+      公式の別環境における相対速度値と、このAMD HIP実測は分けて扱う。
+    </p>
+  </section>
+
+  <section id="ttft-streaming">
+    <h2>TTFTとストリーミング</h2>
+    <p>
+      このserverの<code>/v1/audio/transcriptions</code>はmultipartで音声ファイル全体を受け取り、
+      <code>whisper_full_parallel</code>の完了後にresponseを設定する。partial
+      textやSSEを返さないため、 今回の「初回response
+      byte」は全音声を送信した後のbatch応答時間であり、発話開始から最初の部分文字までのTTFTではない。
+    </p>
+    <p>
+      whisper.cppにはマイクを約500ミリ秒間隔で読み、認識を反復する<code
+        >whisper-stream</code
+      >
+      CLIの例がある。 この測定で使ったHTTP
+      serviceとは別の機能で、500ミリ秒は入力確認間隔であって、実測TTFTを意味しない。
+    </p>
+  </section>
+
+  <section id="artifacts">
+    <h2>モデルと結果の保存先</h2>
+    <dl>
+      <dt>Large-v3 Q5_0</dt>
+      <dd>
+        <code>/srv/ai/models/whisper-large-v3-ggml/ggml-large-v3-q5_0.bin</code>、1,081,140,203 bytes。 ggerganov/whisper.cpp
+        revision <code>fb5ed9369c26eaf08392504d8446da431e0fffb9</code>、 SHA-256
+        <code>d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1</code>。
+      </dd>
+      <dt>Turbo Q5_0</dt>
+      <dd>
+        既存の<code>/srv/ai/models/whisper-large-v3-turbo-ggml/ggml-large-v3-turbo-q5_0.bin</code>を使用。 574,041,195 bytes、SHA-256
+        <code>394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2</code>。
+      </dd>
+      <dt>生計測値</dt>
+      <dd><code>/srv/ai/logs/larm-performance/20261215T032416Z-whisper-large-v3-q5-hip/results.json</code>。transcriptは保存していない。</dd>
+    </dl>
+  </section>
+</article>

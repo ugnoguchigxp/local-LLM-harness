@@ -1,0 +1,756 @@
+<article lang="ja">
+  <h1>Qwen3-ASR-0.6B単体で日本語100本を追加学習した結果</h1>
+  <p>
+    2026年12月15日。<strong
+      >Qwen3-ASR-0.6Bの出力のうち記号11行だけを実声100本で学ぶと、
+      日本語朗読266本の文字精度は89.69%から3回平均90.07%に上がった。</strong
+    >
+    途中から確定まで同じ0.6Bを使った。音声検出後200ミリ秒以内に正しい初文字が届いたのは学習前後とも85本。
+    読点の改善を確認できたが、初文字は速くならなかった。
+  </p>
+  <p>
+    合成100本で全文を学ぶと、似た文型の学習外100本で原文どおりの出力が6本から84本に増えた。
+    一方、日本語朗読266本の文字精度は89.69%から76.31%に落ちた。
+    <a href="./miyabi-asr-training-plan-2026-12-14.html#acceptance">実声の採用基準</a
+    >を優先し、合成だけで学んだ重みは採用しない。
+  </p>
+  <section id="method">
+    <h2>前回からそろえた条件と変更点</h2>
+    <ul>
+      <li>
+        <a href="./miyabi-asr-100-trials-2026-12-15.html#accuracy">kikimimiの100本試験</a>と同じ
+        合成100本、学習外の合成100本、Miyabiの32本、Google FLEURS日本語の開発用266本を使用。
+        録音IDと原文を照合し、合成音声では発話開始位置も確認した。合成の学習外100本には似た文型や同じ声が含まれる。
+      </li>
+      <li>
+        実声は<a href="./miyabi-asr-accuracy-2026-12-15.html#reproduce">前回の実声100本</a
+        >と同じFLEURSのtrain。
+        開発用と文・読み・音声が重ならないよう選んだ。混合は合成と実声から先頭50本ずつ。
+        合成のみ302.10秒、混合774.66秒、実声のみ1,193.10秒。本数が同じでも総時間と語彙の広さは異なる。
+        開発用は135文を複数人が読んだ266録音。testは使っていない。
+      </li>
+      <li>
+        各条件とも公開重みから個別に開始。8本ずつ160更新し、延べ1,280本のID列のSHA-256を前回の各条件と照合。
+        FP32、AdamW、最初の16更新で学習率を引き上げ、末尾2層は0.00001、出力は0.00005、勾配ノルム上限1。
+        量子化や別のASRによる再判定は行わない。
+      </li>
+      <li>
+        最初の4条件はQwenの音声エンコーダーとテキスト側の先頭26層を固定。デコーダーの末尾2層と、学習文に出るトークンの出力行に加える差分を更新した。
+        入力埋め込みは固定。更新したのは条件により約3,176万〜3,289万パラメーター。
+        以前のCTCの代わりに、直前までの正解を与えて次のトークンを予測する交差エントロピーを使う。文ごとに平均し、文末も対象とした。
+        採点時は音声と言語指定だけからモデル自身が順に生成した。
+      </li>
+      <li>
+        合成の「冒頭併用」だけは、検出までの256ミリ秒に続く128または320ミリ秒の音声から原文の先頭トークンを当てる損失も加えた。
+        各時点の重みは全文の0.05倍。まだ聞こえない文字まで予測させる場合がある。発音区間の手動ラベルは使っていない。
+      </li>
+      <li>
+        追加の2条件ではデコーダーも固定し、同じ実声100本で出力だけを更新。
+        学習文に出る1,392行（1,425,408パラメーター）と、記号だけの11行（11,264パラメーター）を比べた。
+        後者はトークン全体がUnicodeの句読点類に属する場合に限り、読点、句点、中黒、括弧などを調整した。
+        学習に登場しない語彙のスコアは固定し、指数の和をあらかじめ計算して交差エントロピーの分母に含めた。
+      </li>
+    </ul>
+  </section>
+  <section id="accuracy">
+    <h2>日本語の確定文</h2>
+    <p>
+      <a href="./miyabi-asr-accuracy-2026-12-15.html#results">前回の全文採点</a>と同じく、
+      NFKC正規化と空白除去の後、置換・削除・挿入の合計を参照の総文字数で割ってCERを計算。
+      文字精度は100 × (1 − CER)。漢字・数字・句読点を含む。全文一致は誤りゼロの本数。
+      95%区間は同じ原文の録音をまとめ、原文単位で10,000回復元抽出した。
+    </p>
+    <p>
+      実声100本の末尾2層と出力を更新する条件と、同じ実声で記号だけを学ぶ条件は、学習順をシード42、73、2026で変えた。
+      他の4条件はシード42での比較。3回平均の件数は各回の件数の平均で、録音数は266本のまま。
+      数字列の一致はアラビア数字を含む75本で、数字のまとまりと順番を採点した。
+    </p>
+    <table>
+      <caption>
+        実声266本、13,681文字。出力だけを学習した条件は行数を記した。シードの記載がなければ42
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">文字精度</th>
+          <th scope="col">誤り文字数</th>
+          <th scope="col">全文一致</th>
+          <th scope="col">文字精度90%以上</th>
+          <th scope="col">句読点を除く精度</th>
+          <th scope="col">数字列一致 / 75</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">学習前</th>
+          <td>89.69%</td>
+          <td>1410</td>
+          <td>38</td>
+          <td>156</td>
+          <td>91.36%</td>
+          <td>49</td>
+        </tr>
+        <tr>
+          <th scope="row">合成100、全文</th>
+          <td>76.31%</td>
+          <td>3241</td>
+          <td>15</td>
+          <td>103</td>
+          <td>83.12%</td>
+          <td>44</td>
+        </tr>
+        <tr>
+          <th scope="row">合成100、冒頭併用</th>
+          <td>78.74%</td>
+          <td>2908</td>
+          <td>16</td>
+          <td>106</td>
+          <td>85.03%</td>
+          <td>45</td>
+        </tr>
+        <tr>
+          <th scope="row">合成50＋実声50、全文</th>
+          <td>88.20%</td>
+          <td>1615</td>
+          <td>30</td>
+          <td>151</td>
+          <td>89.68%</td>
+          <td>55</td>
+        </tr>
+        <tr>
+          <th scope="row">実声100、全文、シード42</th>
+          <td>88.30%</td>
+          <td>1601</td>
+          <td>30</td>
+          <td>139</td>
+          <td>89.60%</td>
+          <td>53</td>
+        </tr>
+        <tr>
+          <th scope="row">実声100、全文、シード73</th>
+          <td>88.30%</td>
+          <td>1601</td>
+          <td>29</td>
+          <td>137</td>
+          <td>89.74%</td>
+          <td>55</td>
+        </tr>
+        <tr>
+          <th scope="row">実声100、全文、シード2026</th>
+          <td>88.34%</td>
+          <td>1595</td>
+          <td>29</td>
+          <td>143</td>
+          <td>89.65%</td>
+          <td>56</td>
+        </tr>
+        <tr>
+          <th scope="row">実声100、全文、3回平均</th>
+          <td>88.31%</td>
+          <td>1599.0</td>
+          <td>29.3</td>
+          <td>139.7</td>
+          <td>89.66%</td>
+          <td>54.7</td>
+        </tr>
+        <tr>
+          <th scope="row">実声100、出力1,392行</th>
+          <td>89.31%</td>
+          <td>1463</td>
+          <td>33</td>
+          <td>148</td>
+          <td>90.62%</td>
+          <td>55</td>
+        </tr>
+        <tr>
+          <th scope="row">実声100、記号11行、シード42</th>
+          <td>90.08%</td>
+          <td>1357</td>
+          <td>40</td>
+          <td>165</td>
+          <td>91.39%</td>
+          <td>49</td>
+        </tr>
+        <tr>
+          <th scope="row">記号11行、シード73</th>
+          <td>90.08%</td>
+          <td>1357</td>
+          <td>40</td>
+          <td>165</td>
+          <td>91.39%</td>
+          <td>49</td>
+        </tr>
+        <tr>
+          <th scope="row">記号11行、シード2026</th>
+          <td>90.04%</td>
+          <td>1362</td>
+          <td>39</td>
+          <td>163</td>
+          <td>91.37%</td>
+          <td>49</td>
+        </tr>
+        <tr>
+          <th scope="row">記号11行、3回平均</th>
+          <td>90.07%</td>
+          <td>1358.7</td>
+          <td>39.7</td>
+          <td>164.3</td>
+          <td>91.38%</td>
+          <td>49.0</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      記号だけを学んだ3回の平均は90.07%。学習前からの改善は0.38ポイントで、
+      同じ文を対応させた差の95%区間は0.08〜0.66ポイント。
+      文字精度自体の95%区間は88.75〜91.38%で90%をまたぐ。
+      これらの値は同じ開発用音声を繰り返し使い、結果を見て条件を加えた探索で得た。新しい会話での90%達成は未確認。
+    </p>
+    <details>
+      <summary>文単位のばらつきと、誤りが増減した録音の数</summary>
+      <table>
+        <caption>
+          実声の95%区間と、学習前から誤り数が変わった録音の数
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">条件</th>
+            <th scope="col">文字精度（%）</th>
+            <th scope="col">学習前との差（ポイント）</th>
+            <th scope="col">改善</th>
+            <th scope="col">悪化</th>
+            <th scope="col">参照の半分未満の出力</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">学習前</th>
+            <td>88.40〜90.98</td>
+            <td>基準</td>
+            <td>0</td>
+            <td>0</td>
+            <td>0</td>
+          </tr>
+          <tr>
+            <th scope="row">合成100、全文</th>
+            <td>72.07〜80.25</td>
+            <td>−17.20〜−9.96</td>
+            <td>40</td>
+            <td>196</td>
+            <td>13</td>
+          </tr>
+          <tr>
+            <th scope="row">合成100、冒頭併用</th>
+            <td>74.79〜82.38</td>
+            <td>−14.52〜−7.82</td>
+            <td>39</td>
+            <td>189</td>
+            <td>10</td>
+          </tr>
+          <tr>
+            <th scope="row">合成50＋実声50、全文</th>
+            <td>86.21〜89.97</td>
+            <td>−3.11〜−0.20</td>
+            <td>86</td>
+            <td>117</td>
+            <td>4</td>
+          </tr>
+          <tr>
+            <th scope="row">実声100、全文、シード42</th>
+            <td>86.84〜89.70</td>
+            <td>−2.22〜−0.64</td>
+            <td>79</td>
+            <td>125</td>
+            <td>1</td>
+          </tr>
+          <tr>
+            <th scope="row">実声100、全文、3回平均</th>
+            <td>86.86〜89.70</td>
+            <td>−2.17〜−0.65</td>
+            <td>78.0</td>
+            <td>124.0</td>
+            <td>1.0</td>
+          </tr>
+          <tr>
+            <th scope="row">実声100、出力1,392行</th>
+            <td>87.93〜90.68</td>
+            <td>−0.89〜0.15</td>
+            <td>75</td>
+            <td>101</td>
+            <td>0</td>
+          </tr>
+          <tr>
+            <th scope="row">実声100、記号11行、シード42</th>
+            <td>88.76〜91.39</td>
+            <td>0.09〜0.67</td>
+            <td>63</td>
+            <td>29</td>
+            <td>0</td>
+          </tr>
+          <tr>
+            <th scope="row">記号11行、3回平均</th>
+            <td>88.75〜91.38</td>
+            <td>0.08〜0.66</td>
+            <td>63.0</td>
+            <td>29.7</td>
+            <td>0.0</td>
+          </tr>
+        </tbody>
+      </table>
+    </details>
+    <h3>合成音声と発音かな</h3>
+    <p>
+      元の合成100本のうち、合成だけの2条件は100本、混合は50本を学習に使用。実声で学ぶ条件は合成を使用していない。
+      同形式の別の100本とMiyabi 32本はどの条件でも学習に使っていない。
+    </p>
+    <table>
+      <caption>
+        合成音声の文字精度と全文一致本数。同じ列では同じ録音を使う。シード42
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">元の合成100本</th>
+          <th scope="col">学習外の合成100本</th>
+          <th scope="col">Miyabi 32本</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">学習前</th>
+          <td>91.85% / 5本</td>
+          <td>92.35% / 6本</td>
+          <td>75.19% / 3本</td>
+        </tr>
+        <tr>
+          <th scope="row">合成100、全文</th>
+          <td>100.00% / 100本</td>
+          <td>98.21% / 84本</td>
+          <td>70.74% / 2本</td>
+        </tr>
+        <tr>
+          <th scope="row">合成100、冒頭併用</th>
+          <td>100.00% / 100本</td>
+          <td>98.16% / 85本</td>
+          <td>71.11% / 2本</td>
+        </tr>
+        <tr>
+          <th scope="row">合成50＋実声50、全文</th>
+          <td>99.05% / 91本</td>
+          <td>97.99% / 81本</td>
+          <td>71.11% / 2本</td>
+        </tr>
+        <tr>
+          <th scope="row">実声100、全文、シード42</th>
+          <td>93.56% / 31本</td>
+          <td>93.58% / 34本</td>
+          <td>71.85% / 4本</td>
+        </tr>
+        <tr>
+          <th scope="row">実声100、出力1,392行</th>
+          <td>92.38% / 17本</td>
+          <td>93.25% / 19本</td>
+          <td>73.70% / 5本</td>
+        </tr>
+        <tr>
+          <th scope="row">実声100、記号11行、シード42</th>
+          <td>92.91% / 18本</td>
+          <td>93.30% / 20本</td>
+          <td>72.96% / 4本</td>
+        </tr>
+      </tbody>
+    </table>
+    <details>
+      <summary>以前のかな参照列での採点</summary>
+      <p>
+        出力の読みはpyopenjtalkで推定し、前回の参照かなと比較。かな誤り率は低い方がよい。
+        合成の参照には音声から別途推定した読みが含まれる。漢字から発音への変換誤りも数えるため、原文一致時にも差が残る。
+        ここで採点したのは一括生成の全文。以前のCTCは逐次生成したかなをそのまま採点している。
+      </p>
+      <table>
+        <caption>
+          前回の発音かなに合わせた補助採点。かな誤り率と全文一致本数。シード42
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">条件</th>
+            <th scope="col">元の合成100本</th>
+            <th scope="col">学習外の合成100本</th>
+            <th scope="col">Miyabi 32本</th>
+            <th scope="col">実声266本</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">学習前</th>
+            <td>5.36% / 19本</td>
+            <td>4.40% / 39本</td>
+            <td>9.63% / 18本</td>
+            <td>4.98% / 91本</td>
+          </tr>
+          <tr>
+            <th scope="row">合成100、全文</th>
+            <td>4.26% / 21本</td>
+            <td>3.68% / 41本</td>
+            <td>9.32% / 18本</td>
+            <td>13.81% / 76本</td>
+          </tr>
+          <tr>
+            <th scope="row">合成100、冒頭併用</th>
+            <td>4.26% / 21本</td>
+            <td>3.63% / 41本</td>
+            <td>9.63% / 18本</td>
+            <td>11.74% / 73本</td>
+          </tr>
+          <tr>
+            <th scope="row">合成50＋実声50、全文</th>
+            <td>4.46% / 19本</td>
+            <td>3.68% / 40本</td>
+            <td>9.32% / 18本</td>
+            <td>7.04% / 85本</td>
+          </tr>
+          <tr>
+            <th scope="row">実声100、全文、シード42</th>
+            <td>5.81% / 20本</td>
+            <td>4.45% / 39本</td>
+            <td>9.63% / 18本</td>
+            <td>6.77% / 82本</td>
+          </tr>
+          <tr>
+            <th scope="row">実声100、出力1,392行</th>
+            <td>5.51% / 18本</td>
+            <td>3.97% / 38本</td>
+            <td>9.32% / 18本</td>
+            <td>5.99% / 81本</td>
+          </tr>
+          <tr>
+            <th scope="row">実声100、記号11行、シード42</th>
+            <td>5.26% / 19本</td>
+            <td>4.30% / 39本</td>
+            <td>9.63% / 18本</td>
+            <td>5.01% / 91本</td>
+          </tr>
+        </tbody>
+      </table>
+    </details>
+    <p>
+      学習外の合成100本で句読点を除くと全文一致は79本から90本。句読点込みの6本から84本という変化には、
+      教材特有の読点の打ち方を覚えた効果が大きい。長い実声では「内陸の、」で終わる例などがあり、
+      正規化後の出力が参照の半分未満だった録音が0本から13本に増えた。
+    </p>
+    <p>
+      読点の挿入誤りは学習前の6件から合成100本の全文学習で825件、冒頭併用で735件に増えた。
+      実声100本で末尾2層も学んだシード42では、読点の脱落が154件から58件に減る一方、
+      余計な読点は69件に増え、全体の置換誤りも834件から1,016件に増えた。
+      そこで出力だけを学ぶ比較を追加した。編集の種類は最小編集距離で同点なら対角の対応を優先して数えた。
+    </p>
+    <h3>記号11行を学習したときに変わったこと</h3>
+    <p>
+      シード42では実声266本の誤りが1,410文字から1,357文字に減った。63本改善、174本同数、29本悪化。
+      読点の脱落は154件から71件に減り、余計な読点は6件から43件に増えた。
+      句読点を除いて採点し直すと誤りは1,108文字から1,104文字、数字列が一致したのはどちらも75本中49本。
+      主な改善は表記にある。記号が変わると次の予測に渡す文脈も変わり、実声26本では句読点を除いた結果にも差が出た。
+    </p>
+    <p>
+      例えばMiyabiの「設計のポイントは、スペースを広く取ることです。」では読点が戻った。
+      一方、単語だけの「マイク」には不要な句点が付いた。Miyabi
+      32本の文字精度は75.19%から72.96%に下がった。
+      朗読用の表記と、会話中に単語だけを言う場合の表記には違いがある。
+    </p>
+  </section>
+  <section id="first">
+    <h2>音声をどれだけ待つと初文字が合うか</h2>
+    <p>
+      <a href="./miyabi-qwen-asr-streaming-2026-12-15.html#target">前回の0.6Bと同じ方法</a
+      >で、実声はSilero VADが初めて反応した32ミリ秒区間の末尾、 合成は音量が−40
+      dBFSに達した最初の10ミリ秒区間の末尾を基準とした。
+      指定した時点までの波形を使い、最初の1トークンから文字か数字を1文字採点した。空、記号だけ、バイト列の断片も分母に含む。
+    </p>
+    <table>
+      <caption>
+        シード42。各時点で初文字が原文に合った録音の数。待ち時間には計算時間を含めない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">教材と学習内容</th>
+          <th scope="col">元の合成100本<br />128 ms</th>
+          <th scope="col">学習外の合成100本<br />128 ms</th>
+          <th scope="col">Miyabi 32本<br />128 ms</th>
+          <th scope="col">実声266本<br />128 ms</th>
+          <th scope="col">実声266本<br />320 ms</th>
+          <th scope="col">実声266本<br />640 ms</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">学習前</th>
+          <td>88</td>
+          <td>81</td>
+          <td>11</td>
+          <td>85</td>
+          <td>185</td>
+          <td>209</td>
+        </tr>
+        <tr>
+          <th scope="row">合成100、全文</th>
+          <td>91</td>
+          <td>82</td>
+          <td>6</td>
+          <td>76</td>
+          <td>177</td>
+          <td>209</td>
+        </tr>
+        <tr>
+          <th scope="row">合成100、冒頭併用</th>
+          <td>100</td>
+          <td>90</td>
+          <td>5</td>
+          <td>68</td>
+          <td>174</td>
+          <td>207</td>
+        </tr>
+        <tr>
+          <th scope="row">実声100、全文</th>
+          <td>82</td>
+          <td>75</td>
+          <td>7</td>
+          <td>84</td>
+          <td>174</td>
+          <td>214</td>
+        </tr>
+        <tr>
+          <th scope="row">合成50＋実声50、全文</th>
+          <td>88</td>
+          <td>79</td>
+          <td>9</td>
+          <td>83</td>
+          <td>176</td>
+          <td>213</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      この表は固定した層の出力を再利用して採点した。学習前の実声266本×3時点の全798件で、前回の1本ずつの測定とトークンIDが一致した。
+      128ミリ秒時点の実声は表の4条件とも学習前を超えなかった。実声100本での640ミリ秒時点の改善は5本。
+    </p>
+  </section>
+  <section id="latency">
+    <h2>200ミリ秒以内の正解と確定までの時間</h2>
+    <p>
+      実声100本で末尾2層と出力を更新した条件と、記号11行だけを更新した条件を、シード42で単一ストリームとして実測した。
+      学習前は同じ機材・手順で測った<a href="./miyabi-qwen-asr-streaming-2026-12-15.html#target"
+        >前回の0.6Bの記録</a
+      >。
+      今回は学習前・学習後とも、初文字が後でも正しいかを各自の確定文で判定し直した。計測中はこの実験の学習と一括認識を停止した。
+    </p>
+    <table>
+      <caption>
+        最初の1トークン。追加待ち128ミリ秒と推論時間を含む。p95は95パーセンタイル
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">音声と起点</th>
+          <th scope="col">モデル</th>
+          <th scope="col">中央値 / p95</th>
+          <th scope="col">200 ms以内に読めた</th>
+          <th scope="col">200 ms以内に原文と一致</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">実声266本、音声検出後</th>
+          <td>学習前</td>
+          <td>181.29 / 182.86 ms</td>
+          <td>257</td>
+          <td>85</td>
+        </tr>
+        <tr>
+          <th scope="row">実声266本、音声検出後</th>
+          <td>末尾2層と出力</td>
+          <td>181.26 / 182.42 ms</td>
+          <td>251</td>
+          <td>83</td>
+        </tr>
+        <tr>
+          <th scope="row">実声266本、音声検出後</th>
+          <td>記号11行</td>
+          <td>181.43 / 182.59 ms</td>
+          <td>257</td>
+          <td>85</td>
+        </tr>
+        <tr>
+          <th scope="row">Miyabi 32本、発話開始後</th>
+          <td>学習前</td>
+          <td>188.51 / 190.65 ms</td>
+          <td>32</td>
+          <td>11</td>
+        </tr>
+        <tr>
+          <th scope="row">Miyabi 32本、発話開始後</th>
+          <td>末尾2層と出力</td>
+          <td>189.19 / 190.69 ms</td>
+          <td>32</td>
+          <td>7</td>
+        </tr>
+        <tr>
+          <th scope="row">Miyabi 32本、発話開始後</th>
+          <td>記号11行</td>
+          <td>189.58 / 190.93 ms</td>
+          <td>32</td>
+          <td>11</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      実声に手動の発話開始ラベルはない。VADが反応するまでの時間、通信、モデル起動は含めない。
+      実声の時間は読めないトークンも含む。末尾2層と出力を学んだ場合、正解84本中1本が200ミリ秒を超えた。
+      200ミリ秒以内に正しく、320、640、1,280ミリ秒でも各自の全文でも正しかったのは表の順に79、77、79本。
+      いずれも最初の20本×6時点で標準の生成と出力トークンが一致した。末尾2層と出力を学んだ場合は固定層を再利用した3時点の798件とも一致した。
+      Miyabiは10ミリ秒ごとに等速で渡した。発話開始は最初に基準を満たす区間の先頭。読みの先頭だけで比べると200ミリ秒以内で24、19、24本。
+    </p>
+    <p>
+      実声で320、640ミリ秒の順に問い合わせ、確率0.9以上の読めるトークンだけを仮表示する試算では、
+      学習前と記号11行は203本を表示して186本正解、63本保留。末尾2層と出力の更新後は192本を表示して179本正解、74本保留。
+      表示した中の正解率は91.6%から93.2%に上がるが、正しい文字を出せた総数は減った。表示までの中央値はいずれも約374ミリ秒。
+    </p>
+    <h3>同じ8本で末尾を確認する処理</h3>
+    <p>
+      以前と同じ録音IDのハッシュ順先頭8本（計348文字）を、検出後2秒ごとに冒頭から処理した。
+      先頭2区間は前の仮説を固定しない。その後は末尾5トークンを見直す。
+      最後の区間では直前の仮説の末尾を同じモデルでまとめて照合し、異なった箇所から生成し直した。
+      録音の末尾に音声が届いた時刻を使い、処理が重なる場合は前の処理の終了を待つ。実際の発話終了から録音末尾までの無音待ちは含まない。
+    </p>
+    <table>
+      <caption>
+        録音末尾から確定まで。短い試験のため1本で12.5ポイント変わる
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">モデル</th>
+          <th scope="col">中央値 / p95</th>
+          <th scope="col">200 ms以内</th>
+          <th scope="col">逐次認識の文字精度</th>
+          <th scope="col">同じ8本の一括認識</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">学習前</th>
+          <td>154.71 / 282.15 ms</td>
+          <td>6/8</td>
+          <td>91.09%（誤り31文字）</td>
+          <td>92.53%</td>
+        </tr>
+        <tr>
+          <th scope="row">末尾2層と出力</th>
+          <td>146.97 / 220.95 ms</td>
+          <td>7/8</td>
+          <td>90.80%（誤り32文字）</td>
+          <td>93.10%</td>
+        </tr>
+        <tr>
+          <th scope="row">記号11行</th>
+          <td>155.61 / 283.86 ms</td>
+          <td>6/8</td>
+          <td>91.38%（誤り30文字）</td>
+          <td>93.97%</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      最後の処理だけを切り出し、実行順を交互に入れ替えて比べた。逐次生成から一括照合で中央値は学習前327から152ミリ秒、
+      末尾2層と出力の学習後321から140ミリ秒、記号だけの学習後331から151ミリ秒。各モデルで8本すべて逐次生成と同じ文になった。
+      直前の仮説を再利用する利点は学習前にもある。学習による高速化は確認できなかった。
+      8本の成績から266本全体や同時発話の品質は推定できない。
+    </p>
+  </section>
+  <section id="decision">
+    <h2>次の会話試験に残す条件</h2>
+    <ol>
+      <li>
+        学習前の0.6Bと、実声100本で記号11行を調整した0.6Bを個別に比較する。
+        どの試験でも同時に認識に使う重みは1組。各条件で同じモデルが途中の仮説と確定文を出す。
+        読点の抜けと余分な句点を分け、発話の途中と短い返事での表記も人が確認する。
+      </li>
+      <li>
+        末尾の仮説をまとめて照合する方法は残す。初文字の200ミリ秒目標には、発話開始・終了と文字ごとの聞き取り可能な時点に印を付けた
+        未使用の会話を使い、保留・撤回・数字や否定の取り違えも採点する。
+      </li>
+      <li>
+        一般文の精度が落ちた末尾2層の全面更新は採用しない。
+        追加の実声を集める場合は、文字の誤認が多い人名、数、訂正と短い応答を含め、試験用とは話者も文も分ける。
+      </li>
+    </ol>
+  </section>
+  <section id="reproduce">
+    <h2>記録と再実行</h2>
+    <p>
+      実験は配備と切り離した。既存のProfile、サービス、APIは変更していない。 Radeon
+      8060S、ROCm、qwen-asr 0.0.6、Transformers 4.57.6。
+      Qwen/Qwen3-ASR-0.6Bのリビジョンは<code>5eb144179a02acc5e5ba31e748d22b0cf3e303b0</code>。 16
+      kHz、日本語指定、上限192トークン。一括認識では16本ずつ長さ順に処理し、実声は録音全体のピークを0.8にそろえた。
+      途中認識は元の波形を使った。Google FLEURS日本語（CC BY 4.0）の版と取得手順は
+      <a href="./miyabi-asr-accuracy-2026-12-15.html#reproduce">前回の記録</a>を参照。
+    </p>
+    <p>
+      実験先は<code>/srv/ai/experiments/miyabi-asr/qwen06-ja-20261215-afUzWYOQ</code>。
+      <code>comparison.csv</code
+      >に録音別の参照文、転写と誤り数、<code>first-character.csv</code>に単一ストリームで測った初文字の内訳、
+      <code>report.json</code>に集計を保存。
+      <code>update.safetensors</code
+      >には更新した箇所に応じて末尾2層の重みと出力行の差分を保存した。推論には元の0.6Bが必要。
+    </p>
+    <p>
+      CSVの<code>train</code>は以前の合成100本を表す。<code>held</code>は学習外の合成100本、<code>miyabi</code>は別の短文32本、
+      <code>fleurs</code
+      >は実声の開発用266本。<code>base</code>は学習前、<code>synth</code>は合成だけ、
+      <code>early</code
+      >は合成と冒頭の損失、<code>mix</code>は混合、<code>real</code>は実声だけ、
+      <code>output</code
+      >は出力1,392行、<code>marks</code>は記号11行。末尾の数は学習順を決めたシード。
+      学習前の実声の一括認識には同条件の<code>japanese_final.py</code>を使った。
+      再実行例は一括認識を<code>qwen_ja_infer.py</code>にそろえ、初文字と逐次認識の学習前の記録は前回のものを使う。
+    </p>
+    <details>
+      <summary>保存済みの音声と前回の測定を使い、別ディレクトリに再現する手順</summary>
+      <pre><code>set -eu
+umask 077
+b="$PWD/benchmarks/asr/streaming-ctc"
+export PYTHONPATH="$b" PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+py=/srv/ai/experiments/miyabi-revised-20261213/venv/bin/python
+qpy=/srv/ai/apps/qwen-speech/asr/.venv/bin/python
+prev=/srv/ai/experiments/miyabi-asr
+round="$prev/round100-20261215-kTxtNXNV"
+data="$prev/accuracy-20261215-0qn5Kqlk"
+vad="$prev/qwen200-20261215-skJ5nqNq"
+model="$vad/small"
+cd "$(mktemp -d "$prev/qwen06-ja-XXXXXXXX")"
+"$py" "$b/qwen_ja_data.py" "$round" .
+function run_japanese_trial() {
+  local task="$1"
+  shift
+  taskset -c 6,7 "$qpy" "$b/$task.py" "$@"
+}
+run_japanese_trial qwen_ja_features "$model" "$data" "$vad" . synth real
+run_japanese_trial qwen_ja_train "$model" . "$round" "$data" synth --seeds 42
+run_japanese_trial qwen_ja_train "$model" . "$round" "$data" early --early .1 --seeds 42
+run_japanese_trial qwen_ja_train "$model" . "$round" "$data" real --real 100 --seeds 42 73 2026
+run_japanese_trial qwen_ja_train "$model" . "$round" "$data" mix --real 50 --seeds 42
+taskset -c 12-14 "$qpy" "$b/qwen_ja_output.py" "$model" . "$data"
+taskset -c 12-14 "$qpy" "$b/qwen_ja_output.py" "$model" . "$data" --marks-only --seeds 42 73 2026
+for label in base synth-42 early-42 real-42 mix-42 real-73 real-2026 output-42 marks-42 marks-73 marks-2026; do
+  run_japanese_trial qwen_ja_infer . "$model" "$label"
+done
+run_japanese_trial qwen_ja_probe . "$data" "$vad" "$model" synth-42 early-42 real-42 mix-42
+for label in real-42 marks-42; do
+  run_japanese_trial qwen_prefix "$data" "$vad" "$model" "$PWD/$label-prefix" --wait 0 32 128 320 640 1280 --check 20 --update "$label"
+  "$qpy" "$b/qwen_miyabi.py" "$model" "$label-paced.jsonl" --wait 128 --update "$label"
+  "$qpy" "$b/qwen_stream.py" "$data" "$vad" "$model" "$label-stream.jsonl" --verify-last --update "$label"
+  "$qpy" "$b/qwen_verify.py" "$data" "$vad" "$model" --update "$label"
+done
+"$py" "$b/qwen_ja_report.py" . "$vad" synth-42 early-42 real-42 mix-42 real-73 real-2026 output-42 marks-42 marks-73 marks-2026
+ASR_TRIAL_DIR="$round" "$py" -B -m unittest discover -s "$b"</code></pre>
+    </details>
+  </section>
+</article>

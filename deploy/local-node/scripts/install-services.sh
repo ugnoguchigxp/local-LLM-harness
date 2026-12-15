@@ -80,6 +80,8 @@ release_rollback="${libexec_dir}/rollback-larm-release"
 obsolete_native_provider_unit="larm-native-qwen-provider.service"
 obsolete_native_provider_target="${unit_target}/${obsolete_native_provider_unit}"
 obsolete_retirement_helper="${libexec_dir}/retire-legacy-websocket"
+retired_kittentts_unit_target="${unit_target}/kittentts-tts.service"
+retired_kittentts_polkit_target="${polkit_dir}/52-larm-kittentts-runtime-control.rules"
 
 if [[ "${test_mode}" == "1" ]]; then
   data_owner="$(id -un)"
@@ -123,7 +125,6 @@ else
     d1-system-one.service
     router-system-one.service
     voicevox-tts.service
-    kittentts-tts.service
     larm-music-ace-step.service
     larm-image-qwen21.service
     larm-mesh-trellis2.service
@@ -251,6 +252,10 @@ safe_install_target "${release_gate_recorder}" "release gate recorder target"
 safe_install_target "${release_rollback}" "release rollback target"
 safe_install_target "${obsolete_native_provider_target}" "obsolete Provider unit target"
 safe_install_target "${obsolete_retirement_helper}" "obsolete retirement helper target"
+if [[ "${install_scope}" == "all" ]]; then
+  safe_install_target "${retired_kittentts_unit_target}" "retired KittenTTS unit target"
+  safe_install_target "${retired_kittentts_polkit_target}" "retired KittenTTS polkit target"
+fi
 if [[ -e "${audit_config_path}" ]] && {
   [[ "$(stat -c '%s' -- "${audit_config_path}")" -gt 8192 ]] \
     || ! validate_audit_config "${audit_config_path}";
@@ -388,13 +393,20 @@ if [[ -f "${obsolete_native_provider_target}" ]]; then
   systemctl_run disable --now "${obsolete_native_provider_unit}"
   rm -f -- "${obsolete_native_provider_target}"
 fi
+if [[ "${install_scope}" == "all" ]]; then
+  if [[ -e "${retired_kittentts_unit_target}" ]]; then
+    systemctl_run disable --now kittentts-tts.service
+    rm -f -- "${retired_kittentts_unit_target}"
+  fi
+  rm -f -- "${retired_kittentts_polkit_target}"
+fi
 rm -f -- "${obsolete_retirement_helper}"
 systemctl_run daemon-reload
 systemctl_run enable "${enabled_units[@]}"
 if [[ "${install_scope}" == "all" ]]; then
   systemctl_run disable llama-server.service qwen-asr.service whisper-asr.service \
     voicevox-tts.service qwen-tts.service larm-embedding.service laya-system-one.service ruri-system-one.service d1-system-one.service \
-    larm-music-ace-step.service larm-image-qwen21.service larm-mesh-trellis2.service larm-audio-stable.service larm-video-hyperflow.service kittentts-tts.service granite-asr.service router-system-one.service
+    larm-music-ace-step.service larm-image-qwen21.service larm-mesh-trellis2.service larm-audio-stable.service larm-video-hyperflow.service granite-asr.service router-system-one.service
 fi
 
 if [[ "${install_scope}" == "gateway" ]]; then

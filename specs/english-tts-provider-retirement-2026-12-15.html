@@ -1,0 +1,64 @@
+<article lang="ja">
+  <h1>英語専用KittenTTS Providerの提供終了</h1>
+  <p>
+    2026-12-15 JST、利用者の判断に基づき、英語専用KittenTTS Nano Providerを終了する。
+    学習済みTTSの品質が十分になり、この常駐Providerは不要となった。
+    過去の性能評価と配備受入記録は履歴として残し、現行の提供能力とは区別する。
+  </p>
+  <section id="source-change">
+    <h2>source設定からの削除</h2>
+    <ul>
+      <li>
+        6つの複合Agent Profileから<code>tts-english</code>
+        Providerを削除し、専用の<code>tts-english</code>
+        Profileも削除した。
+      </li>
+      <li>
+        英語音声のpublic route、<code>kittentts-nano</code>
+        Runtime、モデルartifact、runtime release登録を削除した。
+      </li>
+      <li>
+        KittenTTSのHTTP adapter、Python依存固定、systemd unit、polkit規則、環境準備・登録・専用smoke
+        scriptを削除した。
+      </li>
+      <li>
+        今後の全体service installerは、旧KittenTTS
+        unitを停止・無効化してunitとpolkit規則を除去する。
+        外部保存されたモデル重みとPython環境はこのsource変更では削除しない。
+      </li>
+    </ul>
+    <p>
+      2026-12-15の作業treeの基点は<code>94419a93a37c443ed82233575804b5b3f265b8f1</code>。
+      既存の未コミット変更を含む作業tree上で削除を行ったため、この記録は独立した配備source
+      revisionを示すものではない。
+    </p>
+  </section>
+  <section id="ruri">
+    <h2>Ruriによる発話態度判定</h2>
+    <p>
+      Ruriの<code>system-one</code>発話態度判定はKittenTTSとは独立したProviderとして維持する。
+      LARMは分類APIとProfile上のProviderを提供し、利用側consumerが必要なConnectionで<code>system-one</code>を選んで判定要求を送る。
+      TTS要求がRuriを自動的に呼ぶわけではない。英語TTSの削除ではRuriのroute、Runtime、Profileを変更しない。
+    </p>
+    <p>
+      文章の日本語・英語識別に使っていた別のRuri判定は2026-10-16に廃止済みであり、現在の発話態度判定とは別の機能である。
+    </p>
+  </section>
+  <aside id="deployment-state">
+    <h2>稼働環境との区別</h2>
+    <p>
+      source変更はまだ配備していない。2026-12-15の読み取り確認では、稼働LARMはready、releaseは
+      <code>fc18ce26932b406154df8ee50cb8b0dfa74c9363</code>、実効catalog revisionは
+      <code>add52dd046077b2faea65516a5806706e9f74a9ee6e45349244e25e12c80b28a</code>だった。
+      <code>lfm2.5</code
+      >と<code>SAAA-gemma4-26b</code>の実効Profileには<code>tts-english</code>が残り、
+      <code>/v1/models</code
+      >も<code>kitten-tts-nano-0.8-fp32</code>を返した。
+      <code>kittentts-tts.service</code>はactiveだった。
+    </p>
+    <p>
+      配備後はcatalogからProviderが消えたことと、旧unitが停止・無効化されたことを別々に確認する。
+      API登録の削除だけで実行中serviceの停止を推定しない。
+    </p>
+  </aside>
+</article>

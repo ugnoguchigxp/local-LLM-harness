@@ -832,3 +832,67 @@ test("speech sockets authorize each turn, share the HTTP slot and deliver PCM be
     upstream.stop(true);
   }
 });
+
+test("ASR socket routes PCM and corrections through authorized direct and allocated turns", async () => {
+  let bytes = 0;
+  let credential = false;
+  const model = "qwen3-asr-1.7b";
+  const path = "/v1/audio/transcriptions/stream";
+  const provider = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(req, server) {
+      credential ||= req.headers.has("authorization");
+      if (new URL(req.url).pathname !== path || !server.upgrade(req)) return new Response(null, { status: 400 });
+    },
+    websocket: {
+      message(ws, raw) {
+        if (typeof raw !== "string") {
+          bytes += raw.byteLength;
+          ws.send(JSON.stringify({ id: "a", type: "partial", revision: 1, text: "三十" }));
+          return;
+        }
+        const { id, type } = JSON.parse(raw);
+        if (type === "start") ws.send(JSON.stringify({ id, model, type: "ready", sample_rate: 16000, channels: 1, format: "s16le" }));
+        if (type === "cancel") ws.send(JSON.stringify({ id, type: "cancelled" }));
+        if (type === "finish" || type === "commit") ws.send(JSON.stringify({ id, type: "done", text: "三十分" }));
+      },
+    },
+  });
+  const config: Registry = { ...registry, runtimes: registry.runtimes.map(r => r.id === "qwen-asr"
+    ? { ...runtime("qwen-asr", "speech.stt", "openai.audio-transcriptions.v1", provider.port!), transcriptionStream: true } : r) };
+  const app = await makeSpeechApp({ apiToken: "control" }, config);
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch, websocket: speechWebsocket });
+  const url = new URL(path, server.url);
+  const headers = { Authorization: "Bearer control" };
+  try {
+    expect((await fetch(url)).status).toBe(401);
+    expect((await fetch(url, { headers })).status).toBe(426);
+    const allocation = await allocate(app, [{ capability: "speech.stt", route: "stt-qwen" }], "control");
+    url.protocol = "ws:";
+    for (const extra of [{}, { "x-larm-allocation-id": allocation }] as Record<string, string>[]) {
+      const ws = new WebSocket(url, { headers: { ...headers, ...extra } });
+      await new Promise<void>((resolve, reject) => {
+        ws.onopen = () => resolve();
+        ws.onerror = () => reject(new Error("upgrade refused"));
+      });
+      const exchange = (type: string, sample_rate = 16000) => new Promise<unknown>((resolve, reject) => {
+        ws.onmessage = ({ data }) => resolve(JSON.parse(String(data)));
+        ws.onclose = () => reject(new Error("unexpected close"));
+        ws.send(type === "pcm" ? new Uint8Array(640) : JSON.stringify({ type, model, id: "a", sample_rate }));
+      });
+      try {
+        expect(await exchange("start", 24000)).toMatchObject({ type: "error", code: "unsupported_sample_rate" });
+        expect(await exchange("start")).toMatchObject({ type: "ready", sample_rate: 16000 });
+        expect(await exchange("pcm")).toMatchObject({ type: "partial", text: "三十" });
+        expect(await exchange("commit")).toMatchObject({ type: "done", text: "三十分" });
+        expect(await exchange("start")).toMatchObject({ type: "ready" });
+        expect(await exchange("cancel")).toEqual({ type: "cancelled", id: "a" });
+      } finally { ws.close(); }
+    }
+    expect(bytes).toBe(1280);
+    expect(credential).toBe(false);
+  } finally {
+    server.stop(true);
+    provider.stop(true);
+  }
+});

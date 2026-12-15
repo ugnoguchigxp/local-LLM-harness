@@ -1,0 +1,348 @@
+<article lang="ja">
+  <h1>FP32で日本語の文字起こし精度90%を検証する</h1>
+  <p>
+    2026年12月15日。<strong
+      >日本語の朗読266本で、Qwen3-ASRの確定文は文字精度93.66%、ReazonSpeechは句読点と数字の整形後に91.82%だった。</strong
+    >
+    小型のkikimimiは実声100本で追加学習しても発音かなで78.26%だった。
+    この3つは独立に音声を認識した結果。実際の会話、同時発話、話し始めから50ミリ秒での認識は未検証。
+    既存のサービス、配備、公開APIは変更していない。
+  </p>
+  <section id="results">
+    <h2>発話全体を渡したときの確定文</h2>
+    <p>
+      90%の目安を、参照原文に対する文字誤り率（CER）10%以下と仮定した。 文字精度は100 ×（1 −
+      全録音の置換・削除・挿入の最小回数の合計 ÷ 参照文字数の合計）。 原文と出力をUnicode
+      NFKCで正規化し、空白だけを除いた。漢字、数字、句読点、英字の大文字と小文字も区別する。
+      句読点を除く列ではさらにUnicode一般カテゴリPの文字を取り除いた。ハイフンや小数点なども落ちるため補助指標とする。
+    </p>
+    <table>
+      <caption>
+        FLEURS日本語開発用の135文、266録音。句読点込み13,681文字、除外後12,821文字
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">確定方法</th>
+          <th scope="col">文字精度</th>
+          <th scope="col">95%区間</th>
+          <th scope="col">句読点を除く</th>
+          <th scope="col">各録音で90%以上</th>
+          <th scope="col">全文一致</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Qwen3-ASR-1.7B</th>
+          <td>93.66%</td>
+          <td>92.62〜94.66%</td>
+          <td>95.14%</td>
+          <td>209本</td>
+          <td>71本</td>
+        </tr>
+        <tr>
+          <th scope="row">ReazonSpeech、各時点の最有力候補</th>
+          <td>87.68%</td>
+          <td>86.09〜89.10%</td>
+          <td>93.13%</td>
+          <td>140本</td>
+          <td>0本</td>
+        </tr>
+        <tr>
+          <th scope="row">同、句読点と数字を整形</th>
+          <td>91.54%</td>
+          <td>90.16〜92.78%</td>
+          <td>94.89%</td>
+          <td>194〜211本</td>
+          <td>21〜31本</td>
+        </tr>
+        <tr>
+          <th scope="row">ReazonSpeech、最大4候補</th>
+          <td>87.95%</td>
+          <td>86.47〜89.31%</td>
+          <td>93.40%</td>
+          <td>143本</td>
+          <td>0本</td>
+        </tr>
+        <tr>
+          <th scope="row">同、文末に句点のみ</th>
+          <td>89.90%</td>
+          <td>88.38〜91.28%</td>
+          <td>93.40%</td>
+          <td>191本</td>
+          <td>9本</td>
+        </tr>
+        <tr>
+          <th scope="row">同、句読点を学習で補完</th>
+          <td>90.22%</td>
+          <td>88.71〜91.62%</td>
+          <td>93.40%</td>
+          <td>179〜192本</td>
+          <td>16〜23本</td>
+        </tr>
+        <tr>
+          <th scope="row">同、句読点と数字を整形</th>
+          <td>91.82%</td>
+          <td>90.55〜92.97%</td>
+          <td>95.18%</td>
+          <td>196〜209本</td>
+          <td>21〜32本</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      Qwen3-ASRでは誤りが867文字あった。録音単位で精度90%以上の割合は78.6%、全文一致率は26.7%。
+      「10本のうち9本が正確」という条件なら、今回の全方式が未達。
+      同じ原文を別の人が読んだ録音をまとめ、135文を復元抽出して1万回採点した。
+      表の95%区間はその2.5〜97.5パーセンタイル。補完器は3シードの平均で、件数のみ最小〜最大。
+      反復して開発に使った朗読データのばらつきを示す。未知の話者や実会話での性能は保証しない。
+    </p>
+    <p>
+      どちらも録音全体を受け取る。途中のかな、台本、正解の先頭文字は入力していない。
+      音声は合計3,389.52秒、1本6.60〜29.52秒。Qwen3-ASRは最大16本ずつ、ReazonSpeechは1本ずつ認識した。
+      同時に別の計算も実行したため速度の比較には使わない。
+      <a href="./miyabi-asr-100-trials-2026-12-15.html#input">前回の20ミリ秒入力の測定</a
+      >は小型モデルの最初のかなが対象。
+      今回の確定文が届く時刻や、途中から何文字直す必要があるかは別途測る。
+    </p>
+  </section>
+  <section id="format">
+    <h2>句読点と数字でどれだけ変わるか</h2>
+    <p>
+      ReazonSpeech K2 v2のFP32版（約1億5,934万パラメーター）をsherpa-onnxで実行した。
+      候補を最大4通り残す探索の改善は0.28ポイント。出力に「、」「。」がなく、参照の全録音が句点で終わるため、
+      空でない出力の末尾に「。」を足すだけで1.94ポイント改善した。質問や言いさしが多い会話にこの規則は適用しない。
+    </p>
+    <ul>
+      <li>
+        句読点の補完はFLEURSの学習用原文1,332種類を使った別の学習。文字の前後3文字から、
+        直後に何も置かないか「、」「。」のどちらを入れるかを判定する。
+        埋め込み32次元、幅7の畳み込み64チャンネル、計71,843パラメーター。FP32、AdamW、学習率0.003、
+        バッチ32、12周に固定した。句読点を除いた認識内容が全件で変わらないことを検査した。
+      </li>
+      <li>
+        数字は助数詞などが続く漢数字を「三十分」から「30分」のように書き換える実験。
+        「何千年」が「何1000年」になったため、開発用の誤りを見て概数や一部の慣用句を除外した。
+        最大4候補での文字精度は修正前91.73%、修正後91.82%。
+        聞き取りと整形の寄与を分けるため、採点時に参照文の数字は書き換えない。
+      </li>
+      <li>
+        原文に算用数字を含む75本のうち、連続した数字の並びが出現順にすべて一致したのはQwen3-ASRで59本、
+        最大4候補と整形で49〜51本。原文に算用数字がない191本で出力に算用数字が入ったのは順に2本と1本。
+        「2人」と「二人」、「7,000」と「7000」も異なる。数値の意味や単位の正否は別に確認する。
+      </li>
+      <li>
+        同じ音量のまま、ReazonSpeechの公式Python実装に合わせて前後に各0.9秒の無音を足す条件も試した。
+        句読点と数字の整形後の文字精度は最有力候補で90.18%、最大4候補で89.92%だった。
+        表の比較では無音を追加していない。
+      </li>
+    </ul>
+  </section>
+  <section id="mtp">
+    <h2>小型モデルで先のかなを予測すると改善するか</h2>
+    <p>
+      約913万パラメーターのkikimimi v2で、Gloeckleらの
+      <cite>Better &amp; Faster Large Language Models via Multi-token Prediction</cite>
+      （arXiv 2404.19737）の複数の出力層で先の記号を教える考え方をCTCに応用した。
+      公開重みで学習音声と正解かなを対応付け、各文字の先頭フレームの隠れ状態から
+      次の1文字、または次の1文字と2文字先をそれぞれ予測する。
+      未来の音声はモデルに入力しない。学習時だけ正解列全体を使ってフレームを決める。
+      正解が残っている位置でのみ各層の交差エントロピーを計算し、平均に係数を掛けてCTC損失に加えた。
+    </p>
+    <table>
+      <caption>
+        各条件とも100本で160更新、シード42・73・2026の平均。精度は発音かなで採点
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">最初の合成100本で全文一致</th>
+          <th scope="col">学習外の合成100本で全文一致</th>
+          <th scope="col">実声の初文字正答率</th>
+          <th scope="col">実声のかな精度</th>
+          <th scope="col">通常CTCとのかな精度差の95%区間</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">合成100本、通常CTC</th>
+          <td>72.0%</td>
+          <td>62.0%</td>
+          <td>66.7%</td>
+          <td>77.28%</td>
+          <td>基準</td>
+        </tr>
+        <tr>
+          <th scope="row">合成100本、1文字先、係数0.1</th>
+          <td>71.7%</td>
+          <td>61.0%</td>
+          <td>66.9%</td>
+          <td>77.30%</td>
+          <td>−0.034〜+0.070ポイント</td>
+        </tr>
+        <tr>
+          <th scope="row">合成100本、2文字先まで、係数0.1</th>
+          <td>71.7%</td>
+          <td>61.3%</td>
+          <td>66.9%</td>
+          <td>77.30%</td>
+          <td>−0.026〜+0.065ポイント</td>
+        </tr>
+        <tr>
+          <th scope="row">合成100本、2文字先まで、係数0.3</th>
+          <td>70.3%</td>
+          <td>60.7%</td>
+          <td>66.5%</td>
+          <td>77.29%</td>
+          <td>−0.063〜+0.082ポイント</td>
+        </tr>
+        <tr>
+          <th scope="row">合成50本と実声50本、通常CTC</th>
+          <td>58.0%</td>
+          <td>56.0%</td>
+          <td>70.1%</td>
+          <td>78.20%</td>
+          <td>+0.64〜+1.21ポイント</td>
+        </tr>
+        <tr>
+          <th scope="row">実声100本、通常CTC</th>
+          <td>57.7%</td>
+          <td>55.0%</td>
+          <td>69.9%</td>
+          <td>78.26%</td>
+          <td>+0.69〜+1.27ポイント</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      最初の合成100本のうち、上4条件は100本、最後の2条件は順に50本と0本を学習に使った。
+      学習外の合成100本と実声266本は全条件で同じ。算出には
+      <a href="./miyabi-asr-100-trials-2026-12-15.html#reproduce">前回の分割と同じ逐次処理の区間</a
+      >を使用した。
+      合成の参照かなは保存済みの自動転写。実声の参照かなはpyopenjtalkで原文から変換した17,229文字で、
+      6条件とも実声の全文一致は全シードで0本。漢字・数字を直接出せないため、上の確定文とは尺度が異なる。
+    </p>
+    <p>
+      先のかなを教えても改善は最大約0.02ポイントで、同じ原文ごとに対にした区間はゼロを含む。
+      補助層は推論に使わず、予測した文字の先行確定や投機的デコードによる高速化は試していない。
+      現段階ではFP32の通常CTCを維持する。
+    </p>
+  </section>
+  <section id="diagnosis">
+    <h2>実声で残る課題と次の検証順</h2>
+    <p>
+      シード42の合成100本による通常CTCでは、置換2,633文字、削除1,078文字、挿入204文字の計3,915文字が誤りだった。
+      最短の編集手順が複数あるときは一致・置換、削除、挿入の順で選んだ。
+      「を」から「お」への置換が126文字、長音の脱落が120文字。実声100本での学習では置換2,578文字、
+      削除963文字、挿入209文字になり、特に削除が減った。
+    </p>
+    <p>
+      教材は合成100本が302.1秒、合成と実声を50本ずつで774.66秒、実声100本で1,193.1秒。
+      学習本数と更新回数をそろえたが、総時間、文章の長さ、読みの作成方法も変わる。
+      実声の割合だけで改善したとは断定できない。発話時間をそろえる<a
+        href="./miyabi-asr-training-plan-2026-12-14.html#mix"
+        >本試験の配分</a
+      >は維持する。
+    </p>
+    <ol>
+      <li>
+        未使用の会話音声で、Qwen3-ASRを精度の比較対象にして、ReazonSpeechの最有力候補と整形を先に試す。
+        4候補との差は小さい。短い返事、数字と単位、否定、訂正の誤認識と、句読点や漢数字の表記差を分ける。
+        数値変換には曖昧さが残るため元の仮説も保持する。
+      </li>
+      <li>
+        小型モデルは実声と合成の総秒数と発話長をそろえ、別の合成100本で全文一致が62本から55本に減った原因を調べる。
+        途中の読みを外部LLMへ渡す場合は、仮の読みの変更頻度と、誤って会話を止めた割合も評価する。
+      </li>
+      <li>
+        発話終了後の確定遅延と初文字の遅延を別々に測る。同時発話を含む
+        <a href="./miyabi-asr-training-plan-2026-12-14.html#acceptance">本試験の条件</a
+        >を満たすまでは 今回の開発用の結果だけで採用を決めない。
+      </li>
+    </ol>
+  </section>
+  <section id="reproduce">
+    <h2>実験条件と再採点</h2>
+    <ul>
+      <li>
+        Google FLEURS日本語（CC BY 4.0）の<code>70bb2e84b976b7e960aa89f1c648e09c59f894dd</code>。
+        <code>train</code
+        >の固定アーカイブ順に、既存評価と原文・読みが重ならず開発用と波形が重ならない100本を選んだ。
+        <code>dev</code>は全266本を使用。音声は16
+        kHzモノラル、録音ごとにピーク0.8にそろえた。
+        <code>test</code
+        >は使っていない。話者の完全分離や公開モデルの事前学習との重複は未確認。
+      </li>
+      <li>
+        焼きマスクの<code>Yakimask/kikimimi-hiragana-9m-v2</code>（CC BY 4.0）、
+        <code>8d3a562d7ae2fa637e3e133271a1afa950f94fab</code>。 PyTorch・torchaudio 2.11.0、pyopenjtalk-plus
+        0.4.1.post10。
+        CPUで末尾2層と出力層をFP32で更新。8本ずつ、AdamW、学習率は順に0.00001と0.00005、補助層は0.001。
+        先のかなを予測する層は各176入力・86出力。通常CTCの更新後の重みは全3シードで前回とバイト単位で一致した。
+      </li>
+      <li>
+        <code>reazon-research/reazonspeech-k2-v2</code>の<code>291488c8151be24d7da4bf7af26e533fad96e407</code>。
+        encoder・decoder・joinerの非量子化ONNXと語彙を照合した。sherpa-onnx 1.13.6のCPUで
+        <code>greedy_search</code
+        >と<code>modified_beam_search</code>（最大4経路）を比較した。
+      </li>
+      <li>
+        <code>Qwen/Qwen3-ASR-1.7B</code>のローカル重みの取得記録は
+        <code>7278e1e70fe206f11671096ffdd38061171dd6e5</code>。
+        配布時のBF16重みをFP32に展開し、全パラメーターの型を照合した。qwen-asr 0.0.6、Transformers
+        4.57.6、 Radeon
+        8060S、ROCm、SDPA、日本語指定、最大192トークン。CPUでの部分試行は集計から除いた。
+      </li>
+      <li>
+        記録は<code>/srv/ai/experiments/miyabi-asr/accuracy-20261215-0qn5Kqlk</code>。
+        <code>accuracy.json</code
+        >に集計、<code>japanese-comparison.jsonl</code>に全条件の原文と出力、
+        <code>japanese-comparison.csv</code
+        >にQwenとシード42のReazonSpeechの整形前後、誤り数を収録した。
+        音声、学習結果、ログはすべてリポジトリ外に保存した。
+      </li>
+    </ul>
+    <details>
+      <summary>保存済みの入力を使って別の作業先で再実行する手順</summary>
+      <p>
+        リポジトリのルートからBashで実行する。保存済みの認識結果だけを再採点する場合は
+        <code>accuracy_report.py</code>に上記の記録先を渡す。実験コードは
+        <code>benchmarks/asr/streaming-ctc</code>にある。
+      </p>
+      <pre><code>set -eu
+umask 077
+b="$PWD/benchmarks/asr/streaming-ctc"
+py=/srv/ai/experiments/miyabi-revised-20261213/venv/bin/python
+k2=/srv/ai/apps/reazonspeech-k2-v2/.venv/bin/python
+qpy=/srv/ai/apps/qwen-speech/asr/.venv/bin/python
+data=/srv/ai/experiments/miyabi-asr/accuracy-20261215-0qn5Kqlk
+export PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+out=$(mktemp -d /srv/ai/experiments/miyabi-asr/accuracy-XXXXXXXX)
+cd "$out"
+for path in upstream synthetic.{json,safetensors} real.json windows.{json,safetensors} {dev,train}.{tsv,tar.gz} reazon; do
+  ln -s "$data/$path" .
+done
+"$py" "$b/real100.py" .
+for seed in 42 73 2026; do
+  for pair in '0 0' '1 0.1' '2 0.1' '2 0.3'; do
+    set -- $pair
+    "$py" "$b/mtp_trial.py" . "mtp$1-$2-$seed" --ahead "$1" --weight "$2" --seed "$seed"
+  done
+  for n in 50 100; do
+    "$py" "$b/mtp_trial.py" . "real$n-$seed" --ahead 0 --weight 0 --seed "$seed" --real-count "$n"
+  done
+done
+"$py" "$b/panel_eval.py" . {mtp0-0,mtp1-0.1,mtp2-0.1,mtp2-0.3,real50,real100}-{42,73,2026}
+"$k2" "$b/japanese_final.py" . reazon.jsonl reazon reazon --threads 3
+"$k2" "$b/japanese_final.py" . beam.jsonl reazon reazon --threads 2 --beam 4
+"$k2" "$b/japanese_final.py" . padded.jsonl reazon reazon --threads 3 --pad-ms 900
+"$k2" "$b/japanese_final.py" . paddedbeam.jsonl reazon reazon --threads 3 --beam 4 --pad-ms 900
+"$qpy" "$b/japanese_final.py" . qwen-rocm.jsonl qwen /srv/ai/models/qwen-asr/Qwen3-ASR-1.7B --device cuda:0 --batch 16 --threads 2
+for seed in 42 73 2026; do
+  "$py" "$b/punctuate.py" . reazon beam padded paddedbeam --seed "$seed"
+done
+"$py" "$b/accuracy_report.py" .
+ASR_TRIAL_DIR="$out" "$py" -B -m unittest discover -s "$b"</code></pre>
+    </details>
+  </section>
+</article>
