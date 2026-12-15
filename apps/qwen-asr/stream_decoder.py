@@ -43,6 +43,24 @@ class JapaneseDecoder:
     def detector(self):
         return Detector(self.session)
 
+    @torch.inference_mode()
+    def warmup(self, seconds):
+        # Qwen batches full one-second windows, padding the last one. MIOpen
+        # searches for a separate convolution algorithm for each batch size.
+        # Run this under the service account before accepting the first turn.
+        tower = self.net.audio_tower
+        for batch in range(1, min(seconds, tower.conv_chunksize) + 1):
+            x = torch.zeros((batch, 1, tower.num_mel_bins, 2*tower.n_window),
+                            dtype=torch.float32, device=self.device)
+            for conv in (tower.conv2d1, tower.conv2d2, tower.conv2d3):
+                x = torch.nn.functional.gelu(conv(x))
+        _, scores, kv = self.prefill(np.zeros(32000, dtype=np.float32), [], 0)
+        for width in (1, 2, 3):
+            tokens = scores[:, -1:].argmax(-1).repeat(1, width)
+            out = self.net.model(input_ids=tokens, past_key_values=kv, use_cache=True)
+            scores, kv = self.net.lm_head(out.last_hidden_state), out.past_key_values
+        torch.cuda.synchronize(self.device)
+
     def text(self, ids):
         return self.processor.tokenizer.decode(ids, skip_special_tokens=True,
                                                clean_up_tokenization_spaces=False)

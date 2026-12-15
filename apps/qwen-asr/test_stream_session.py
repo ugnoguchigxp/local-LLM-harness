@@ -1,8 +1,9 @@
 import asyncio
+import threading
 from types import SimpleNamespace
 import unittest
 
-from stream_session import BLOCK, INTERVAL, LIMIT, PAUSE, Job, Turn
+from stream_session import BLOCK, INTERVAL, LIMIT, PAUSE, Job, StreamSlot, Turn
 
 
 class StreamTest(unittest.IsolatedAsyncioTestCase):
@@ -57,6 +58,25 @@ class StreamTest(unittest.IsolatedAsyncioTestCase):
         turn.size = LIMIT
         with self.assertRaises(ValueError):
             turn.feed(bytes(2))
+
+    async def test_next_start_waits_only_for_a_closed_turn(self):
+        lock = threading.Lock()
+        slot = StreamSlot(lock)
+        first, second = self.turn(), self.turn()
+        with lock:
+            self.assertFalse(await slot.acquire(first))
+        self.assertTrue(await slot.acquire(first))
+        self.assertFalse(await slot.acquire(second))
+        first.complete()
+        waiting = asyncio.create_task(slot.acquire(second))
+        await asyncio.sleep(0)
+        self.assertFalse(waiting.done())
+        self.assertTrue(lock.locked())
+        slot.release()
+        self.assertTrue(await waiting)
+        self.assertTrue(lock.locked())
+        slot.release()
+        self.assertFalse(lock.locked())
 
     async def test_no_speech_and_explicit_finish(self):
         turn = self.turn()

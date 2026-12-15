@@ -20,6 +20,8 @@
 
 Python 3.13、gfx1151対応のPyTorch ROCmに `requirements.txt` を導入する。モデル、VAD、予測表はソース外に置く。
 
+起動時に1〜30秒の入力で使う畳み込みと日本語デコーダーを準備してからリクエストを受け付ける。MIOpenの初回探索は数分かかる場合があるため、サービスのホームディレクトリに書き込み可能な永続キャッシュを用意する。次の発話が直前の確定・取消と重なったときだけ、実行中のGPU処理が終了するまで最大1秒間 `ready` を待つ。発話中の割り込み要求は `busy` になる。
+
 ```bash
 python prepare_stream.py "$MODEL" "$FLEURS_JA/train.tsv" "$SILERO_ONNX" /srv/ai/models/qwen-asr/stream-ja-v1
 ```

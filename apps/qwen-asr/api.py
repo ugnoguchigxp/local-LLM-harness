@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import os
@@ -64,6 +65,7 @@ LANGUAGES = {
 
 model: Qwen3ASRModel | None = None
 decoder = None
+stream_slot = None
 inference_lock = threading.Lock()
 ALLOWED_SUFFIXES = {".aac", ".flac", ".m4a", ".mp3", ".ogg", ".opus", ".wav", ".webm"}
 
@@ -154,7 +156,7 @@ def copy_upload_limited(source, destination) -> int:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    global model, decoder
+    global model, decoder, stream_slot
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     torch.backends.cudnn.benchmark = False
     torch.set_num_threads(2)
@@ -171,9 +173,14 @@ async def lifespan(_: FastAPI):
     )
     if STREAM_ASSETS:
         from stream_decoder import JapaneseDecoder
+        from stream_session import LIMIT, RATE, StreamSlot
         decoder = JapaneseDecoder(model, Path(STREAM_ASSETS))
+        LOGGER.info("warming Japanese streaming ASR before accepting connections")
+        await asyncio.to_thread(decoder.warmup, LIMIT // RATE)
+        stream_slot = StreamSlot(inference_lock)
     LOGGER.info("ASR model ready on %s", torch.cuda.get_device_name(0))
     yield
+    stream_slot = None
     decoder = None
     model = None
     if torch.cuda.is_available():
@@ -216,11 +223,11 @@ def models() -> dict[str, object]:
 
 @app.websocket("/v1/audio/transcriptions/stream")
 async def stream_transcription(ws: WebSocket):
-    if decoder is None:
+    if decoder is None or stream_slot is None:
         await ws.close(code=1013)
         return
     from stream_session import serve
-    await serve(ws, decoder, MODEL_ID, inference_lock)
+    await serve(ws, decoder, MODEL_ID, stream_slot)
 
 
 @app.post("/v1/audio/transcriptions")

@@ -215,7 +215,32 @@ def control(raw):
     return obj
 
 
-async def serve(ws, decoder, model_id, inference_lock):
+class StreamSlot:
+    """Share the HTTP lock. Only wait for a closed turn's last GPU step."""
+    def __init__(self, inference_lock):
+        self.lock = inference_lock
+        self.current = None
+        self.released = asyncio.Event()
+
+    async def acquire(self, turn):
+        if self.current is not None and self.current.closed:
+            try:
+                await asyncio.wait_for(self.released.wait(), 1)
+            except TimeoutError:
+                return False
+        if not self.lock.acquire(blocking=False):
+            return False
+        self.released.clear()
+        self.current = turn
+        return True
+
+    def release(self):
+        self.current = None
+        self.lock.release()
+        self.released.set()
+
+
+async def serve(ws, decoder, model_id, slot):
     await ws.accept()
     ident = ""
     locked = False
@@ -229,11 +254,11 @@ async def serve(ws, decoder, model_id, inference_lock):
                 or start.get("format", "s16le") != "s16le"
                 or start.get("language", "ja") not in ("ja", "Japanese", "ja-JP")):
             raise ValueError("invalid_request")
-        locked = inference_lock.acquire(blocking=False)
+        turn = Turn(decoder, ident)
+        locked = await slot.acquire(turn)
         if not locked:
             await ws.send_json(dict(type="error", id=ident, code="busy"))
             return
-        turn = Turn(decoder, ident)
         await ws.send_json(dict(type="ready", id=ident, model=model_id, language="Japanese",
                                 sample_rate=RATE, channels=1, format="s16le", max_samples=LIMIT))
         async with asyncio.timeout(60):
@@ -246,4 +271,4 @@ async def serve(ws, decoder, model_id, inference_lock):
         await ws.send_json(dict(type="error", id=ident, code=code))
     finally:
         if locked:
-            inference_lock.release()
+            slot.release()
