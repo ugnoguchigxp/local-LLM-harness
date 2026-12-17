@@ -64,7 +64,7 @@
             >
           </td>
           <td>
-            2026-12-17。既定のlady、maid、calmで挨拶・日常会話100件を追加学習。dialogue100を配備し、dandyを含む4声をLARM経由62件と会話用接続6件で照合。
+            2026-12-17。会話学習版dialogue100を基に、CVEなどの英字略語に対応したinitials17を配備。4声をLARM経由50件と会話用接続8件で照合。
           </td>
         </tr>
         <tr data-kind="plan" data-state="implemented" data-domain="larm-stability-improvements">
@@ -137,6 +137,24 @@
             >
           </td>
           <td>2026-12-13。試聴でladyとdandyを選び、開発用の両声を1.4倍速に固定。配備変更なし。</td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-tts-initialisms">
+          <th scope="row">
+            <a href="./miyabi-tts-initialisms-2026-12-17.html"
+              >みやびの英字略語100語の追加学習とCVEの読み方</a
+            >
+          </th>
+          <td>
+            100語の追加学習、29語の選定、カナでの読み指定を、学習に使わない実用文とCVEの16例で比較する。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-tts-initialisms</code></small
+            >
+          </td>
+          <td>
+            2026-12-17。CVEなど49語にカナを指定し、ACLとKPIの学習結果を配備。選定用の実用文で略語一致は263件から387件に改善。各400件。
+          </td>
         </tr>
         <tr data-kind="evidence" data-state="current" data-domain="miyabi-tts-dictionary">
           <th scope="row">

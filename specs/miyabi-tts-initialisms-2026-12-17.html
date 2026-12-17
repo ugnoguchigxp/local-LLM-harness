@@ -1,0 +1,353 @@
+<article lang="ja">
+  <h1>みやびの英字略語100語の追加学習とCVEの読み方</h1>
+  <p>
+    2026年12月17日。<a href="./miyabi-tts-api.html#dialogue100">みやびの会話学習版 dialogue100</a>
+    を起点に、英字を一つずつ読む略語100語を追加学習した。
+    実用文で略語の読みが一致したのは、学習前263件、学習後295件、元のモデルにカナで指定すると383件だった。各400音声。
+    <strong>CVEは「シー・ブイ・イー」と中黒を入れて読ませる。</strong>
+    単独と文中の16例を4声で比較した64件のうち、学習前の英字は0件、学習後の英字は48件、中黒付きのカナ指定は63件が一致した。
+    読みの一致は自動転写で判定した。<a href="#production"
+      >本番には49語のカナ指定と2語の学習結果を反映した。</a
+    >
+  </p>
+  <section id="production">
+    <h2>本番への反映と切り戻し</h2>
+    <p>
+      2026年12月17日22時38分（日本時間）に、外部管理の
+      <code>miyabi-tts.service</code> を
+      <code>LARM-Miyabi-Daytrial-initials17</code> に切り替えた。
+      <a href="./miyabi-tts-api.html#initialisms">公開APIと読み指定の境界</a>を参照。 ソース基点は
+      <code>da430623915c75d74b3d62a8f32be34b3053d1f8</code> に今回のワーカー変更を加えた状態。 LARMリリース
+      <code>77a60acba1c7e3e1e34fe485a2c5cc6e3ee29f7e</code> と実効カタログ
+      <code>ee62715fc9a4d2bc9ca77e4435ef2f76c56e18a9ec03e8d0dbebfe998ce8fafc</code> は更新せず、切り替え前後の値を照合した。
+    </p>
+    <p>
+      配備前の17件を旧版の音声と照合した。検証環境で原文から合成したCVEの64件は、中黒付きで指定した基準音声とすべてPCMが一致した。
+      切り替え後、LARM経由のWAV 36件、一括PCM 4件、逐次PCM 4件、声の省略1件、WebSocket
+      5件で検証環境とPCMが一致した。 さらに <code>lfm2.5</code> と
+      <code>SAAA-gemma4-26b</code> でTTSだけを指定した接続でも、
+      各4声のWebSocket出力がWAVのPCMと一致した。単独のCVEと「CVEの番号を確認します。」は4声とも略語が一致した。
+      端末での再生は未確認。
+    </p>
+    <p>
+      Q8_0のSHA-256は <code>29cba66502fe1b01ea2a7cef464df486b3e827662befc1d1e250047d78c59c80</code>、 ワーカーは
+      <code>be198e097b5490cf31cc02ecdca05c23eddbeb6efdf4a03b507d182208ae44f6</code>。 学習の作業場所にある
+      <code>artifacts/initials17/provenance.json</code> に差分を記録し、
+      <code>production-XAV7Er9f/</code> に
+      <code>selection.json</code>、配備記録の
+      <code>deployed.json</code>、 音声、<code
+        >checks/</code
+      >
+      の照合結果、<code>rollback/</code> の旧版を保存した。
+    </p>
+    <p>
+      直前の
+      <code>dialogue100</code>
+      に戻す場合は次の手順で、旧モデル、ハッシュ、ワーカーをまとめて復元する。
+      現行ファイルと空き状態を確認し、みやびだけを再起動して旧版の音声と照合する。
+    </p>
+    <pre><code>source /srv/ai/experiments/miyabi-initials-20261217-AuQ7MueJ/production-XAV7Er9f/environment.sh
+"$PY" -B switch.py rollback</code></pre>
+  </section>
+  <section id="selection">
+    <h2>本番用の選定結果</h2>
+    <p>
+      <code>initials17</code>
+      ではCVEを含む49語にカナを指定し、ACLとKPIの2語には追加学習した重みを使う。
+      ほかの49語は従来のままにした。実用文100件を4声で調べ、どの声でも略語の一致を失わず、
+      語ごとの略語一致か全文一致が増え、もう一方も減らない場合にカナ指定を候補とした。該当したのは51語。
+    </p>
+    <p>
+      学習した重みの採用を検討した6語は、実用文と異なる4文ずつを4声で追加検証した。
+      ACLとKPIは実用文も合わせた20件で、学習版の略語一致がカナ指定を上回り、元の英字で読めた箇所をすべて保った。
+      SSHは学習版で周囲の語が崩れたため、UDPとMMSとともにカナを指定した。
+      NLPはどちらの方法でも元の英字で読めた箇所を失い、採用を見送った。
+    </p>
+    <table>
+      <caption>
+        追加4文の略語一致と全文一致。各語16音声。実用文は含めない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">語</th>
+          <th scope="col">変更前</th>
+          <th scope="col">カナ指定</th>
+          <th scope="col">学習版</th>
+          <th scope="col">採用</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">ACL</th>
+          <td>5 / 2</td>
+          <td>16 / 14</td>
+          <td>16 / 16</td>
+          <td>学習版</td>
+        </tr>
+        <tr>
+          <th scope="row">KPI</th>
+          <td>7 / 6</td>
+          <td>13 / 13</td>
+          <td>15 / 12</td>
+          <td>学習版</td>
+        </tr>
+        <tr>
+          <th scope="row">SSH</th>
+          <td>13 / 12</td>
+          <td>15 / 15</td>
+          <td>16 / 13</td>
+          <td>カナ指定</td>
+        </tr>
+        <tr>
+          <th scope="row">UDP</th>
+          <td>2 / 2</td>
+          <td>16 / 12</td>
+          <td>16 / 12</td>
+          <td>カナ指定</td>
+        </tr>
+        <tr>
+          <th scope="row">MMS</th>
+          <td>12 / 12</td>
+          <td>16 / 16</td>
+          <td>16 / 14</td>
+          <td>カナ指定</td>
+        </tr>
+        <tr>
+          <th scope="row">NLP</th>
+          <td>6 / 6</td>
+          <td>15 / 15</td>
+          <td>10 / 10</td>
+          <td>変更前</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      実用文400音声で、選んだ条件の略語一致は263件から387件、全文一致は241件から363件になった。
+      略語は124件改善し、悪化は0件。92語は4声で一致した。全文ではPCIのdandyとMLのladyで後続語の誤りが増えた。
+      追加の96音声での略語一致は45件から84件、全文一致は40件から77件だった。
+      いずれも選定に使った文での集計であり、未知の文に対する精度は測っていない。
+    </p>
+    <p>
+      この集計では配備用ワーカーが送る入力、シード、ステップ数、発話長、声の指示と、変更したトークンIDの出現を照合した。
+      対応する音声のハッシュを確認し、同条件で得た転写を再利用した。実用文のCVEだけは中黒を入れて4声で再合成した。
+      <code>dialogue100</code>
+      からの重みの変更はACL（37358）とKPI（61121）の埋め込み2行、計1,536個の値に限る。
+      FP32の717テンソルとQ8_0の1,036テンソル、トークン辞書を照合した。
+      辞書による置換は独立した大文字の語に限るが、学習した2つのIDが長い文字列の一部に現れると音声が変わり得る。
+    </p>
+  </section>
+  <section id="comparison">
+    <h2>各語を初めての文で読ませた結果</h2>
+    <table>
+      <caption>
+        実用文100件を4声で比較。改善と悪化は学習前の同じ文と声で略語の判定が変わった音声数
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">略語一致</th>
+          <th scope="col">全文一致</th>
+          <th scope="col">改善</th>
+          <th scope="col">悪化</th>
+          <th scope="col">4声すべてで略語一致</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">学習前の原文</th>
+          <td>263 / 400（65.75%）</td>
+          <td>241 / 400</td>
+          <td>基準</td>
+          <td>基準</td>
+          <td>51語</td>
+        </tr>
+        <tr>
+          <th scope="row">100語を学習したinitial100で原文</th>
+          <td>295 / 400（73.75%）</td>
+          <td>262 / 400</td>
+          <td>67件</td>
+          <td>35件</td>
+          <td>55語</td>
+        </tr>
+        <tr>
+          <th scope="row">29語を選んだinitial29で原文</th>
+          <td>299 / 400（74.75%）</td>
+          <td>270 / 400</td>
+          <td>45件</td>
+          <td>9件</td>
+          <td>57語</td>
+        </tr>
+        <tr>
+          <th scope="row">学習前のモデルに中黒なしのカナ指定</th>
+          <td>383 / 400（95.75%）</td>
+          <td>349 / 400</td>
+          <td>129件</td>
+          <td>9件</td>
+          <td>86語</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      100語版では、学習前に比べて一致した声が増えたのは31語、減ったのは19語。例えば「報告書にCVEを記載します。」の略語一致は0声から4声になったが、AWSは4声から0声に下がった。
+      選定用の別文で29語に絞ると、実用文での改善は18語、悪化はSSO、TPM、HTTP、XML、BCPの5語だった。
+      カナ指定でもOS、DLL、DB、SSD、VRの5語で一致数が下がった。各語の実用文は1文だけで、別の文脈で常に同じ結果が得られるとは限らない。
+    </p>
+    <p>
+      29語版は対象の29語116音声と対象外の6語24音声を再合成し、前者は100語版、後者は学習前の音声とすべてバイト単位で一致した。残る65語260音声は更新したIDを含まないことを確認し、学習前の判定を引き継いだ。
+      29語だけの略語一致は56件から92件に増えたが、同じ116件でカナ指定は111件だった。
+    </p>
+  </section>
+  <section id="cve">
+    <h2>CVEは中黒を入れた「シー・ブイ・イー」が最も安定した</h2>
+    <p>
+      「けーじゅーびー」と聞こえたという報告を受け、単独の「CVE」と文中の7例を4声で合成した。入力を「CVE」のままにすると、変更前は「ヘージュービー」「セーブイブイ」などと転写された。
+      学習後は「CVEの番号を確認します。」で4声とも全文が一致した。単独の「CVE」ではladyだけが一致し、maidとcalmでは「シーブイ」と転写された。
+    </p>
+    <table>
+      <caption>
+        各欄は「略語一致 / 全文一致」の件数。例ごとに4声、各セット32音声
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">モデルと入力</th>
+          <th scope="col">単独と7文</th>
+          <th scope="col">追加8文</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">dialogue100でCVE</th>
+          <td>0 / 0</td>
+          <td>0 / 0</td>
+        </tr>
+        <tr>
+          <th scope="row">initial100でCVE</th>
+          <td>26 / 23</td>
+          <td>22 / 21</td>
+        </tr>
+        <tr>
+          <th scope="row">dialogue100でシーブイイー</th>
+          <td>26 / 26</td>
+          <td>未測定</td>
+        </tr>
+        <tr>
+          <th scope="row">dialogue100でシー ブイ イー</th>
+          <td>28 / 24</td>
+          <td>未測定</td>
+        </tr>
+        <tr>
+          <th scope="row">dialogue100でシーブイ・イー</th>
+          <td>30 / 28</td>
+          <td>未測定</td>
+        </tr>
+        <tr>
+          <th scope="row">dialogue100でシー・ブイ・イー</th>
+          <td>31 / 28</td>
+          <td>32 / 28</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      最初の8例で表記を選んでから「まずCVE一覧を確認します。」など別の8文で確認した。学習後も英字の直後に「一覧」「以外」が来ると「イ」が続き、略語の末尾や後続語が崩れた。
+      中黒を2つ入れた場合、追加の32音声で略語はすべて一致した。前後を含めると4件に相違が残った。
+      最初の32音声で略語が一致しなかったのは、dandyの「このCVEには修正があります。」で、末尾の「イー」が転写されなかった。
+      別に「CVE-2026-1234です。」を合成したところ、「シー・ブイ・イー」は4声とも一致したが、数字の転写には揺れがあった。ハイフンと数字の入力は変更しない。
+    </p>
+  </section>
+  <section id="method">
+    <h2>100語の選び方と学習方法</h2>
+    <ol>
+      <li>
+        開発28語、セキュリティ18語、通信18語、機器13語、情報処理13語、業務10語を選んだ。大文字を1文字ずつ読む方針で、既存辞書と同じくVは「ブイ」、Hは「エイチ」とした。対象はモデルが単独のトークンとして扱う語。例えばCVEはID
+        57848。ASRの取り置き語と、一般文、遅延測定文、既存辞書の検証文、声の指示に現れるIDは除いた。語の一部を構成する同じIDが別の入力に出た場合は音声が変わる可能性がある。
+      </li>
+      <li>
+        ladyとdandyに「これはシーブイイーです。」などのかな指定を渡して計714件を合成した。Kana
+        Whisperに正解を与えずに転写し、対象語と全文の音素が一致し、音量とピークの条件を満たした613件を選んだ。異なる入力文は607件。ladyが312件、dandyが301件で全100語に両声の例がある。CVEは24件のうち18件を使った。
+      </li>
+      <li>
+        選別した文と声の組で、重みを固定したdialogue100のカナ入力時の生成初期の速度場と予測発話長を、原文でも再現するよう学習した。合成音声は選別用で、学習の目標値はFP32の親モデルから計算した。20語ずつ5組、1組100ステップ。各ステップで語ごとに1件を選び、埋め込みの100行、計76,800要素だけを更新した。乱数は学習用が20261217、合成用は両声とも42。計算の一部はBF16。
+      </li>
+      <li>
+        選定用の「いま○○を確認します。」をladyとdandyで評価した。略語の一致が少なくとも片方の声で増え、どちらの声でも減らず、合計の全文一致が減らなかった29語の重みを取り出した。200件の略語一致は変更前119件、100語版135件、選定した29語だけの組み合わせで159件。選定に使った文の成績は実用文と分けた。
+      </li>
+      <li>
+        実用文は「報告書にCVEを記載します。」など各語1文。lady、dandy、maid、calmの4声で、1.4倍速、24
+        kHzのQ8_0モデルを同じワーカーで比較した。dandyは2ステップ、ほかの3声は3ステップで通常の平滑化を使った。カナ指定でも声、乱数、生成条件を揃えた。既存の6語に対する4ステップの読み指定は使っていない。
+      </li>
+    </ol>
+    <p>
+      略語一致は参照音素列が転写に含まれるか、全文一致は前後の語を含めた全音素が等しいかで判定した。「シーブイ」だけでは「シーブイイー」の一致に数えない。余分な音があっても部分一致になる場合があり、母音の長さは転写でも誤る。人による聴取、アクセント、未知の略語への効果は未評価。
+    </p>
+  </section>
+  <section id="replay">
+    <h2>再学習と試聴</h2>
+    <p>
+      <code>benchmarks/tts/miyabi/corpus/ja-initialisms-train.jsonl</code> に採用した文と声を記録した。
+      <code>display_text</code> は学習する原文、<code
+        >spoken_text</code
+      >
+      は教師の入力、 <code>teacher_voices</code> はその文で合格した声。
+      同じディレクトリの
+      <code>ja-initialisms-eval.jsonl</code>
+      には選定用の100文、実用の100文、CVEの16例を保存した。実用文のカナ指定は中黒なし。CVEの追加8文だけは中黒を入れた。以後は回帰試験に使う。
+    </p>
+    <p>
+      作業場所は <code>/srv/ai/experiments/miyabi-initials-20261217-AuQ7MueJ</code>。
+      <code>listen.html</code> で原文と読み指定を切り替えて試聴できる。<code
+        >initialisms.csv</code
+      >
+      は100語の読みと声を合計した比較、
+      <code>audio-comparison.csv</code>
+      は音声ごとの入力、転写、判定、参照ファイル、ハッシュ。
+      実験に使った学習、変換、採点のスクリプトは
+      <code>run/</code> にある。
+    </p>
+    <p>
+      再学習用にリポジトリの
+      <code>train_initialisms.py</code>
+      へ処理をまとめた。同じ613件が同じ順序で復元されることと、各語1ステップで全100行の更新を検証した。以下はこのホストで空き時間に行う手順。出力は親モデルに対する行の置換値と来歴。元の重みは変更しない。
+    </p>
+    <pre><code>source /srv/ai/experiments/miyabi-initials-20261217-AuQ7MueJ/env.sh
+work=$(mktemp -d /srv/ai/experiments/miyabi-repeat-XXXXXXXX)
+src="$H/benchmarks/tts/miyabi"
+c++ -O2 -std=c++17 "$src/initialism_noise.cpp" -o "$work/noise"
+"$work/noise" &gt; "$work/seed42.f32"
+"$TP" -B "$src/train_initialisms.py" --checkpoint "$BASE" \
+  --references "$M/avatars/references" --noise "$work/seed42.f32" --out "$work/rows"</code></pre>
+    <details>
+      <summary>比較に使った版とファイルの照合</summary>
+      <p>
+        2026年12月17日。ソース基点は
+        <code>da430623915c75d74b3d62a8f32be34b3053d1f8</code> に手元の変更を加えた状態。
+        稼働中のLARMリリースは <code>77a60acba1c7e3e1e34fe485a2c5cc6e3ee29f7e</code>、実効カタログは
+        <code>ee62715fc9a4d2bc9ca77e4435ef2f76c56e18a9ec03e8d0dbebfe998ce8fafc</code>。
+        <code>tts-default</code> と
+        <code>tts-miyabi</code> のTTSは
+        <code>tts-miyabi</code> 経由の
+        <code>miyabi-tts</code>。
+        比較開始時の配備ワーカーと手元のワーカーのSHA-256は
+        <code>6f3b844e9dbf012b268fc4d701046178245f033c392421c1731ce5c3ae7273ab</code>。比較は独立のプロセスで行った。
+      </p>
+      <ul>
+        <li>
+          親のdialogue100のFP32は <code>cab37667ce001eb7e36081f00718cd4b968cbddae77c39eba3a18e79511cf150</code>、Q8_0は
+          <code>5d12969ec68030a4a7f68ce144f682b70fe82877610ccb508ffebeca339ed776</code>。
+        </li>
+        <li>
+          <code>artifacts/initial100/gguf/q8_0.gguf</code> は
+          <code>8b9887a7e6d62b377e67289b12902dd677cb5d39f09c46a4599e9f0309c2c55a</code>。
+        </li>
+        <li>
+          <code>artifacts/initial29/gguf/q8_0.gguf</code> は
+          <code>0d2405d5b614f43480cce9fc5b7b282e9e377dc0cd8e54ab2637250522f4124f</code>。
+        </li>
+      </ul>
+      <p>
+        それぞれの
+        <code>provenance.json</code>
+        にFP32、置換行のハッシュと更新IDを保存した。FP32の717テンソル、GGUFの1,036テンソルとトークン辞書を比較し、重みの差分が各候補の対象行に限られることを確認した。一般31文と従来の修正を含む9文をlady、dandyで合成し、100語版と親の80件がすべてバイト単位で一致した。
+      </p>
+    </details>
+  </section>
+</article>

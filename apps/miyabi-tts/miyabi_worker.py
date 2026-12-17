@@ -18,12 +18,14 @@ MODEL = "miyabi-tts"
 RATE = 24000
 NATIVE_RATE = 48000
 BINARY_SHA256 = "9aebee58867b99903c3833f32b86690be3ce1d75ef0259a36b6bd2e1f37a6fb8"
-GGUF_NAME = "LARM-Miyabi-Daytrial-dialogue100"
+GGUF_NAME = "LARM-Miyabi-Daytrial-initials17"
 NATURAL_SHA256 = "5de97a7ede8ddc205042bf9270f912f54a2c7652617c1b99c62e91c1a5ea0e9b"
 LEXFIT_SHA256 = "ed24733a70621a5252d3735cbf6a06460d636d3e2d162f6723c29e0f1fd6d09f"
 DIALOGUE_SHA256 = "5d12969ec68030a4a7f68ce144f682b70fe82877610ccb508ffebeca339ed776"
-MODEL_SHA256 = DIALOGUE_SHA256
-GUIDED_MODELS = {LEXFIT_SHA256, DIALOGUE_SHA256}
+INITIALISMS_SHA256 = "29cba66502fe1b01ea2a7cef464df486b3e827662befc1d1e250047d78c59c80"
+MODEL_SHA256 = INITIALISMS_SHA256
+DIALOGUE_MODELS = {DIALOGUE_SHA256, INITIALISMS_SHA256}
+GUIDED_MODELS = {LEXFIT_SHA256, *DIALOGUE_MODELS}
 CATALOG = json.loads((Path(__file__).resolve().parents[2] /
                       "benchmarks/tts/miyabi/avatars.json").read_text(encoding="utf-8"))
 VOICES = CATALOG["avatars"]
@@ -45,6 +47,61 @@ READING_PATTERN = re.compile("|".join(
     for word in READINGS
 ))
 
+# These spellings were evaluated with the ordinary voice settings. ACL and KPI
+# use their trained embeddings instead. Leave other spellings and IDs intact.
+INITIALISMS = {
+    "BI": "ビーアイ",
+    "BLE": "ビーエルイー",
+    "CDN": "シーディーエヌ",
+    "CGI": "シージーアイ",
+    "CLI": "シーエルアイ",
+    "CMS": "シーエムエス",
+    "CRM": "シーアールエム",
+    "CSS": "シーエスエス",
+    "CVE": "シー・ブイ・イー",
+    "DBMS": "ディービーエムエス",
+    "DHCP": "ディーエイチシーピー",
+    "ERP": "イーアールピー",
+    "FPGA": "エフピージーエー",
+    "GPS": "ジーピーエス",
+    "HDD": "エイチディーディー",
+    "HDMI": "エイチディーエムアイ",
+    "HSM": "エイチエスエム",
+    "HTTP": "エイチティーティーピー",
+    "HTTPS": "エイチティーティーピーエス",
+    "IAM": "アイエーエム",
+    "IDE": "アイディーイー",
+    "ISP": "アイエスピー",
+    "JDK": "ジェーディーケー",
+    "JVM": "ジェーブイエム",
+    "JWT": "ジェーダブリューティー",
+    "LCD": "エルシーディー",
+    "LTE": "エルティーイー",
+    "MCU": "エムシーユー",
+    "ML": "エムエル",
+    "MMS": "エムエムエス",
+    "NFC": "エヌエフシー",
+    "OTP": "オーティーピー",
+    "PCI": "ピーシーアイ",
+    "PCM": "ピーシーエム",
+    "RFC": "アールエフシー",
+    "RGB": "アールジービー",
+    "RNN": "アールエヌエヌ",
+    "RPC": "アールピーシー",
+    "RSA": "アールエスエー",
+    "SLA": "エスエルエー",
+    "SMTP": "エスエムティーピー",
+    "SSH": "エスエスエイチ",
+    "SSL": "エスエスエル",
+    "SVG": "エスブイジー",
+    "TLS": "ティーエルエス",
+    "TPM": "ティーピーエム",
+    "TPU": "ティーピーユー",
+    "UDP": "ユーディーピー",
+    "URL": "ユーアールエル",
+}
+INITIALISM_PATTERN = re.compile(r"\b(?:" + "|".join(INITIALISMS) + r")\b", re.ASCII)
+
 
 class WorkerError(RuntimeError):
     pass
@@ -56,7 +113,9 @@ def synthesis_text(phrase: str) -> str:
     if MODEL_SHA256 == NATURAL_SHA256:
         return phrase.replace("大きく変わります", "大きくかわります")
     if MODEL_SHA256 in GUIDED_MODELS:
-        return READING_PATTERN.sub(lambda match: READINGS[match[0]], phrase)
+        phrase = READING_PATTERN.sub(lambda match: READINGS[match[0]], phrase)
+    if MODEL_SHA256 == INITIALISMS_SHA256:
+        phrase = INITIALISM_PATTERN.sub(lambda match: INITIALISMS[match[0]], phrase)
     return phrase
 
 
@@ -243,9 +302,9 @@ class Worker:
     async def synthesize(self, text: str, voice: str, rate: int):
         preset = VOICES[voice]
         spoken = synthesis_text(text)
-        guided = MODEL_SHA256 in GUIDED_MODELS and spoken != text
+        guided = MODEL_SHA256 in GUIDED_MODELS and READING_PATTERN.search(text) is not None
         # Keep the measured four-step reading path and the low male register intact.
-        dialogue = MODEL_SHA256 == DIALOGUE_SHA256 and not guided and voice in {"lady", "maid", "calm"}
+        dialogue = MODEL_SHA256 in DIALOGUE_MODELS and not guided and voice in {"lady", "maid", "calm"}
         steps = 3 if dialogue else 2
         playback = Playback(rate, smooth=dialogue)
         self.active = uuid.uuid4().hex

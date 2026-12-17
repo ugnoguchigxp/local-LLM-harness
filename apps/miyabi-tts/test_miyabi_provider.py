@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import io
+import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -189,6 +190,33 @@ class MiyabiTest(unittest.TestCase):
         with patch.object(miyabi_worker, "MODEL_SHA256", "another-checkpoint"):
             self.assertEqual(miyabi_worker.synthesis_text(text), text)
 
+    def test_initialisms_after_joining_text_deltas(self):
+        text = "このCVE-2026-1234はHTTPSとHTTPの両方です。"
+        expected = "このシー・ブイ・イー-2026-1234はエイチティーティーピーエスとエイチティーティーピーの両方です。"
+        for split in range(len(text) + 1):
+            phrases = Phrases()
+            parts = list(phrases.push(text[:split])) + list(phrases.push(text[split:], final=True))
+            self.assertEqual(parts, [text])
+            self.assertEqual(miyabi_worker.synthesis_text(parts[0]), expected)
+        other = "XCVE、CVE2、CVEs、use_CVE、CVE_id、cve、HTTPServer、OSとDB、ACLとKPI、NLP、シー・ブイ・イー。"
+        self.assertEqual(miyabi_worker.synthesis_text(other), other)
+        for digest in (miyabi_worker.DIALOGUE_SHA256, miyabi_worker.LEXFIT_SHA256,
+                       miyabi_worker.NATURAL_SHA256, "another-checkpoint"):
+            with patch.object(miyabi_worker, "MODEL_SHA256", digest):
+                self.assertEqual(miyabi_worker.synthesis_text(text), text)
+
+    def test_initialism_readings_match_evaluated_inputs(self):
+        corpus = Path(__file__).resolve().parents[2] / "benchmarks/tts/miyabi/corpus/ja-initialisms-eval.jsonl"
+        rows = [json.loads(line) for line in corpus.read_text(encoding="utf-8").splitlines()]
+        readings = {r["keyword"]: r["keyword_reading"] for r in rows if r["category"] == "practical"}
+        self.assertEqual(len(readings), 100)
+        readings["CVE"] = "シー・ブイ・イー"
+        self.assertEqual(len(miyabi_worker.INITIALISMS), 49)
+        self.assertLessEqual(miyabi_worker.INITIALISMS.keys(), readings.keys())
+        for word, kana in readings.items():
+            expected = kana if word in miyabi_worker.INITIALISMS else word
+            self.assertEqual(miyabi_worker.synthesis_text(f"次は{word}です。"), f"次は{expected}です。")
+
     def test_four_steps_only_for_guided_phrases(self):
         async def check():
             worker = miyabi_worker.Worker()
@@ -197,6 +225,8 @@ class MiyabiTest(unittest.TestCase):
                                                     ("maid", 86, 42), ("calm", 81, 73)):
                 for text, spoken, steps, seed, scale in [
                     ("CUDAを試す。", "クーダを試す。", 4, guided_seed, 1.10),
+                    ("TCPとCVE。", "ティーシーピーとシー・ブイ・イー。", 4, guided_seed, 1.10),
+                    ("CVEです。", "シー・ブイ・イーです。", 2 if voice == "dandy" else 3, normal_seed, 1.0),
                     ("通常の文です。", "通常の文です。", 2 if voice == "dandy" else 3, normal_seed, 1.0),
                 ]:
                     replies = [
