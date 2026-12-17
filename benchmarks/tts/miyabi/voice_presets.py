@@ -33,7 +33,7 @@ def canonical_name(name: str) -> str:
 def resolve(references: Path, name: str = DEFAULT) -> Avatar:
     name = canonical_name(name)
     config = _CATALOG["avatars"][name]
-    reference = references / f"{name}.wav"
+    reference = references / config["reference"]
     with reference.open("rb") as handle:
         digest = hashlib.file_digest(handle, "sha256").hexdigest()
     if digest != config["sha256"]:

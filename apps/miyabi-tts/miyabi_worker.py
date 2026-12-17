@@ -1,4 +1,4 @@
-"""Single-owner async transport for the two-step Miyabi worker."""
+"""Single-owner async transport for the Miyabi worker."""
 from __future__ import annotations
 
 import asyncio
@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import uuid
 from fractions import Fraction
 from pathlib import Path
@@ -17,17 +18,46 @@ MODEL = "miyabi-tts"
 RATE = 24000
 NATIVE_RATE = 48000
 BINARY_SHA256 = "9aebee58867b99903c3833f32b86690be3ce1d75ef0259a36b6bd2e1f37a6fb8"
-GGUF_NAME = "LARM-Miyabi-Daytrial-natural"
-MODEL_SHA256 = "5de97a7ede8ddc205042bf9270f912f54a2c7652617c1b99c62e91c1a5ea0e9b"
+GGUF_NAME = "LARM-Miyabi-Daytrial-dialogue100"
+NATURAL_SHA256 = "5de97a7ede8ddc205042bf9270f912f54a2c7652617c1b99c62e91c1a5ea0e9b"
+LEXFIT_SHA256 = "ed24733a70621a5252d3735cbf6a06460d636d3e2d162f6723c29e0f1fd6d09f"
+DIALOGUE_SHA256 = "5d12969ec68030a4a7f68ce144f682b70fe82877610ccb508ffebeca339ed776"
+MODEL_SHA256 = DIALOGUE_SHA256
+GUIDED_MODELS = {LEXFIT_SHA256, DIALOGUE_SHA256}
 CATALOG = json.loads((Path(__file__).resolve().parents[2] /
                       "benchmarks/tts/miyabi/avatars.json").read_text(encoding="utf-8"))
 VOICES = CATALOG["avatars"]
 DEFAULT = CATALOG["default"]
 SPEED = CATALOG["playback_speed"]
 
+# Only apply the measured four-step settings to phrases with these spellings.
+READINGS = {
+    "TCP": "ティーシーピー",
+    "macOS": "マックオーエス",
+    "光回線": "ヒカリカイセン",
+    "腸内細菌": "チョウナイサイキン",
+    "CUDA": "クーダ",
+    "熱伝導": "ネツデンドウ",
+}
+# ASCII word boundaries allow Japanese particles while excluding identifiers like RTCP.
+READING_PATTERN = re.compile("|".join(
+    rf"(?a:\b{re.escape(word)}\b)" if word.isascii() else re.escape(word)
+    for word in READINGS
+))
+
 
 class WorkerError(RuntimeError):
     pass
+
+
+def synthesis_text(phrase: str) -> str:
+    # Natural often reads the single token 大きく変わります (99973) as 大きくかかります.
+    # Apply this only to complete phrases and only for the evaluated checkpoint.
+    if MODEL_SHA256 == NATURAL_SHA256:
+        return phrase.replace("大きく変わります", "大きくかわります")
+    if MODEL_SHA256 in GUIDED_MODELS:
+        return READING_PATTERN.sub(lambda match: READINGS[match[0]], phrase)
+    return phrase
 
 
 def checked(path: Path, expected: str) -> str:
@@ -42,14 +72,74 @@ def command(root: Path) -> list[str]:
     model = checked(root / "models/miyabi-full-q8_0.gguf", MODEL_SHA256)
     args = [binary, "worker", model, "--device", "Vulkan0", "--threads", "8"]
     for name, preset in VOICES.items():
-        wav = checked(root / f"avatars/references/{name}.wav", preset["sha256"])
+        wav = checked(root / "avatars/references" / preset["reference"], preset["sha256"])
         args.extend(["--add-voice", f"{name}={wav}"])
     return args
 
 
+class PeriodicSmoother:
+    """Blend matching periods in voiced 24 kHz PCM after tempo conversion."""
+
+    # 20 ms frames at 50% overlap. Search for a period between 126 and 429 Hz.
+    HOP = 240
+    MIN_LAG = 56
+    MAX_LAG = 190
+    # Even for a perfect match on both sides, keep at least 72% of the sample.
+    WINDOW = 0.14 * np.hanning(2 * HOP + 1)[:-1]
+
+    def __init__(self):
+        # Start with half a frame of silence so the first sample gets both windows.
+        self.buffer = np.zeros(self.MAX_LAG + self.HOP)
+        self.overlap = None
+
+    def _correction(self, context):
+        center = context[self.MAX_LAG:-self.MAX_LAG]
+        power = center @ center
+        correction = np.zeros_like(center)
+        if power < len(center) * 80**2:
+            return correction
+
+        # Normalize by both energies so a louder neighbour cannot swamp a quiet
+        # onset. Uncorrelated consonants and noise pass through unchanged.
+        offset = self.MAX_LAG + self.MIN_LAG
+        for side in (context[:-offset], context[offset:]):
+            integral = np.cumsum(np.r_[0, side * side])
+            energy = integral[len(center):] - integral[:-len(center)]
+            match = 2 * np.correlate(side, center) / (power + energy)
+            start = match.argmax()
+            weight = min(1.0, (match[start] - 0.4) / 0.3)
+            if weight > 0:
+                correction += weight * (side[start:start + len(center)] - center)
+        return correction * self.WINDOW
+
+    def push(self, pcm: bytes | None) -> bytes:
+        hop, lag = self.HOP, self.MAX_LAG
+        size = 2 * (lag + hop)
+        if pcm is None:
+            # Pad only for the last correlation search. Never emit that padding.
+            remaining = len(self.buffer) - lag - (hop if self.overlap is None else 0)
+            data = np.pad(self.buffer, (0, 2 * hop + lag))
+        else:
+            remaining = None
+            data = np.concatenate((self.buffer, np.frombuffer(pcm, dtype="<i2")))
+        blocks = []
+        pos = 0
+        while pos + size <= len(data):
+            delta = self._correction(data[pos:pos + size])
+            if self.overlap is not None:
+                current = data[pos + lag:pos + lag + hop]
+                blocks.append(current + self.overlap + delta[:hop])
+            self.overlap = delta[hop:]
+            pos += hop
+        self.buffer = data[pos:].copy()
+        if not blocks:
+            return b""
+        return np.concatenate(blocks)[:remaining].round().astype("<i2").tobytes()
+
+
 class Playback:
     """One continuous atempo and resampling graph per phrase, including its tail."""
-    def __init__(self, rate: int):
+    def __init__(self, rate: int, *, smooth: bool = False):
         graph = av.filter.Graph()
         self.source = graph.add_abuffer(sample_rate=NATIVE_RATE, format="s16", layout="mono",
                                         time_base=Fraction(1, NATIVE_RATE))
@@ -58,6 +148,7 @@ class Playback:
                          graph.add("aresample", f"{rate}:osf=s16"), self.sink)
         graph.configure()
         self.position = 0
+        self.smoother = PeriodicSmoother() if smooth and rate == RATE else None
 
     def push(self, pcm: bytes | None):
         for offset in range(0, len(pcm) if pcm is not None else 1, 2048):
@@ -76,7 +167,15 @@ class Playback:
                     out = self.sink.pull()
                 except (av.error.BlockingIOError, av.error.EOFError):
                     break
-                yield out.to_ndarray().tobytes()
+                data = out.to_ndarray().tobytes()
+                if self.smoother is not None:
+                    data = self.smoother.push(data)
+                if data:
+                    yield data
+        if pcm is None and self.smoother is not None:
+            tail = self.smoother.push(None)
+            if tail:
+                yield tail
 
 
 class Worker:
@@ -143,10 +242,16 @@ class Worker:
 
     async def synthesize(self, text: str, voice: str, rate: int):
         preset = VOICES[voice]
-        playback = Playback(rate)
+        spoken = synthesis_text(text)
+        guided = MODEL_SHA256 in GUIDED_MODELS and spoken != text
+        # Keep the measured four-step reading path and the low male register intact.
+        dialogue = MODEL_SHA256 == DIALOGUE_SHA256 and not guided and voice in {"lady", "maid", "calm"}
+        steps = 3 if dialogue else 2
+        playback = Playback(rate, smooth=dialogue)
         self.active = uuid.uuid4().hex
-        await self.send(type="synthesize", text=text, voice=voice, instructions=preset["instructions"],
-                        steps=2, seed=preset["seed"], duration_scale=1.0)
+        await self.send(type="synthesize", text=spoken, voice=voice, instructions=preset["instructions"],
+                        steps=4 if guided else steps, seed=preset["reading_seed"] if guided else preset["seed"],
+                        duration_scale=1.10 if guided else 1.0)
         seq = size = 0
         while True:
             msg = await asyncio.wait_for(self.read(), 30)

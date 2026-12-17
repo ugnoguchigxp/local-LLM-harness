@@ -27,9 +27,15 @@
     <p>
       LARM Gateway の同一ホスト・ポートを使用する。HTTP要求またはWebSocketの接続時に
       <code>Authorization: Bearer …</code> でAPIまたは割り当てられたTTSの認証情報を送る。
-      モデル名は <code>miyabi-tts</code>、声は
-      <code>lady</code>（既定）と
-      <code>dandy</code>。 どちらも1.4倍速、24
+      モデル名は <code>miyabi-tts</code>。RESTの要求とWebSocketの
+      <code>start</code> で、発話ごとに
+      <code>voice</code> を指定する。省略時は柔らかな女性声
+      <code>lady</code>。
+      <code>maid</code> はさらに高めで、明るく可愛らしい声。
+      <code>calm</code> は最初の落ち着いた女性声、<code
+        >dandy</code
+      >
+      は低めの男性声。 <a href="#maid">声の対応表</a>を参照。4声とも1.4倍速、24
       kHz、モノラル、符号付き16ビット、リトルエンディアン。 ワーカー内部の48
       kHz音声はProviderが逐次24 kHzに変換する。 話速も適用済みなのでクライアントは24
       kHz、等速で再生する。 <code>speed</code> は省略または1.4、<code
@@ -53,7 +59,7 @@
       <code>GET /v1/audio/voices?model=miyabi-tts</code> で声と対応設定を取得する。
       <code>POST /v1/audio/speech</code> にJSONを送ると完成したWAVを受け取れる。
     </p>
-    <pre><code>{"model":"miyabi-tts","voice":"dandy","input":"実際に飛ぶ前に様々な計算が必要で..."}</code></pre>
+    <pre><code>{"model":"miyabi-tts","voice":"maid","input":"おかえりなさいませ。今日も一日お疲れさまでした。"}</code></pre>
     <p>
       <code>response_format</code> を
       <code>pcm</code> にするとヘッダーなしのPCMになる。
@@ -93,8 +99,12 @@
     <h2>常駐ワーカーの運用</h2>
     <p>
       外部資産は
-      <code>/srv/ai/experiments/miyabi</code> のVulkanワーカー、2ステップのQ8_0モデル、
-      2声の参照音声。起動時にファイルのハッシュとロード結果を確認する。
+      <code>/srv/ai/experiments/miyabi</code> のVulkanワーカー、Q8_0モデル、
+      4声の参照音声。起動時にファイルのハッシュとロード結果を確認する。
+      <code>avatars/references/</code> に下表の各ファイルを配置する。
+      既存のファイル名は固定し、<code>reference</code> で公開名に対応付ける。
+      声ごとの参照音声のSHA-256、指示、通常時と読み指定時のシードは
+      <code>benchmarks/tts/miyabi/avatars.json</code> に記録する。
       <code>deploy/local-node/scripts/prepare-miyabi-provider.sh</code> でユーザー用の
       <code>miyabi-tts.service</code>
       とPython環境を準備する。起動管理はLARMが担当する。 内部の
@@ -150,6 +160,298 @@
         </tr>
       </tbody>
     </table>
+  </section>
+  <section id="dialogue100">
+    <h2>2026年12月17日の会話音声の追加学習と音質調整</h2>
+    <p>
+      14時20分（日本時間）に、みやびの共有モデルを <code>lexfit16</code> から
+      <code>dialogue100</code> に切り替えた。<a href="#maid"
+        >4声の参照音声とシード</a
+      >、既定の <code>lady</code>、1.4倍速、24 kHzの出力形式は維持した。
+      <code>lady</code
+      >、<code>maid</code>、<code>calm</code>
+      の通常の句は3ステップで合成する。
+      <code>dandy</code> は従来どおり2ステップ。
+      <a href="#guided-release">読み指定の6語</a>を含む句は全声で4ステップ、発話長1.10倍を使う。
+      同じ設定でも共有モデルが変わると波形は変わる。
+    </p>
+    <p>
+      女性3声の通常の句に限り、速度変換とリサンプリング後に有声部の周期を整える。 20 msの窓を10
+      msずつ進め、前後56〜190サンプルの範囲から波形の近い区間を探す。
+      両区間のエネルギーで正規化した相関が0.4以下なら混ぜず、0.7まで徐々に強める。
+      前後の寄与はそれぞれ最大14%とし、窓の重なりはハン窓でつなぐ。
+      句の末尾では処理用の余白を取り除き、入力と同じサンプル数を返す。
+      男性声と読み指定の句にはこの処理を掛けない。
+    </p>
+    <h3>学習と比較方法</h3>
+    <p>
+      <code>benchmarks/tts/miyabi/corpus/ja-dialogue-100.jsonl</code> のうち、
+      挨拶、応答、飲食、暮らし、手伝いの各20件を女性3声に展開した。
+      100語・短句×3声に対し、合成時の長さと参照音声を使って4ステップの教師から2通りの初期ノイズで目標を作った。
+      新規録音は使用していない。一般文も混ぜ、2ステップの生徒モデルの
+      <code>out_proj</code>
+      の重みとバイアス40,992個をAdamWで5周、375回更新した。
+      学習率は0.00002、乱数シードは1217。検証用の別の12文で教師に対する平均二乗誤差は
+      0.096877から0.096543、一般文では0.080641から0.080652になった。
+      Q8_0変換後の1,036テンソルのうち差分は出力層の2つのみ。
+    </p>
+    <p>
+      「温かい紅茶をお持ちしました。」を含む20文は追加学習から外した。
+      その20文も聞き取りの確認と補正量の調整に使用したため、数値はこの比較セットでの結果として扱う。
+      24 kHzの出力を5 ms間隔で解析し、基本周波数が105〜470 Hzの有声区間で
+      Praatの調波対雑音比（HNR、相互相関法、最低周波数95 Hz）が10 dBを下回った割合を求めた。
+      子音や息も影響するため、かすれの聴感とは必ずしも一致しない。
+    </p>
+    <table>
+      <caption>
+        「温かい紅茶をお持ちしました。」の比較（更新前 → 更新後）
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">声</th>
+          <th scope="col">HNRが10 dB未満の割合</th>
+          <th scope="col">HNRの中央値</th>
+          <th scope="col">基本周波数の中央値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">lady</th>
+          <td>32.1% → 16.1%</td>
+          <td>15.7 → 21.4 dB</td>
+          <td>226 → 227 Hz</td>
+        </tr>
+        <tr>
+          <th scope="row">maid</th>
+          <td>18.6% → 14.2%</td>
+          <td>20.5 → 22.4 dB</td>
+          <td>257 → 257 Hz</td>
+        </tr>
+        <tr>
+          <th scope="row">calm</th>
+          <td>23.6% → 13.3%</td>
+          <td>20.0 → 22.3 dB</td>
+          <td>194 → 195 Hz</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      20文×3声で低HNRの割合を発話ごとに平均すると、更新前18.02%、追加学習だけでは18.28%、
+      3ステップと補正を併用すると12.31%だった。単独ワーカーで最初のPCMを返すまでの中央値は約60
+      msから約81 msに増えた。
+      かな認識で句読点を除いた全文一致は54/60件から59/60件に増え、紅茶の台詞は3声とも一致した。
+      <code>calm</code>
+      の「紅茶とケーキをご用意しました。」は引き続き不一致だった。
+      別の12文では34/36件から32/36件に減った。「お先にどうぞ」「お気になさらずに」
+      「お仕事お疲れさまでした」「そろそろ出かけましょう」が不一致で、最後の1件は「ショー」と「ショウ」の表記差を含む。
+      認識結果だけでは合成側と認識側の誤りを区別できない。
+    </p>
+    <h3>maidの長文での応答時間</h3>
+    <p>
+      2026年12月17日、<code>benchmarks/tts/miyabi/corpus/ja-maid-long.jsonl</code>
+      の5本を各4回、起動済みの旧版と新版に交互に送った。各台本の全文を1回のREST要求で渡し、
+      要求開始から最初のPCMを受信するまでと、全てを受信するまでを同一ホストで計測した。
+      どちらも1.4倍速、24 kHzで同時要求は1件。出力は約17〜18秒で、試聴用に後から加えた間を含まない。
+    </p>
+    <table>
+      <caption>
+        通常の会話文のストリーミング計測（各20件）
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">モデル</th>
+          <th scope="col">最初のPCMの中央値</th>
+          <th scope="col">最初のPCMの最大値</th>
+          <th scope="col">全文の中央値</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">lexfit16</th>
+          <td>55.3 ms</td>
+          <td>63.2 ms</td>
+          <td>1.85秒</td>
+        </tr>
+        <tr>
+          <th scope="row">dialogue100</th>
+          <td>82.4 ms</td>
+          <td>93.6 ms</td>
+          <td>2.12秒</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      新版の生成速度の中央値は実時間の8.3倍。本番のLARM経由でも同じ5本を各1回試し、
+      最初のPCMを75.8〜90.6 msで受信した。文章の確定待ち、機器での再生開始、モデル起動や
+      他の処理が競合する場合の時間はこの測定に含まない。100 ms以内を常に保証する値ではない。
+    </p>
+    <h3>配備と復旧</h3>
+    <p>
+      2026年12月17日14時20分43秒（日本時間）、ソース基点
+      <code>e328887bc02b</code> の作業ツリーから
+      <code>miyabi-tts.service</code> のみを更新した。ワーカーのSHA-256先頭は
+      <code>6f3b844e9dbf</code>、声の設定は
+      <code>17c39f11cd1f</code>。 LARMの稼働リリース
+      <code>fc18ce26932b</code> と実効カタログ
+      <code>add52dd04607</code> は維持した。 モデル名は
+      <code>LARM-Miyabi-Daytrial-dialogue100</code>、Q8_0のSHA-256は
+      <code>5d12969ec68030a4a7f68ce144f682b70fe82877610ccb508ffebeca339ed776</code>。
+    </p>
+    <p>
+      本番のWAV 40件、一括・逐次PCM各8件、声の省略1件、WebSocket 5件のPCMを検証環境と照合した。
+      <code>lfm2.5</code> と
+      <code>SAAA-gemma4-26b</code>
+      のTTS限定接続でも女性3声でWebSocketとWAVのPCMが一致した。 アバター画面での聴感は未確認。
+    </p>
+    <p>
+      作業場所は <code>/srv/ai/experiments/miyabi-dialogue-20261217-42qZYsGa</code>。 学習処理は
+      <code>run/train_dialogue.py</code>、変換処理は
+      <code>run/export.sh</code>、
+      教師と親モデルのハッシュ、学習履歴、量子化後の照合結果は
+      <code>artifacts/dialogue100/provenance.json</code>、音響・認識指標と配信結果は
+      <code>checks/</code>
+      に保存した。13時41分の4声とモデルに戻す場合は、この作業場所で
+      <code>source ./env.sh</code> に続けて
+      <code>"$PY" switch.py rollback</code> を実行する。
+      旧GGUF、検査用ハッシュ、ワーカーをまとめて戻し、切り替え前の音声と照合する。
+    </p>
+  </section>
+  <section id="maid">
+    <h2>声の対応表と2026年12月17日の更新</h2>
+    <p>
+      13時41分（日本時間）に、初版の <code>maid</code> を既定の
+      <code>lady</code> に移し、
+      <code>maid</code>
+      はさらに明るく弾む声に調整した。更新前と同じ声を使う場合は下表で公開名を選び直す。
+      話速は全て1.4倍。シードは通常の句と、6語の読み指定がある句の順に示す。
+    </p>
+    <table>
+      <caption>
+        みやびのアバターと外部参照音声（2026年12月17日13時41分以降）
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">voice</th>
+          <th scope="col">特徴と変更前の名前</th>
+          <th scope="col">reference</th>
+          <th scope="col">シード</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">lady（既定）</th>
+          <td>微笑みを感じさせる柔らかな女性声。13時20分のmaid</td>
+          <td><code>maid.wav</code></td>
+          <td>42 / 81</td>
+        </tr>
+        <tr>
+          <th scope="row">maid</th>
+          <td>より高く可愛らしい女性声。軽やかな抑揚と柔らかな語尾</td>
+          <td><code>maid-bright.wav</code></td>
+          <td>42 / 86</td>
+        </tr>
+        <tr>
+          <th scope="row">calm</th>
+          <td>落ち着いた女性声。最初のlady</td>
+          <td><code>lady.wav</code></td>
+          <td>73 / 81</td>
+        </tr>
+        <tr>
+          <th scope="row">dandy</th>
+          <td>低い男性声。変更なし</td>
+          <td><code>dandy.wav</code></td>
+          <td>42 / 82</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      新しい <code>maid</code> の参照音声は、同じ合成話者の
+      <code>/srv/ai/experiments/miyabi-female-20261213/refine/refs/A-full.wav</code> から作った。
+      フォルマント比1.10、基本周波数の目標中央値253 Hz、抑揚の幅0.93倍で調整した。
+      一般文31件と挨拶・応答14件で有声区間の基本周波数の中央値を発話ごとに求めた。 45件の中央値は
+      <code>calm</code> が195 Hz、<code
+        >lady</code
+      >
+      が223 Hz、 <code>maid</code> が262
+      Hz。読み指定のシードは対象6語を1文ずつ合成し、
+      かな認識で全6文の読みが一致した設定を採用した。別の文や聞き手の好みはこの結果だけでは判断できない。
+    </p>
+    <p>
+      13時20分と同じソース基点、LARMリリース、実効カタログで
+      <code>miyabi-tts.service</code>
+      のみ再起動した。配備ワーカーと声の設定のSHA-256先頭は
+      <code>4a4a86cea25d</code> と <code>17c39f11cd1f</code>。
+      LARM経由でWAV 36件、一括・逐次PCM各8件、声の省略1件、WebSocket 5件を照合した。
+      新しいmaidは試聴版、他の3声は上表の変更前の声とPCMが一致した。
+      <code>lfm2.5</code> と
+      <code>SAAA-gemma4-26b</code> のTTS限定接続でも
+      女性3声のWebSocket出力がWAVのPCMと一致した。アバター画面での再生は未確認。
+    </p>
+    <p>
+      作業場所は <code>/srv/ai/experiments/miyabi-maid-v2-20261217-Xmr2Bruh</code>。 新しい参照音声は
+      <code>exp/avatars/references/maid-bright.wav</code>、検証結果は
+      <code>checks/</code>、更新前の設定は
+      <code>rollback/</code> にある。 13時20分の3声に戻す場合は作業場所で
+      <code>source ./env.sh</code>、 続いて
+      <code>"$PY" switch.py rollback</code> を実行する。
+    </p>
+  </section>
+  <section id="maid-initial">
+    <h2>2026年12月17日13時20分の初版のメイド声</h2>
+    <p>
+      13時20分（日本時間）に <code>maid</code> を追加した。
+      <code>lady</code>
+      と同じ合成話者から、声の高さと響きを調整した別の参照音声を使う。 元ファイルは
+      <code>/srv/ai/experiments/miyabi-female-20261213/refine/presets/high.wav</code>、 SHA-256は
+      <code>8eed40aadbb84f9f2a4eb1f98ef24ddf9514949574e08af2dbc8bdd1715683e2</code>。
+      通常の句はシード42、下記6語の読みを指定した句は81。モデルと話速は従来どおり。
+    </p>
+    <p>
+      一般文31件と挨拶・応答14件を同じ条件で合成し、発話ごとに有声区間の基本周波数の中央値を測った。
+      当時の45件の中央値は <code>lady</code> が195 Hz、<code
+        >maid</code
+      >
+      が223 Hz。 声の好みはこの値だけでは判断できない。
+    </p>
+    <p>
+      反映後にLARM経由で3声のWAV 27件、一括PCMと逐次PCMを各6件、声の省略1件、 WebSocket
+      4件を照合した。<code>lady</code> と
+      <code>dandy</code> は変更前、
+      <code>maid</code> は試聴用の合成結果とPCMが一致した。 さらに
+      <code>lfm2.5</code> と
+      <code>SAAA-gemma4-26b</code> のTTS限定接続で
+      <code>maid</code> と
+      <code>lady</code> のWebSocket出力がそれぞれWAVのPCMと一致した。
+      アバター画面での再生は未確認。
+    </p>
+    <p>
+      ソースは <code>e328887bc02b38114afaee7b7e1ca35428c8401c</code> を基点とする作業ツリー。
+      <code>miyabi-tts.service</code> のみ再起動し、稼働リリース
+      <code>fc18ce26932b406154df8ee50cb8b0dfa74c9363</code> と実効カタログ
+      <code>add52dd046077b2faea65516a5806706e9f74a9ee6e45349244e25e12c80b28a</code> は維持した。 稼働版の内部Profile
+      <code>tts-default</code> の説明には従来の2声だけが載っている。
+      選択可能な声は <code>GET /v1/audio/voices?model=miyabi-tts</code> で取得する。
+    </p>
+    <p>
+      検証記録と反映前の設定は
+      <code>/srv/ai/experiments/miyabi-maid-20261217-7mnSdGSy</code>
+      に保存した。13時20分の3声から追加前の2声に戻す場合はそのディレクトリで
+      <code>source ./env.sh</code>、 続いて
+      <code>"$PY" switch.py rollback</code> を実行する。対象ファイルと空き状態を確認し、
+      旧版のProviderと試聴用設定を復元してから音声を照合する。
+    </p>
+  </section>
+  <section id="guided-release">
+    <h2>2026年12月17日の6語の読み指定</h2>
+    <p>
+      07時55分（日本時間）に、<code>lexfit16</code>でTCP、macOS、光回線、腸内細菌、CUDA、熱伝導を含む句の合成設定を変更した。クライアントは原文を送る。RESTとWebSocketのいずれも、ワーカーが句ごとに対象語をカタカナに変換し、4ステップ、発話長1.10倍で一度だけ合成する。この時点では上記以外の句は2ステップ、発話長1.0倍だった。現在の設定は<a
+        href="#dialogue100"
+        >会話音声の更新</a
+      >を参照。再生速度1.4倍、24 kHzを維持する。
+    </p>
+    <p>
+      英字は大文字と小文字を区別し、前後にASCII英数字や下線がある場合は置換しない。例として「TCPの接続」「TCP/IP」には適用し、「RTCP」「TCPServer」には適用しない。入力が複数のtextイベントに分かれても、同じ句に収まれば読み指定が効く。語の途中でflushすると前の部分は確定済みになる。
+    </p>
   </section>
   <section id="short-phrase-release">
     <h2>2026年12月14日の追加学習版への更新</h2>

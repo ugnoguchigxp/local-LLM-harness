@@ -1,6 +1,6 @@
 """Reversible Miyabi base-model trial behind the existing OpenAI speech endpoint.
 
-This trial uses the upstream model. The two Miyabi avatars use a separate,
+This trial uses the upstream model. The Miyabi avatars use a separate,
 locally trained checkpoint.
 
 The legacy model/voice names are compatibility aliases for one synthetic B

@@ -1,6 +1,9 @@
 import asyncio
+import base64
 import io
+from pathlib import Path
 import unittest
+from unittest.mock import patch
 import wave
 
 from fastapi.testclient import TestClient
@@ -8,7 +11,8 @@ from starlette.websockets import WebSocketDisconnect
 import numpy as np
 
 from miyabi_provider import create_app, Phrases
-from miyabi_worker import Playback
+import miyabi_worker
+from miyabi_worker import PeriodicSmoother, Playback
 
 HTTP = "/v1/audio/speech"
 SOCKET = HTTP + "/stream"
@@ -53,14 +57,28 @@ class MiyabiTest(unittest.TestCase):
         self.client = self.enterContext(TestClient(create_app(lambda: self.worker)))
 
     def test_catalog_and_health_do_not_synthesize(self):
-        self.assertEqual(self.client.get("/health").json()["sample_rate"], 24000)
+        health = self.client.get("/health").json()
+        self.assertEqual(health["sample_rate"], 24000)
+        self.assertEqual(health["voices"], ["lady", "dandy", "maid", "calm"])
         cat = self.client.get("/v1/audio/voices?model=miyabi-tts").json()
         self.assertEqual(cat["default_voice"], "lady")
-        self.assertEqual([v["id"] for v in cat["voices"]], ["lady", "dandy"])
+        self.assertEqual([v["id"] for v in cat["voices"]], health["voices"])
+        self.assertEqual([v["voice_presentation"] for v in cat["voices"]],
+                         ["feminine", "masculine", "feminine", "feminine"])
         self.assertEqual(self.worker.calls, [])
 
+    def test_avatar_names_are_independent_of_pinned_reference_filenames(self):
+        root = Path("/miyabi")
+        with patch.object(miyabi_worker, "checked", side_effect=lambda path, digest: str(path)) as check:
+            args = miyabi_worker.command(root)
+        for voice, filename in [("lady", "maid.wav"), ("dandy", "dandy.wav"),
+                                ("maid", "maid-bright.wav"), ("calm", "lady.wav")]:
+            path = root / "avatars/references" / filename
+            check.assert_any_call(path, miyabi_worker.VOICES[voice]["sha256"])
+            self.assertIn(f"{voice}={path}", args)
+
     def test_wave_and_stream_have_identical_pcm(self):
-        for voice in ("lady", "dandy"):
+        for voice in ("lady", "dandy", "maid", "calm"):
             data = {"voice": voice, "input": "試験です。"}
             with wave.open(io.BytesIO(self.client.post(HTTP, json=data).content)) as wav:
                 self.assertEqual((wav.getframerate(), wav.getsampwidth(), wav.getnchannels()), (24000, 2, 1))
@@ -69,10 +87,23 @@ class MiyabiTest(unittest.TestCase):
                 res = self.client.post(HTTP, json={**data, "stream": stream, "response_format": "pcm"})
                 self.assertEqual(res.content, pcm)
                 self.assertEqual(res.headers["X-Audio-Sample-Rate"], "24000")
+                self.assertEqual(res.headers["X-TTS-Voice"], voice)
             self.assertEqual(self.worker.calls[-1], ("試験です。", voice, 24000))
+
+    def test_voice_selection_is_per_utterance(self):
+        with self.client.websocket_connect(SOCKET) as ws:
+            for name, options in [("maid", {"voice": "maid"}), ("calm", {"voice": "calm"}), ("lady", {})]:
+                ws.send_json({"type": "start", "id": name, **options})
+                self.assertEqual(ws.receive_json()["voice"], name)
+                ws.send_json({"type": "text", "id": name, "text": "おかえりなさいませ。"})
+                ws.send_json({"type": "finish", "id": name})
+                self.assertEqual(ws.receive_bytes() + ws.receive_bytes(), b"\x01\x02\x03\x04")
+                self.assertEqual(ws.receive_json()["type"], "done")
+                self.assertEqual(self.worker.calls[-1], ("おかえりなさいませ。", name, 24000))
 
     def test_invalid_requests_and_recovery(self):
         for fields in ({"stream": True}, {"stream": "false"}, {"pitch_scale": 0.1},
+                       {"voice": "women"},
                        {"speed": 1}, {"voice": "male"}, {"style": "expressive"}, {"sample_rate": 48000},
                        {"input": "a" * 4097}, {"input": " "}, {"model": "voicevox-core"}):
             self.assertEqual(self.client.post(HTTP, json={"input": "こんにちは", **fields}).status_code, 400)
@@ -117,6 +148,73 @@ class MiyabiTest(unittest.TestCase):
             ws.receive_json()
         self.assertEqual(self.client.get("/health?fail_on_no_slot=true").status_code, 200)
 
+    def test_natural_reading_after_joining_text_deltas(self):
+        text = "人数と滞在期間で大きく変わりますが、時間がかかります。"
+        expected = ["人数と滞在期間で大きくかわりますが、", "時間がかかります。"]
+        with patch.object(miyabi_worker, "MODEL_SHA256", miyabi_worker.NATURAL_SHA256):
+            for split in range(len(text) + 1):
+                phrases = Phrases()
+                parts = list(phrases.push(text[:split])) + list(phrases.push(text[split:], final=True))
+                self.assertEqual("".join(parts), text)
+                self.assertEqual([miyabi_worker.synthesis_text(p) for p in parts], expected)
+            for other in ("大きく変わりません。", "変わりますが、", "大きく変わり", "時間がかかりますが、",
+                          "代わります。", "大きくかわります。"):
+                self.assertEqual(miyabi_worker.synthesis_text(other), other)
+        with patch.object(miyabi_worker, "MODEL_SHA256", "another-checkpoint"):
+            self.assertEqual(miyabi_worker.synthesis_text(text), text)
+
+    def test_guided_readings_after_joining_text_deltas(self):
+        for digest in (miyabi_worker.LEXFIT_SHA256, miyabi_worker.DIALOGUE_SHA256):
+            with patch.object(miyabi_worker, "MODEL_SHA256", digest):
+                self.assertEqual(miyabi_worker.synthesis_text("CUDAです。"), "クーダです。")
+                self.assertEqual(miyabi_worker.synthesis_text("温かい紅茶をお持ちしました。"),
+                                 "温かい紅茶をお持ちしました。")
+        text = "設定ファイルで大きく変わりますが、TCPの接続には時間がかかります。"
+        phrases = Phrases()
+        parts = [p for char in text for p in phrases.push(char)]
+        parts.extend(phrases.push("", final=True))
+        self.assertEqual([miyabi_worker.synthesis_text(p) for p in parts], [
+            "設定ファイルで大きく変わりますが、", "ティーシーピーの接続には時間がかかります。",
+        ])
+        text = "macOSでTCP/IPとCUDAを試します。光回線と腸内細菌と熱伝導。"
+        for split in range(len(text) + 1):
+            phrases = Phrases()
+            parts = list(phrases.push(text[:split])) + list(phrases.push(text[split:], final=True))
+            self.assertEqual([miyabi_worker.synthesis_text(p) for p in parts], [
+                "マックオーエスでティーシーピー/IPとクーダを試します。",
+                "ヒカリカイセンとチョウナイサイキンとネツデンドウ。",
+            ])
+        other = "RTCP、TCPServer、use_CUDA、CUDA2、macOSX、ファイル形式、クーダ。"
+        self.assertEqual(miyabi_worker.synthesis_text(other), other)
+        with patch.object(miyabi_worker, "MODEL_SHA256", "another-checkpoint"):
+            self.assertEqual(miyabi_worker.synthesis_text(text), text)
+
+    def test_four_steps_only_for_guided_phrases(self):
+        async def check():
+            worker = miyabi_worker.Worker()
+            pcm = base64.b64encode(bytes(9600)).decode()
+            for voice, guided_seed, normal_seed in (("lady", 81, 42), ("dandy", 82, 42),
+                                                    ("maid", 86, 42), ("calm", 81, 73)):
+                for text, spoken, steps, seed, scale in [
+                    ("CUDAを試す。", "クーダを試す。", 4, guided_seed, 1.10),
+                    ("通常の文です。", "通常の文です。", 2 if voice == "dandy" else 3, normal_seed, 1.0),
+                ]:
+                    replies = [
+                        {"type": "chunk", "seq": 0, "pcm": pcm},
+                        {"type": "end", "stop": "complete", "samples": 4800},
+                    ]
+                    with (
+                        patch.object(miyabi_worker, "Playback", wraps=Playback) as playback,
+                        patch.object(worker, "send") as send,
+                        patch.object(worker, "read", side_effect=replies),
+                    ):
+                        self.assertTrue([chunk async for chunk in worker.synthesize(text, voice, 24000)])
+                        playback.assert_called_once_with(24000, smooth=steps == 3)
+                        send.assert_awaited_once_with(type="synthesize", text=spoken, voice=voice,
+                            instructions=miyabi_worker.VOICES[voice]["instructions"],
+                            steps=steps, seed=seed, duration_scale=scale)
+        asyncio.run(check())
+
     def test_quoted_speech_and_tempo(self):
         phrases = Phrases()
         self.assertEqual(list(phrases.push("彼は「いま。")), [])
@@ -127,3 +225,38 @@ class MiyabiTest(unittest.TestCase):
         self.assertGreater(len(blocks), 1)
         result = b"".join(blocks) + b"".join(graph.push(None))
         self.assertAlmostEqual(len(result) / 48000, 1 / 1.4, delta=.03)
+
+
+class PeriodicSmootherTests(unittest.TestCase):
+    @staticmethod
+    def render(pcm, stride):
+        smoother = PeriodicSmoother()
+        parts = [smoother.push(pcm[i:i + stride]) for i in range(0, len(pcm), stride)]
+        return b"".join(parts) + smoother.push(None)
+
+    def test_preserve_tail_and_chunk_independence(self):
+        # Include the first correlation window boundary and a partial final hop.
+        x = (12000 * np.sin(2 * np.pi * np.arange(24001) / 100)).astype("<i2")
+        for samples in (0, 1, 239, 240, 429, 430, 431, 669, 670, 671, 1533, len(x)):
+            with self.subTest(samples=samples):
+                pcm = x[:samples].tobytes()
+                result = self.render(pcm, 122)
+                self.assertEqual(len(result), len(pcm))
+                self.assertEqual(result, self.render(pcm, 48002))
+
+    def test_quiet_and_unvoiced_input_pass_through(self):
+        rng = np.random.default_rng(42)
+        for amplitude in (0, 32, 30000):
+            x = rng.integers(-amplitude, amplitude + 1, 5000, dtype="<i2")
+            self.assertEqual(self.render(x.tobytes(), 614), x.tobytes())
+
+    def test_noisy_periodic_input(self):
+        rng = np.random.default_rng(7)
+        signal = 12000 * np.sin(2 * np.pi * np.arange(24000) / 96)
+        pcm = (signal + rng.normal(0, 1800, len(signal))).astype("<i2").tobytes()
+        smoother = PeriodicSmoother()
+        first = smoother.push(pcm[:2400])
+        self.assertTrue(first)
+        y = np.frombuffer(first + smoother.push(pcm[2400:]) + smoother.push(None), dtype="<i2")
+        self.assertLess(np.std(y - signal), 1500)
+        self.assertEqual(np.argmax(np.abs(np.fft.rfft(y))), 250)
