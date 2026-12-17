@@ -304,6 +304,17 @@
       のTTS限定接続でも女性3声でWebSocketとWAVのPCMが一致した。 アバター画面での聴感は未確認。
     </p>
     <p>
+      同日15時06分（日本時間）に、ソース
+      <code>30a1441957ff</code> の音声合成の変更を 稼働中のQwen音声認識を含む
+      <code>fc18ce26932b</code> に移し、 LARMリリース
+      <code>77a60acba1c7e3e1e34fe485a2c5cc6e3ee29f7e</code> を配備した。 実効カタログは
+      <code>ee62715fc9a4d2bc9ca77e4435ef2f76c56e18a9ec03e8d0dbebfe998ce8fafc</code>。 設定の変更は内部Profile
+      <code>tts-default</code> の説明を声一覧APIに合わせた1行だけ。
+      音声合成ワーカーを稼働させたまま切り替え、配信62件、接続6件を再確認した。
+      長文5本のPCMは切り替え前と一致し、最初のPCMを74.0〜91.6 msで受信した。 計測と照合の記録は
+      <code>/srv/ai/experiments/miyabi-maid-latency-20261217-01h9o1aA</code> にある。
+    </p>
+    <p>
       作業場所は <code>/srv/ai/experiments/miyabi-dialogue-20261217-42qZYsGa</code>。 学習処理は
       <code>run/train_dialogue.py</code>、変換処理は
       <code>run/export.sh</code>、
