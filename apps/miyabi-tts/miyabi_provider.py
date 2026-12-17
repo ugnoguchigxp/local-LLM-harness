@@ -27,7 +27,7 @@ class Message(BaseModel):
 
 class Options(Message):
     model: Literal["miyabi-tts"] = MODEL
-    voice: Literal["lady", "dandy"] = DEFAULT
+    voice: Literal["lady", "dandy", "maid", "calm"] = DEFAULT
     speed: float = Field(default=SPEED, ge=SPEED, le=SPEED)
     pitch_scale: float = Field(default=0, ge=0, le=0)
     intonation_scale: float = Field(default=1, ge=1, le=1)
@@ -67,9 +67,9 @@ def catalog():
                 for key, value in (("speed", SPEED), ("pitch_scale", 0), ("intonation_scale", 1))}
     return {"default_voice": DEFAULT, "voices": [
         {"id": name, "name": name, "display_name": name, "language": "ja",
-         "voice_presentation": "feminine" if name == "lady" else "masculine",
+         "voice_presentation": preset["voice_presentation"],
          "styles": [{"id": "normal", "display_name": "標準"}], "capabilities": controls}
-        for name in VOICES]}
+        for name, preset in VOICES.items()]}
 
 
 class Phrases:

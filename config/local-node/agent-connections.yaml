@@ -373,7 +373,7 @@ agentProfiles:
         publicModel: audio8-tts-realistic-0.6b
         readiness: tts-speech
   tts-default:
-    description: Temporary primary Japanese Miyabi provider with lady and dandy at 1.4x
+    description: Temporary primary Japanese Miyabi provider at 1.4x with voices listed by /v1/audio/voices
     providers:
       - name: tts
         capability: speech.tts
