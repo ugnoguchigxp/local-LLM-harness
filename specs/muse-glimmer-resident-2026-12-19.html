@@ -14,10 +14,10 @@
     </p>
     <p>
       経路 <code>llm-lfm25</code> はllama-swap上の
-      <code>muse-glimmer-1-5-conversation</code> を選ぶ。 Ornith STRIXの常駐を解除し、会話用swap
+      <code>muse-glimmer-1-5-dflash2-conversation</code> を選ぶ。 Ornith STRIXの常駐を解除し、会話用swap
       groupでGlimmerを1モデル保持する。 エンジンはllama.cpp b13509、ROCm 10.0、gfx1151。公式INT4
       GGUFと画像プロジェクターを使用する。
-      推論強度の既定はlow。初回配備のデコードは通常方式。KVはQ8_0。
+      公式DFlash-2の最大提案数は7。推論強度の既定はlow、KVはQ8_0。
     </p>
   </section>
   <section id="kv-capacity">
@@ -135,12 +135,12 @@
     </p>
   </section>
   <section id="dflash2-measurement">
-    <h2>DFlash-2の実測と配備候補</h2>
+    <h2>DFlash-2の実測と常駐配備</h2>
     <p>
       2026年12月20日00時00分から02分（日本時間）、同じPCの一時サーバーを使い、llama.cpp
       b13509のROCm版で公式DFlash-2ドラフトを比較した。ドラフトの最大提案数は7。128K×4枠と本体の INT4
       GGUF、画像プロジェクター、Q8_0 KVは同じ条件。生成速度は各リクエストの入力2,048・
-      生成256トークンで測定し、4本では全枠が生成していた共通区間を集計した。
+      生成256トークンで測定し、4本では全枠が生成していた共通区間を集計した。常駐配備後の再測定は同日00時12分から13分（日本時間）。
     </p>
     <table>
       <caption>
@@ -150,7 +150,8 @@
         <tr>
           <th scope="col">測定項目</th>
           <th scope="col">通常デコード</th>
-          <th scope="col">DFlash-2</th>
+          <th scope="col">DFlash-2（一時サーバー）</th>
+          <th scope="col">DFlash-2（常駐）</th>
         </tr>
       </thead>
       <tbody>
@@ -158,42 +159,58 @@
           <th scope="row">単独の生成速度</th>
           <td>13.46 tok/s</td>
           <td>26.77 tok/s</td>
+          <td>26.76 tok/s</td>
         </tr>
         <tr>
           <th scope="row">4本同時の合計生成速度</th>
           <td>37.65 tok/s</td>
           <td>55.31 tok/s</td>
+          <td>57.80 tok/s</td>
         </tr>
         <tr>
           <th scope="row">1本の送信から完了まで</th>
           <td>24.69秒</td>
           <td>15.54秒</td>
+          <td>15.17秒</td>
         </tr>
         <tr>
           <th scope="row">4本の送信から全件完了まで</th>
           <td>51.68秒</td>
           <td>43.78秒</td>
+          <td>43.46秒</td>
         </tr>
         <tr>
           <th scope="row">稼働プロセスのGPU共有メモリ</th>
           <td>21.39 GiB</td>
           <td>22.36 GiB</td>
+          <td>23.77 GiB</td>
         </tr>
       </tbody>
     </table>
     <p>
-      4本同時のDFlash-2は、枠0から順に12.02、14.24、14.92、14.12
+      4本同時の常駐DFlash-2は、枠0から順に12.96、15.15、15.97、13.71
       tok/s。架空のナレッジグラフ整理では、 同じ282生成トークンのJSON
       Schema応答を両構成で検証し、受信完了が21.59秒から6.69秒に短縮した。
       DFlash-2でツール呼び出しと画像応答も確認した。
     </p>
     <p>
-      ドラフトを検証対象のartifactに加えた <code>muse-glimmer-1-5-dflash2-conversation</code> が配備候補。
-      既存のProfileと公開モデル名で選ぶ。通常デコードのruntime releaseは切り戻し用に保管する。
+      常駐時の4本合計は通常デコードより約54%高く、送信から全件完了までは約16%短縮した。GPU共有メモリは、4枠が空いた状態で2.38
+      GiB増えた。通常デコードのruntime releaseは切り戻し用に保管する。
     </p>
   </section>
   <section id="verification">
     <h2>稼働確認</h2>
+    <p>
+      2026年12月20日00時11分（日本時間）にDFlash-2の稼働構成を確認した。配備用ソースと稼働LARMリリースは
+      <code>693cae956712fbbdb71e39e011b0c6fe6f4907ea</code>、実効カタログは
+      <code>69378534c50b4bdbe4ecef1cfca5d6f3d92d904772248744a764733660cec4fa</code>。 Glimmerの有効runtime releaseは
+      <code>muse-glimmer-1-5-dflash2-conversation-v1</code>。 LANの
+      <code>saaa-desktop</code> audienceで
+      <code>muse-glimmer-1.5</code> Profileと
+      131,072トークンのclaim、4本同時のSSE、入力計数、JSON
+      Schema、ツール呼び出し、画像入力を確認した。
+      エンジンはDFlash-2が有効な131,072トークン枠を4つ公開し、試験中に432のドラフトトークンを受理した。
+    </p>
     <p>
       2026年12月19日23時28分（日本時間）に稼働構成を確認した。 配備用ソースと稼働LARMリリースは
       <code>8abe5034233e86793e928719993668edc244724a</code>、 実効カタログは
