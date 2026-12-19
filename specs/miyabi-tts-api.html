@@ -32,10 +32,8 @@
       <code>voice</code> を指定する。省略時は柔らかな女性声
       <code>lady</code>。
       <code>maid</code> はさらに高めで、明るく可愛らしい声。
-      <code>calm</code> は最初の落ち着いた女性声、<code
-        >dandy</code
-      >
-      は低めの男性声。 <a href="#maid">声の対応表</a>を参照。4声とも1.4倍速、24
+      <code>dandy</code> は低く渋い男性声。
+      <a href="#voices">声の対応表</a>を参照。3声とも1.4倍速、24
       kHz、モノラル、符号付き16ビット、リトルエンディアン。 ワーカー内部の48
       kHz音声はProviderが逐次24 kHzに変換する。 話速も適用済みなのでクライアントは24
       kHz、等速で再生する。 <code>speed</code> は省略または1.4、<code
@@ -51,6 +49,61 @@
       1発話は累計4,096文字以内。RESTとWebSocketで1つの合成枠を共有し、処理中の別要求はHTTP 429または
       <code>busy</code>
       となる。音声受信後の失敗では冒頭からの自動再送を避ける。
+    </p>
+  </section>
+  <section id="voices">
+    <h2>現在選べる声</h2>
+    <p>
+      2026年12月19日に
+      <code>calm</code> の公開を終了した。保存済みの設定があるときは
+      <code>GET /v1/audio/voices?model=miyabi-tts</code> で再取得し、声を選び直す。 省略時は
+      <code>lady</code>。<code>calm</code>
+      の明示指定は別の声に置き換えない。 この日のLARM経由の検証ではRESTはHTTP
+      400、WebSocketは音声を返さず
+      <code>error</code
+      >（<code>unavailable</code>）となった。
+    </p>
+    <table>
+      <caption>
+        公開名、参照音声と合成設定（2026年12月19日）
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">voice</th>
+          <th scope="col">参照ファイル</th>
+          <th scope="col">通常の句</th>
+          <th scope="col">シード（通常／読み指定）</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">lady（既定）</th>
+          <td><code>maid.wav</code></td>
+          <td>3ステップ</td>
+          <td>42 / 81</td>
+        </tr>
+        <tr>
+          <th scope="row">dandy</th>
+          <td><code>dandy.wav</code></td>
+          <td>2ステップ</td>
+          <td>42 / 82</td>
+        </tr>
+        <tr>
+          <th scope="row">maid</th>
+          <td><code>maid-bright.wav</code></td>
+          <td>3ステップ</td>
+          <td>42 / 86</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      <a href="#guided-release">TCPなどの6語</a
+      >を含む句は全声で4ステップ、発話長1.10倍、周期補正なし。 それ以外の句は<a href="#dandy"
+        >dandyの低音域の補正</a
+      >と<a href="#dialogue100">女性声の補正</a>の対象になる。dandyの<a href="#dandy-readings"
+        >挨拶と「落ち着いた」</a
+      >は3ステップ、長い句で漢字の直前にある<a href="#dandy-mosezu">「確認もせず」</a
+      >は4ステップで合成する。
     </p>
   </section>
   <section id="rest">
@@ -100,16 +153,321 @@
     <p>
       外部資産は
       <code>/srv/ai/experiments/miyabi</code> のVulkanワーカー、Q8_0モデル、
-      4声の参照音声。起動時にファイルのハッシュとロード結果を確認する。
-      <code>avatars/references/</code> に下表の各ファイルを配置する。
-      既存のファイル名は固定し、<code>reference</code> で公開名に対応付ける。
-      声ごとの参照音声のSHA-256、指示、通常時と読み指定時のシードは
+      3声の参照音声。起動時にファイルのハッシュとロード結果を確認する。
+      <code>avatars/references/</code> に<a href="#voices">現在の対応表</a
+      >の各ファイルを配置する。 既存のファイル名は固定し、<code
+        >reference</code
+      >
+      で公開名に対応付ける。 声ごとの参照音声のSHA-256、指示、通常時と読み指定時のシードは
       <code>benchmarks/tts/miyabi/avatars.json</code> に記録する。
       <code>deploy/local-node/scripts/prepare-miyabi-provider.sh</code> でユーザー用の
       <code>miyabi-tts.service</code>
       とPython環境を準備する。起動管理はLARMが担当する。 内部の
       <code>127.0.0.1:8107/health</code>
       は合成を行わない。VOICEVOXのユニットと資産は維持する。
+    </p>
+  </section>
+  <section id="dandy-mosezu">
+    <h2>2026年12月19日のdandyの「確認もせず」の追加学習</h2>
+    <p>
+      「わたくしは確認もせず景色の話に逸れてしまいました。」の途中で声がかすれた。
+      天気についての応答全文を合成すると、カナ認識は該当部分を「ウースースー」と記録した。
+      <code>reading19</code>
+      では同じ全文から「カクニンモセズケシキノハナシ」を認識した。
+      読点や無音を足さず、同じ句の中で続けて読む。
+    </p>
+    <p>
+      <code>dandy</code>
+      で合成する句が20文字以上で「確認もせず」の直後に漢字がある場合、
+      ワーカーは「確認モセズ」を渡し、4ステップ、発話長1.0倍で合成する。低音の周期補正を保つ。
+      短い句、「確認もせずに」「確認もせず、」「相談もせず」などには従来の設定を使う。
+      TCPなど6語を含む句では従来の設定を優先する。
+      3声はモデルを共有するため、カタカナの「モセズ」を直接入力すると他の声でも新しい語彙が使われ得る。
+    </p>
+    <h3>学習と選択</h3>
+    <p>
+      抑揚を抑えたIrodoriのBとQwen3-TTS Baseの低い男性声で58本を生成した。
+      読み・音高・音量などを検査し、25文の43本（Irodori 24本、Qwen3 19本）を採用した。
+      <code>benchmarks/tts/miyabi/train_reading.py</code> で
+      <code>initials17</code> の「もせず」（ID
+      44856）の埋め込み768個だけを学習する。
+      初期学習率0.03、160ステップの減衰設定で20ステップ目の差分を35%反映した。
+      通常の2ステップ合成で共有の行を置き換えた候補は44文中39文の一致にとどまった。
+    </p>
+    <p>
+      採用版では学習した行を「モセズ」（ID 102400）として追加した。
+      Q8_0の既存102,400行と他の1,035テンソルは変更前と同一。
+      教師音声のCPU符号化を5スレッド、学習を4スレッドに合わせた再実行で、語彙、量子化前の全テンソル、
+      本番で使った追加行の量子化結果も一致した。
+    </p>
+    <table>
+      <caption>
+        原文から合成したdandyのカナ認識の一致数
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">集合</th>
+          <th scope="col">対象語の一致</th>
+          <th scope="col">文全体の一致</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">候補選択用44文（他の動詞の対照例を含む）</th>
+          <td>43 → 44</td>
+          <td>40 → 44</td>
+        </tr>
+        <tr>
+          <th scope="row">候補決定後の別の12文</th>
+          <td>12 → 12</td>
+          <td>10 → 11</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      いずれも学習データには含めていない。文全体では句読点などを除いて比較し、
+      「聞いて」の「キイテ」と「キーテ」は不一致に数えた。自動認識ではかすれの聴感は評価できない。
+      <code>lady</code> と
+      <code>maid</code> は各23文で変更前とPCMが一致した。
+    </p>
+    <h3>本番での検証と復元</h3>
+    <p>
+      2026年12月19日12時20分01秒（日本時間）、ソース基点
+      <code>d4599b4022b4de06ef02887bba8119d45051ab4f</code> に変更を加えたワーカー（SHA-256先頭
+      <code>a65c82bc0868</code>）と共通Q8_0モデル（SHA-256
+      <code>0a2d0a050a7f8d781e53b636c205cf9ffbdafbed145b4e159d710730b7e804eb</code>）を配備。
+      <code>miyabi-tts.service</code> は再起動から2.599秒で準備完了。LARM稼働リリース
+      <code>77a60acba1c7e3e1e34fe485a2c5cc6e3ee29f7e</code>、実効カタログ
+      <code>ee62715fc9a4d2bc9ca77e4435ef2f76c56e18a9ec03e8d0dbebfe998ce8fafc</code>、声の設定と参照音声は維持した。
+    </p>
+    <p>
+      LARM経由のWAV 30件、一括・逐次PCM各3件、声の省略1件、WebSocket
+      6件の計43件で検証版とPCMが一致。 変更前とのWAVの差はdandyの報告全文と該当の句の2件に限られた。
+      <code>lfm2.5</code
+      >、<code>SAAA-gemma4-26b</code>、<code
+        >lfm3.1.7b</code
+      >
+      の TTS限定接続で各3声も確認した。アバター画面での再生は未確認。
+    </p>
+    <p>
+      作業場所は <code>/srv/ai/experiments/miyabi-dandy-kakunin-20261219-72sVAaPo</code>。
+      <code>checks/accepted.json</code> に各文の結果、<code
+        >deployed.json</code
+      >
+      に配備記録、
+      <code>rollback/</code> に更新前のモデルとワーカーを保存した。
+      この版から直前の版に戻すには作業場所で <code>source ./env.sh</code> の後に
+      <code>"$PY" run/switch.py rollback</code> を実行する。
+    </p>
+  </section>
+  <section id="dandy-readings">
+    <h2>2026年12月19日のdandyの挨拶と「落ち着いた」</h2>
+    <p>
+      「こんにちは。わたくしはフライデーです。落ち着いた男性の声でお話ししています。」で冒頭と最後の句の読みが崩れた。
+      11時26分の配備で試聴時の声を保ち、<code>initials17</code> と後継の
+      <code>reading19</code> の
+      <code>dandy</code> に限ってワーカーが読みを指定する。
+      クライアントは原文を送る。RESTとWebSocketで処理は共通。
+    </p>
+    <ul>
+      <li>
+        「こんにちは」「こんにちわ」は「コンニチワ」に置き換え、句全体を3ステップ、シード82で合成する。
+      </li>
+      <li>
+        「落ち着いた」は「オチツイタ」に置き換え、3ステップ、シード42を使う。同じ句に挨拶があればシード82を使う。
+      </li>
+      <li>
+        上記の句も低音域の周期補正を行う。<a href="#guided-release">従来の6語</a
+        >を含む場合は4ステップの設定を優先し、補正を省く。
+      </li>
+    </ul>
+    <h3>男性声での追加学習と比較</h3>
+    <p>
+      <a href="#dialogue100">女性声の会話学習</a>と同じ100件を、抑揚を抑えた試聴版Bを中心とする
+      <code>Irodori-TTS-v4.1-Small-MF-F16</code> と
+      <code>Qwen3-TTS-12Hz-1.7B-Base</code> の低い男性声で合成した。
+      読み、声の高さ、信号レベルなどを検査して各100本を選んだ。基本周波数の中央値は順に約97 Hzと84
+      Hz。 各音声に初期ノイズを3通り使い、女性声と同じ600例、5周、375回の更新で出力層を学習した。
+      音声の本数と生成方法は異なる。検証誤差が最も小さかった1周目の重みを比較に使った。
+    </p>
+    <p>
+      語ごとの学習には <code>benchmarks/tts/miyabi/corpus/ja-dialogue-readings.jsonl</code>
+      の学習用16文を各エンジンで合成し、上記100件の挨拶も含めて34本を使った。
+      挨拶の2表記を含む48例で3語の埋め込みを160回更新した。比較用のモデルは本番に配備していない。
+    </p>
+    <table>
+      <caption>
+        dandyの原文入力に対するカナ認識の一致数
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">紹介文とその部分・表記違いの全文</th>
+          <th scope="col">学習外の16文の対象語</th>
+          <th scope="col">同じ16文の全文</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">変更前</th>
+          <td>2 / 7</td>
+          <td>16 / 16</td>
+          <td>12 / 16</td>
+        </tr>
+        <tr>
+          <th scope="row">会話100件の学習と3語の学習</th>
+          <td>5 / 7</td>
+          <td>13 / 16</td>
+          <td>9 / 16</td>
+        </tr>
+        <tr>
+          <th scope="row">本番の読み指定</th>
+          <td>7 / 7</td>
+          <td>16 / 16</td>
+          <td>14 / 16</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      全文は句読点を除いた読みか音素の一致で判定した。紹介文を含む7件は設定の選定にも使った。
+      会話100件だけの学習では2件の一致にとどまり、3語の学習後も紹介文の「落ち着いた男性の声で」の読みが崩れた。
+      本番設定で学習外の16文のうち全文が一致しなかったのは「こんにちはと返しました。」の「と返しました」と
+      「落ち着いた部屋ですね。」の「部屋」。自動認識の不一致には認識器の誤りも含みうる。
+    </p>
+    <h3>本番への反映と確認</h3>
+    <p>
+      2026年12月19日11時26分08秒（日本時間）に、ソース基点
+      <code>d4599b4022b4de06ef02887bba8119d45051ab4f</code> に変更を加えたワーカー（SHA-256先頭
+      <code>f0d033b7e8fe</code>）だけを配備した。
+      <code>miyabi-tts.service</code> の再起動から準備完了まで2.573秒。 モデル
+      <code>initials17</code>（SHA-256先頭
+      <code>29cba66502fe</code>）、参照音声、 LARM稼働リリース
+      <code>77a60acba1c7e3e1e34fe485a2c5cc6e3ee29f7e</code>、実効カタログ
+      <code>ee62715fc9a4d2bc9ca77e4435ef2f76c56e18a9ec03e8d0dbebfe998ce8fafc</code> は維持した。
+    </p>
+    <p>
+      LARM経由でWAV 24件、一括PCMと逐次PCM各3件、声の省略1件、WebSocket
+      6件の計37件が検証版と一致した。
+      女性2声の16件と対象語を含まないdandyの6件は変更前のWAVともPCMが一致した。
+      別に、上記の学習外の16文と、<code>lfm2.5</code>、<code
+        >SAAA-gemma4-26b</code
+      >
+      のTTS限定接続によるWebSocket各3声でも検証版とPCMが一致した。アバター画面上の再生は未確認。
+    </p>
+    <p>
+      作業場所は <code>/srv/ai/experiments/miyabi-dandy-read-20261219-SdYnVjUE</code>。
+      <code>soft/ok.jsonl</code> に採用音声232本、<code
+        >soft/metrics.json</code
+      >
+      に学習結果、 <code>artifacts/plain100/</code> と
+      <code>artifacts/plainlex/</code> に比較用モデル、
+      <code>checks/final-readings.jsonl</code> に認識結果、<code
+        >prod/</code
+      >
+      に本番音声を保存した。 10時51分のワーカーに戻すには、この場所で
+      <code>source ./env.sh</code> の後に
+      <code>"$PY" run/switch.py rollback</code> を実行する。
+    </p>
+  </section>
+  <section id="dandy">
+    <h2>2026年12月19日のdandyの低音域の補正</h2>
+    <p>
+      元の低い声と話し方を残すため、合成後の音声に軽い補正をかけてハスキーな響きを和らげた。
+      <code>dandy.wav</code>、指示、シード、合成ステップ、モデル
+      <code>initials17</code> は変更していない。 話速変換と24
+      kHzへの変換後に、<a href="#dialogue100">女性声と同じ相関による補正</a>を使う。 82
+      Hzの1周期は約293サンプルなので、dandyだけ探索範囲を前後96〜344サンプル（約70〜250 Hz）とした。
+      相関が0.4以下なら混ぜず、前後から各最大14%を混ぜる。出力サンプル数は変わらない。
+    </p>
+    <h3>会話20文での比較</h3>
+    <p>
+      <code>benchmarks/tts/miyabi/corpus/ja-dialogue-100.jsonl</code> のテスト20文を同じ条件で合成した。
+      低音を含めるため、Praatの基本周波数は60〜470
+      Hz、調波対雑音比（HNR、相互相関法）の最低周波数も60 Hzとし、5 ms間隔で測った。
+      各文の有声区間で基本周波数とHNRの中央値を求めた。表には20文を通した基本周波数の中央値とHNRの平均値を示す。
+      HNRが10 dB未満の割合も各文の有声区間で求め、20文の平均を示す。
+      子音や息、声質、基本周波数の検出も影響する。聞き手がノイズを感じた回数は測っていない。
+    </p>
+    <table>
+      <caption>
+        同じdandyの設定で会話の追加学習と出力補正を分けた比較
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">モデルと設定</th>
+          <th scope="col">基本周波数</th>
+          <th scope="col">HNR</th>
+          <th scope="col">HNRが10 dB未満の割合</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">lexfit16（会話学習前）</th>
+          <td>82.1 Hz</td>
+          <td>6.62 dB</td>
+          <td>76.91%</td>
+        </tr>
+        <tr>
+          <th scope="row">dialogue100（会話学習後）</th>
+          <td>82.5 Hz</td>
+          <td>6.60 dB</td>
+          <td>78.31%</td>
+        </tr>
+        <tr>
+          <th scope="row">initials17（補正前）</th>
+          <td>82.5 Hz</td>
+          <td>6.60 dB</td>
+          <td>78.31%</td>
+        </tr>
+        <tr>
+          <th scope="row">initials17（今回の補正後）</th>
+          <td>83.0 Hz</td>
+          <td>7.87 dB</td>
+          <td>68.63%</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      基礎となった追加学習の <code>checkpoints/train-manifest.jsonl</code> は男性260件・女性264件。
+      <a href="#dialogue100">会話100件の追加学習</a>では女性3声の例と一般文を併用した。
+      <a href="#initialisms">略語の学習</a>には男性301件・女性312件を使った。
+      元の男性声では会話学習前から低HNRの区間が多かった。今回の20文では会話学習の前後差よりも出力補正の効果が大きく、10時51分の補正では再学習を行わなかった。
+      その後の<a href="#dandy-readings">男性声での追加学習と読みの検証</a>も参照。
+    </p>
+    <p>
+      かな認識では句読点を除いて補正前後とも20文すべてが一致した。英字略語の実用文51件（カナ指定49語とACL、KPI）では
+      補正前後とも対象語49件、全文45件が音素で一致し、JDKとRGBは引き続き不一致。 別に
+      <code>ja-quality.jsonl</code>
+      の短文5件・会話5件・長文3件で、旧設定の出力と配備後のLARM経由の出力を比較した。
+      13件とも長さが一致し、低HNR区間の割合は平均73.10%から61.14%に下がった。
+    </p>
+    <h3>配備と切り戻し</h3>
+    <p>
+      2026年12月19日10時51分20秒（日本時間）に、ソース基点
+      <code>d4599b4022b4de06ef02887bba8119d45051ab4f</code> に今回の変更を加え、
+      <code>miyabi-tts.service</code> のみ再起動した。
+      配備したProvider、ワーカー、声の設定のSHA-256先頭は順に
+      <code>ae661207a98c</code
+      >、<code>493442f1982a</code>、<code>aad30b7c049f</code>。
+      LARMの稼働リリース <code>77a60acba1c7e3e1e34fe485a2c5cc6e3ee29f7e</code> と実効カタログ
+      <code>ee62715fc9a4d2bc9ca77e4435ef2f76c56e18a9ec03e8d0dbebfe998ce8fafc</code> は維持した。
+    </p>
+    <p>
+      LARM経由でWAV 18件、一括PCMと逐次PCM各3件、声の省略1件、WebSocket
+      6件の計31件が検証版と一致した。 ladyとmaidは変更前とも一致した。<code
+        >lfm2.5</code
+      >
+      と <code>SAAA-gemma4-26b</code> のTTS限定接続でも
+      3声ずつ計6件のWebSocket出力がWAVのPCMと一致した。アバター画面での再生は未確認。
+    </p>
+    <p>
+      作業場所は <code>/srv/ai/experiments/miyabi-dandy-20261219-DAgjlMaJ</code>。
+      <code>checks/</code> に照合結果、<code
+        >prod/</code
+      >
+      に本番出力、<code>rollback/</code> に変更前の設定とコードを保存した。
+      元の4声へ戻す場合はこのディレクトリで <code>source ./env.sh</code> の後に
+      <code>"$PY" run/switch.py rollback</code> を実行する。旧参照音声は保持している。
     </p>
   </section>
   <section id="verification">
@@ -353,17 +711,17 @@
     </p>
   </section>
   <section id="maid">
-    <h2>声の対応表と2026年12月17日の更新</h2>
+    <h2>2026年12月17日時点の声の対応表と更新記録</h2>
     <p>
       13時41分（日本時間）に、初版の <code>maid</code> を既定の
       <code>lady</code> に移し、
       <code>maid</code>
-      はさらに明るく弾む声に調整した。更新前と同じ声を使う場合は下表で公開名を選び直す。
+      はさらに明るく弾む声に調整した。現在選べる声は<a href="#voices">最新の対応表</a>を参照。
       話速は全て1.4倍。シードは通常の句と、6語の読み指定がある句の順に示す。
     </p>
     <table>
       <caption>
-        みやびのアバターと外部参照音声（2026年12月17日13時41分以降）
+        みやびのアバターと外部参照音声（2026年12月17日13時41分時点）
       </caption>
       <thead>
         <tr>
@@ -487,6 +845,31 @@
     </p>
     <p>
       英字は大文字と小文字を区別し、前後にASCII英数字や下線がある場合は置換しない。例として「TCPの接続」「TCP/IP」には適用し、「RTCP」「TCPServer」には適用しない。入力が複数のtextイベントに分かれても、同じ句に収まれば読み指定が効く。語の途中でflushすると前の部分は確定済みになる。
+    </p>
+    <p>
+      LARM経由の検証36件と、会話用の2種類のAgent
+      ConnectionでのWebSocket検証4件で、保存済みのPCMと一致した。<a
+        href="./miyabi-tts-lexfit-2026-12-16.html#guided-production"
+        >検証範囲と切り戻し手順</a
+      >を参照。
+    </p>
+  </section>
+  <section id="lexfit-release">
+    <h2>2026年12月16日の読み上げモデル更新</h2>
+    <p>
+      00時52分（日本時間）に、ladyとdandyの共通モデルを
+      <a href="./miyabi-tts-lexfit-2026-12-16.html">辞書8語と「大きく変わります」の追加学習版</a
+      >に更新した。 起動時に照合するGGUF名は<code>LARM-Miyabi-Daytrial-lexfit16</code>、
+      Q8_0のSHA-256は<code>ed24733a70621a5252d3735cbf6a06460d636d3e2d162f6723c29e0f1fd6d09f</code>。この更新時点では全ての句を原文で合成した。
+      旧版<code>natural</code>専用のかな置換は有効にならない。
+    </p>
+    <p>
+      公開名、Profile、ルート、声、推論回数、PCMの仕様は維持した。
+      <code>miyabi-tts.service</code>だけを再起動し、LARM経由で各声のWAV
+      7件、一括PCMと逐次PCMを各1件、WebSocket
+      2件を確認した。22件すべてで事前に検証したPCMと一致した。
+      <a href="./miyabi-tts-lexfit-2026-12-16.html#release">配備したワーカーと実効構成</a>、
+      <a href="./miyabi-tts-lexfit-2026-12-16.html#files">検証データと復元方法</a>を別途記録した。
     </p>
   </section>
   <section id="short-phrase-release">

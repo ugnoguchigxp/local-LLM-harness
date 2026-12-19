@@ -27,7 +27,7 @@ class Message(BaseModel):
 
 class Options(Message):
     model: Literal["miyabi-tts"] = MODEL
-    voice: Literal["lady", "dandy", "maid", "calm"] = DEFAULT
+    voice: Literal["lady", "dandy", "maid"] = DEFAULT
     speed: float = Field(default=SPEED, ge=SPEED, le=SPEED)
     pitch_scale: float = Field(default=0, ge=0, le=0)
     intonation_scale: float = Field(default=1, ge=1, le=1)

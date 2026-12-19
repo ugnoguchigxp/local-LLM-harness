@@ -64,7 +64,7 @@
             >
           </td>
           <td>
-            2026-12-17。会話学習版dialogue100を基に、CVEなどの英字略語に対応したinitials17を配備。4声をLARM経由50件と会話用接続8件で照合。
+            2026-12-19。initials17のままdandyの低音域を補正し、calmの公開を終了。lady、dandy、maidをLARM経由31件と会話用接続6件で照合。
           </td>
         </tr>
         <tr data-kind="plan" data-state="implemented" data-domain="larm-stability-improvements">
@@ -156,6 +156,24 @@
             2026-12-17。CVEなど49語にカナを指定し、ACLとKPIの学習結果を配備。選定用の実用文で略語一致は263件から387件に改善。各400件。
           </td>
         </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="miyabi-tts-lexfit">
+          <th scope="row">
+            <a href="./miyabi-tts-lexfit-2026-12-16.html"
+              >みやびの辞書1,000語で調べた誤読とトークン別の追加学習</a
+            >
+          </th>
+          <td>
+            単語と短句で誤りを探し、声別に学習の効果と他の語への影響を確認する。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>miyabi-tts-lexfit</code></small
+            >
+          </td>
+          <td>
+            2026-12-17。16日に8語と「大きく変わります」を両声に配備。別のTTSで6語を再学習。5語が3セットとも14/16以上だったカタカナ・4ステップをlexfit16からdialogue100に継承。CUDAは目標未達。
+          </td>
+        </tr>
         <tr data-kind="evidence" data-state="current" data-domain="miyabi-tts-dictionary">
           <th scope="row">
             <a href="./miyabi-tts-dictionary-2026-12-15.html"
@@ -171,7 +189,25 @@
             >
           </td>
           <td>
-            2026-12-15。13語、合成122本のうち83本を学習候補とし、公開音声の一覧424件を照合した。
+            2026-12-16。単語・短句辞書v2は1,000語2,001本。900語の一括学習を見送り、語別の学習に活用。
+          </td>
+        </tr>
+        <tr data-kind="plan" data-state="proposed" data-domain="miyabi-tts-reading">
+          <th scope="row">
+            <a href="./miyabi-tts-reading-plan-2026-12-15.html"
+              >みやびの単語・短句辞書を使った日本語読み上げ改善計画</a
+            >
+          </th>
+          <td>
+            誤読の報告を既存の8見出しに対応付け、専門語の読み指定、句の分割、次のモデルの追加学習を比較する。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>miyabi-tts-reading</code></small
+            >
+          </td>
+          <td>
+            2026-12-15。月面電源の第4句を両声で比較。原文を2句に分けると3モデルとも両声で全文一致。聴取は未実施。
           </td>
         </tr>
         <tr data-kind="evidence" data-state="current" data-domain="miyabi-ja-reading-regression">
@@ -188,7 +224,43 @@
               <code>miyabi-ja-reading-regression</code></small
             >
           </td>
-          <td>2026-12-15。かな出力の音声認識による読みの診断。</td>
+          <td>
+            2026-12-16。「大きく変わりますが」を両声で比較。追加学習した1トークンを辞書8語と併せて配備。
+          </td>
+        </tr>
+        <tr data-kind="evidence" data-state="current" data-domain="asr-dictionary-ja">
+          <th scope="row">
+            <a href="./asr-dictionary-ja-results-2026-12-17.html">日本語ASRの辞書追加学習の結果</a>
+          </th>
+          <td>
+            3種類の合成音声でT3のLoRAを学習し、指定表記の改善と同音語の誤挿入、一般日本語への影響を測る。
+            <small
+              >分類: <code>evidence</code> · 状態:
+              <code>current</code> · 正本領域:
+              <code>asr-dictionary-ja</code></small
+            >
+          </td>
+          <td>
+            2026-12-17。102語を追加学習し、合成音声976本で評価。一般発話の文字誤り率が上がり、配備は見送った。
+          </td>
+        </tr>
+        <tr data-kind="plan" data-state="proposed" data-domain="asr-dictionary-ja">
+          <th scope="row">
+            <a href="./asr-dictionary-ja-2026-12-17.html"
+              >読みから指定表記を出す日本語ASRの追加学習計画</a
+            >
+          </th>
+          <td>
+            122語の読みと正解表記を定め、Qwen、Irodori、みやびの音声で日本語版T3に追加学習する方法を比べる。
+            <small
+              >分類: <code>plan</code> · 状態:
+              <code>proposed</code> · 正本領域:
+              <code>asr-dictionary-ja</code></small
+            >
+          </td>
+          <td>
+            2026-12-17。528行から3種類のTTSの共通試験に24行を選定。実施した学習と評価は結果の文書に記載。
+          </td>
         </tr>
         <tr data-kind="evidence" data-state="current" data-domain="asr-keywords-ja">
           <th scope="row">

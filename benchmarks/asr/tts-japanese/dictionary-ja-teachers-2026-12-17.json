@@ -1,0 +1,50 @@
+{
+  "split": "development",
+  "source": "dictionary-ja-2026-12-17.csv",
+  "speakers": {
+    "miyabi-lady": {"model": "LARM-Miyabi-Daytrial-dialogue100", "voice": "lady", "reference_sha256": "8eed40aadbb84f9f2a4eb1f98ef24ddf9514949574e08af2dbc8bdd1715683e2"},
+    "miyabi-dandy": {"model": "LARM-Miyabi-Daytrial-dialogue100", "voice": "dandy", "reference_sha256": "7e96ced879816519a5b4e2d26cb20c045d1e5e0ba22a75ec5f54cefe009b3ffe"},
+    "irodori-lady": {"model": "Irodori-TTS-v4.1-Small-MF-F16", "voice": "lady", "reference_sha256": "d3afb11ac2278c588334c2e8f9531153527a7071df91f335542f6ccf6e49612b"},
+    "irodori-dandy": {"model": "Irodori-TTS-v4.1-Small-MF-F16", "voice": "dandy", "reference_sha256": "7e96ced879816519a5b4e2d26cb20c045d1e5e0ba22a75ec5f54cefe009b3ffe"},
+    "qwen-female": {"model": "Qwen3-TTS-12Hz-1.7B-Base", "voice": "female", "reference_sha256": "2029cfbaa7f5cbebae12b40d21fd187861970929a1e8a1356bf4704943e5975a"},
+    "qwen-male": {"model": "Qwen3-TTS-12Hz-1.7B-Base", "voice": "male", "reference_sha256": "8fea2ae8ee1c6b75a87b187a5a68e0dd326d3fdfdb49bd1ae9da55194940c082"}
+  },
+  "terms": {
+    "s002": {"surface": "AI", "reading": "えーあい"},
+    "s012": {"surface": "C-3PO", "reading": "しーすりーぴーおー"},
+    "s025": {"surface": "JSON", "reading": "ジェイソン"},
+    "s037": {"surface": "Qwen", "reading": "くぇん"},
+    "s054": {"surface": "cm", "reading": "センチメートル"},
+    "s075": {"surface": "macOS", "reading": "まっくおおえす"},
+    "s083": {"surface": "openAI", "reading": "おーぷんえーあい"},
+    "s102": {"surface": "tool chain", "reading": "つーるちぇーん"},
+    "s120": {"surface": "終値", "reading": "おわりね"},
+    "s123": {"surface": "誤認識", "reading": "ごにんしき"}
+  },
+  "cases": [
+    {"id": "s002", "kind": "isolated", "text": "{s002}", "spoken": "えーあい"},
+    {"id": "s012", "kind": "isolated", "text": "{s012}", "spoken": "しーすりーぴーおー"},
+    {"id": "s025", "kind": "isolated", "text": "{s025}", "spoken": "ジェイソン"},
+    {"id": "s037", "kind": "isolated", "text": "{s037}", "spoken": "くぇん"},
+    {"id": "s054", "kind": "isolated", "text": "{s054}", "spoken": "センチメートル"},
+    {"id": "s075", "kind": "isolated", "text": "{s075}", "spoken": "まっくおおえす"},
+    {"id": "s083", "kind": "isolated", "text": "{s083}", "spoken": "おーぷんえーあい"},
+    {"id": "s102", "kind": "isolated", "text": "{s102}", "spoken": "つーるちぇーん"},
+    {"id": "s120", "kind": "isolated", "text": "{s120}", "spoken": "おわりね"},
+    {"id": "s123", "kind": "isolated", "text": "{s123}", "spoken": "ごにんしき"},
+    {"id": "d002", "kind": "context", "text": "翻訳に使ったのはどの{s002}？", "spoken": "翻訳に使ったのはどのえーあい？"},
+    {"id": "d012", "kind": "context", "text": "通訳をしたのは{s012}だよね。", "spoken": "通訳をしたのはしーすりーぴーおーだよね。"},
+    {"id": "d025", "kind": "context", "text": "受け取ったデータは{s025}で読める？", "spoken": "受け取ったデータはジェイソンで読める？"},
+    {"id": "d037", "kind": "context", "text": "この音声を認識したのは{s037}？", "spoken": "この音声を認識したのはくぇん？"},
+    {"id": "d054", "kind": "context", "text": "高さが8{s054}の箱を探して。", "spoken": "高さがはちセンチメートルの箱を探して。"},
+    {"id": "d075", "kind": "context", "text": "最新版の{s075}でも動く？", "spoken": "最新版のまっくおおえすでも動く？"},
+    {"id": "d083", "kind": "context", "text": "あの機能を{s083}が発表したの？", "spoken": "あの機能をおーぷんえーあいが発表したの？"},
+    {"id": "d102", "kind": "context", "text": "今の環境に必要な{s102}はどれ？", "spoken": "今の環境に必要なつーるちぇーんはどれ？"},
+    {"id": "d120", "kind": "context", "text": "この表の右端は毎日の{s120}かな。", "spoken": "この表の右端は毎日のおわりねかな。"},
+    {"id": "d123", "kind": "context", "text": "短い発話で{s123}が増えるのはなぜ？", "spoken": "短い発話でごにんしきが増えるのはなぜ？"},
+    {"id": "nd012", "kind": "negative", "text": "チーム名はシースリーに決まった。", "spoken": "チーム名はシースリーに決まった。", "avoid": "C-3PO"},
+    {"id": "nd025", "kind": "negative", "text": "週末にジェイソンと釣りに行った。", "spoken": "週末にジェイソンと釣りに行った。", "avoid": "JSON"},
+    {"id": "nd120", "kind": "negative", "text": "これを片づけたらもう終わりね。", "spoken": "これを片づけたらもうおわりね。", "avoid": "終値"},
+    {"id": "nd123", "kind": "negative", "text": "そのご認識で合っています。", "spoken": "そのごにんしきで合っています。", "avoid": "誤認識"}
+  ]
+}

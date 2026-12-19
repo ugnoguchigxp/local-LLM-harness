@@ -18,13 +18,15 @@ MODEL = "miyabi-tts"
 RATE = 24000
 NATIVE_RATE = 48000
 BINARY_SHA256 = "9aebee58867b99903c3833f32b86690be3ce1d75ef0259a36b6bd2e1f37a6fb8"
-GGUF_NAME = "LARM-Miyabi-Daytrial-initials17"
+GGUF_NAME = "LARM-Miyabi-Daytrial-reading19"
 NATURAL_SHA256 = "5de97a7ede8ddc205042bf9270f912f54a2c7652617c1b99c62e91c1a5ea0e9b"
 LEXFIT_SHA256 = "ed24733a70621a5252d3735cbf6a06460d636d3e2d162f6723c29e0f1fd6d09f"
 DIALOGUE_SHA256 = "5d12969ec68030a4a7f68ce144f682b70fe82877610ccb508ffebeca339ed776"
 INITIALISMS_SHA256 = "29cba66502fe1b01ea2a7cef464df486b3e827662befc1d1e250047d78c59c80"
-MODEL_SHA256 = INITIALISMS_SHA256
-DIALOGUE_MODELS = {DIALOGUE_SHA256, INITIALISMS_SHA256}
+READING19_SHA256 = "0a2d0a050a7f8d781e53b636c205cf9ffbdafbed145b4e159d710730b7e804eb"
+MODEL_SHA256 = READING19_SHA256
+INITIALISM_MODELS = {INITIALISMS_SHA256, READING19_SHA256}
+DIALOGUE_MODELS = {DIALOGUE_SHA256, *INITIALISM_MODELS}
 GUIDED_MODELS = {LEXFIT_SHA256, *DIALOGUE_MODELS}
 CATALOG = json.loads((Path(__file__).resolve().parents[2] /
                       "benchmarks/tts/miyabi/avatars.json").read_text(encoding="utf-8"))
@@ -114,7 +116,7 @@ def synthesis_text(phrase: str) -> str:
         return phrase.replace("大きく変わります", "大きくかわります")
     if MODEL_SHA256 in GUIDED_MODELS:
         phrase = READING_PATTERN.sub(lambda match: READINGS[match[0]], phrase)
-    if MODEL_SHA256 == INITIALISMS_SHA256:
+    if MODEL_SHA256 in INITIALISM_MODELS:
         phrase = INITIALISM_PATTERN.sub(lambda match: INITIALISMS[match[0]], phrase)
     return phrase
 
@@ -196,9 +198,16 @@ class PeriodicSmoother:
         return np.concatenate(blocks)[:remaining].round().astype("<i2").tobytes()
 
 
+class LowPitchSmoother(PeriodicSmoother):
+    # A period of dandy's 82 Hz voice spans about 293 samples at 24 kHz.
+    # Search 70–250 Hz without changing the other voices' lookahead.
+    MIN_LAG = 96
+    MAX_LAG = 344
+
+
 class Playback:
     """One continuous atempo and resampling graph per phrase, including its tail."""
-    def __init__(self, rate: int, *, smooth: bool = False):
+    def __init__(self, rate: int, *, smoother: PeriodicSmoother | None = None):
         graph = av.filter.Graph()
         self.source = graph.add_abuffer(sample_rate=NATIVE_RATE, format="s16", layout="mono",
                                         time_base=Fraction(1, NATIVE_RATE))
@@ -207,7 +216,7 @@ class Playback:
                          graph.add("aresample", f"{rate}:osf=s16"), self.sink)
         graph.configure()
         self.position = 0
-        self.smoother = PeriodicSmoother() if smooth and rate == RATE else None
+        self.smoother = smoother
 
     def push(self, pcm: bytes | None):
         for offset in range(0, len(pcm) if pcm is not None else 1, 2048):
@@ -303,13 +312,28 @@ class Worker:
         preset = VOICES[voice]
         spoken = synthesis_text(text)
         guided = MODEL_SHA256 in GUIDED_MODELS and READING_PATTERN.search(text) is not None
-        # Keep the measured four-step reading path and the low male register intact.
-        dialogue = MODEL_SHA256 in DIALOGUE_MODELS and not guided and voice in {"lady", "maid", "calm"}
-        steps = 3 if dialogue else 2
-        playback = Playback(rate, smooth=dialogue)
+        dialogue = MODEL_SHA256 in DIALOGUE_MODELS and not guided
+        steps = 3 if dialogue and voice != "dandy" else 2
+        greetings = 0
+        if voice == "dandy" and MODEL_SHA256 in INITIALISM_MODELS:
+            spoken, greetings = re.subn("こんにち[はわ]", "コンニチワ", spoken)
+            if greetings or "落ち着いた" in spoken:
+                steps = 3
+            spoken = spoken.replace("落ち着いた", "オチツイタ")
+            # モセズ is a separate trained token in reading19. Keep the original
+            # token for short phrases, other verbs, and continuations like せずに.
+            if MODEL_SHA256 == READING19_SHA256 and not guided and len(text) >= 20:
+                spoken, learned = re.subn(r"確認もせず(?=[\u4e00-\u9fff])", "確認モセズ", spoken)
+                if learned:
+                    steps = 4
+        seed = preset["reading_seed"] if guided or greetings else preset["seed"]
+        smoother = None
+        if dialogue and rate == RATE:
+            smoother = LowPitchSmoother() if voice == "dandy" else PeriodicSmoother()
+        playback = Playback(rate, smoother=smoother)
         self.active = uuid.uuid4().hex
         await self.send(type="synthesize", text=spoken, voice=voice, instructions=preset["instructions"],
-                        steps=4 if guided else steps, seed=preset["reading_seed"] if guided else preset["seed"],
+                        steps=4 if guided else steps, seed=seed,
                         duration_scale=1.10 if guided else 1.0)
         seq = size = 0
         while True:

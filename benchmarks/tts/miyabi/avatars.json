@@ -25,14 +25,6 @@
       "reading_seed": 86,
       "instructions": "明るく可憐な女性の声。にっこり笑って、親しみを込めて楽しそうに話す。軽やかに抑揚をつけ、語尾はやわらかく丁寧に。",
       "sha256": "226e96bda8b3eed862c9d731a25fde0a0e2b6a7c24058b69e8b09424d5b9a1c1"
-    },
-    "calm": {
-      "reference": "lady.wav",
-      "voice_presentation": "feminine",
-      "seed": 73,
-      "reading_seed": 81,
-      "instructions": "透明感のある澄んだ中音の女性の声。静かでどこかあどけないが、芯は強い。感情を抑え、少し間を置いて、淡々と最後まで自然に言い切る。",
-      "sha256": "d3afb11ac2278c588334c2e8f9531153527a7071df91f335542f6ccf6e49612b"
     }
   }
 }

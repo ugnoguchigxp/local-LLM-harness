@@ -2,16 +2,23 @@
 
 Miyabi is a Japanese TTS project built on Irodori-TTS v4.1 Small. The local
 training pipeline distils a two-step model for phrase-based streaming. The
-approved voices in `avatars.json` are `lady` (default, formerly `maid`), `dandy`,
-`maid` (brighter and more playful) and `calm` (the original `lady`), all at 1.4×.
+approved voices in `avatars.json` are `lady` (default), `dandy` (low male voice)
+and `maid` (brighter and more playful), all at 1.4×. Refresh the voice list
+before using saved settings. The provider no longer accepts `calm`.
 Each preset selects a checksum-verified `reference` under
 `$MIYABI_ROOT/avatars/references/`. The original filenames stay fixed when a
 voice changes its public name. The new `maid-bright.wav` is a separate synthetic
-reference. See the [Miyabi API specification](../../../specs/miyabi-tts-api.html#maid)
-for the asset mapping and provenance. The [dialogue100 update](../../../specs/miyabi-tts-api.html#dialogue100)
-uses three inference steps and gentle pitch-period smoothing for ordinary
-phrases in the three female voices. `dandy` uses two steps. Phrases with
-guided readings use four steps and bypass smoothing for all voices.
+reference. See the [Miyabi API specification](../../../specs/miyabi-tts-api.html#voices)
+for the asset mapping and provenance. For ordinary phrases the provider uses
+three steps for `lady` and `maid`, and two for `dandy`. At 24 kHz it smooths
+matching periods over 56–190 samples for the female voices and 96–344 samples
+for `dandy`. On `initials17` and its successor `reading19`, `dandy` uses three steps with smoothing for phrases
+containing こんにちは, こんにちわ or 落ち着いた. The worker supplies the readings
+コンニチワ and オチツイタ. The six shared guided readings take priority and use
+four steps without smoothing for all voices. On `reading19`, when a `dandy`
+phrase has at least 20 characters and 確認もせず immediately precedes a kanji,
+the worker selects the trained モセズ token and uses four steps with smoothing.
+This keeps the phrase intact and preserves the original もせず token elsewhere.
 
 ## Baseline benchmarks
 
@@ -43,6 +50,37 @@ responses, food and drink, daily life, and assistance), 12 validation prompts,
 and 20 test prompts. Select only `split == "train"` for parameter updates.
 The complete tea greeting is reserved for evaluation in `test-001` through
 `test-003`. The benchmark runner reads all rows when given the full file.
+
+`ja-dialogue-readings.jsonl` adds 16 training contexts and 16 separate test
+contexts for the two greetings and 落ち着いた. The teacher audio uses
+`spoken_text`. To test the deployed worker, select `split == "test"` and use
+`--text raw` so the original spelling reaches the server. Score the target
+reading and the whole sentence separately. See the
+[dandy comparison](../../../specs/miyabi-tts-api.html#dandy-readings).
+
+`ja-mosezu.jsonl` pairs 25 training texts with 43 screened low male clips
+(24 Irodori, 19 Qwen3). Its 44 test cases were used to choose the embedding
+and synthesis parameters. The 12 sentences in `ja-mosezu-holdout.jsonl` were
+reserved for the final check. Send the original `display_text` for evaluation.
+
+To reproduce the [reading19 candidate](../../../specs/miyabi-tts-api.html#dandy-mosezu),
+use the Miyabi training environment with the local Irodori sources on
+`PYTHONPATH`. Store each 24 kHz mono WAV as `<sha256>.wav` under `$TEACHERS`
+using the digests in `teachers`. Use the original `initials17` checkpoint,
+the native seed-42 noise and a new directory outside this repository.
+
+```sh
+python benchmarks/tts/miyabi/train_reading.py \
+  --checkpoint "$INITIALS17" --references "$MIYABI_ROOT/avatars/references" \
+  --noise "$SEED42" --teachers "$TEACHERS" --out "$EXPERIMENT/reading19" \
+  --step 20 --schedule 160 --mix 0.35 --piece モセズ
+```
+
+Without `--piece`, the trainer emits the candidate row and its provenance.
+With `--piece`, it also exports a checkpoint and tokenizer, checks token IDs on
+the corpus and appends one alternate reading. Keep the shared row intact.
+Compare the quantized tensors, test the activated phrases and controls on each
+voice, and verify the native streaming output before changing the worker pin.
 
 `ja-maid-long.jsonl` contains five conversations for measuring streaming
 latency. Send each script as one request with voice `maid` and measure both

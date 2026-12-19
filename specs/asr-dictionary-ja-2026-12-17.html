@@ -1,0 +1,691 @@
+<article lang="ja">
+  <h1>読みから指定表記を出す日本語ASRの追加学習計画</h1>
+  <p>
+    「おーぷんえーあい」と聞こえたら <code>openAI</code> と書き起こす。
+    添付辞書の2列目 <code>spoken</code> に沿って発話した音声と、1列目
+    <code>written</code>
+    を含む正解文を組にする。まず122語を単独と会話文で測り、繰り返し間違う語から最大12語を選ぶ。
+    既存の日本語ASRに小さなLoRAを追加し、本人の声でも指定表記が増えるか、同音の日常語を保てるかで判断する。
+  </p>
+  <p>
+    <strong
+      >教師音声はQwen3-TTS 1.7B BaseとIrodori-TTS v4.1 Small MFの併用を第一候補にする。</strong
+    >
+    みやびを含む3種類で同じ台本を読み、各モデル単独と混合の両方を比較する。
+    <a href="#teachers">過去の合成試験</a>で、Qwenが通らなかった文をIrodoriが補ったため。
+    追加学習するのは音声を聞くQwen3-ASRだけで、3種類の音声合成モデルは固定する。
+  </p>
+  <p>
+    2026年12月17日の計画。辞書の照合、文字列のトークン化、正解文による採点の確認を行い、台本を作成した。
+    その後に実施した合成、学習、評価と計画からの変更点は
+    <a href="./asr-dictionary-ja-results-2026-12-17.html">日本語ASRの辞書追加学習の結果</a
+    >にまとめた。
+  </p>
+  <section id="labels">
+    <h2>何を聞き、何を出力するか</h2>
+    <p>
+      <code>tts-dictionary-export-2026-12-17.csv</code> の123行は英数字などの表記110件と日本語13件。
+      「しーすりーぴーおー」だけが2行に重なる。利用者の指定により
+      <code>C-3PO</code> を正解とし、
+      <code>c3po</code>
+      は教師から外す。原本は維持する。残る122語は発音ごとに正解を一つに固定する。
+      <code>Anthoropic</code
+      >、<code>archilles</code>、<code>syngularity</code>、
+      <code>chatGPT</code>、<code>github</code>
+      も原綴りを使う。
+    </p>
+    <table>
+      <caption>
+        指定表記を教える文と、同じ音が別の意味になる文の例
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">台本ID</th>
+          <th scope="col">聞き取る音声の台本（2列目）</th>
+          <th scope="col">文字起こしの正解（1列目）</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">s012</th>
+          <td>しーすりーぴーおー</td>
+          <td>C-3PO</td>
+        </tr>
+        <tr>
+          <th scope="row">a063</th>
+          <td>エウメネスで音声入力を始めよう。</td>
+          <td>eumenesで音声入力を始めよう。</td>
+        </tr>
+        <tr>
+          <th scope="row">b102</th>
+          <td>開発に使うつーるちぇーんを選んで。</td>
+          <td>開発に使うtool chainを選んで。</td>
+        </tr>
+        <tr>
+          <th scope="row">a054</th>
+          <td>幅はじゅうにセンチメートルです。</td>
+          <td>幅は12cmです。</td>
+        </tr>
+        <tr>
+          <th scope="row">a025</th>
+          <td>ジェイソンの形式で保存して。</td>
+          <td>JSONの形式で保存して。</td>
+        </tr>
+        <tr>
+          <th scope="row">na025</th>
+          <td>隣にいる人はジェイソンです。</td>
+          <td>隣にいる人はジェイソンです。</td>
+        </tr>
+        <tr>
+          <th scope="row">b123</th>
+          <td>音声のごにんしきを減らしたい。</td>
+          <td>音声の誤認識を減らしたい。</td>
+        </tr>
+        <tr>
+          <th scope="row">na123</th>
+          <td>ごにんしきの通りです。</td>
+          <td>ご認識の通りです。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      一語だけなら辞書の表記を期待する。文中では意味で区別する。「マスク」を人名として言えば
+      <code>musk</code>、薬局で買う物なら「マスク」と書く。
+      このような対照文の使い分けは今回の仮説。単独の音だけで同音語の意味まで特定できないため、
+      会話全体への一律置換は行わない。
+    </p>
+  </section>
+  <section id="teachers">
+    <h2>QwenとIrodoriはどの文を補い合えるか</h2>
+    <p>
+      <a href="./miyabi-tts-dictionary-2026-12-15.html#paired">13語の試作</a>と
+      <a href="./miyabi-tts-lexfit-2026-12-16.html#external-teachers">6語の教師音声選別</a
+      >を再集計した。 合成した波形と、Kana Whisperで転写した発音を自動検査した記録である。
+      この122語をT3で認識した成績や、人が聞いた正しさはこの表からは分からない。
+    </p>
+    <table>
+      <caption>
+        過去の同じ入力で波形検査と読みの検査を通った音声数。最後の列は重複を除いた文数
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">試験</th>
+          <th scope="col">Qwen3-TTS</th>
+          <th scope="col">Irodori-TTS</th>
+          <th scope="col">どれか1声以上が通った入力</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">13語の単独発話、各2声</th>
+          <td>25/26</td>
+          <td>12/26</td>
+          <td>13/13</td>
+        </tr>
+        <tr>
+          <th scope="row">同じ13語の短文、各2声</th>
+          <td>24/26</td>
+          <td>21/26</td>
+          <td>12/13</td>
+        </tr>
+        <tr>
+          <th scope="row">6語を各12文、1文につき各モデル1声</th>
+          <td>62/72</td>
+          <td>42/72</td>
+          <td>64/72</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      72文のうち両方が通ったのは40文、Qwenだけ22文、Irodoriだけ2文、両方とも通らなかったのは8文。
+      Irodoriだけで通った2文は「これはクーダです。」「まずクーダを見ます。」で、CUDAは今回の辞書にはない。
+      Irodoriの不通過30本のうち19本は波形の両端の検査で止まった。すべてを誤読とは数えない。
+      みやびは同じ条件の記録がないため、新しい共通試験で比べる。
+    </p>
+    <p>
+      辞書にもある <code>macOS</code> は過去にQwenが8/12、Irodoriが7/12。
+      以前の入力は「マックオーエス」で、今回はCSVの「まっくおおえす」を使う。
+      <a href="./miyabi-tts-dictionary-2026-12-15.html#short-v2">保存済みの単語・短句辞書</a>でも、
+      かなの字種をそろえると今回の14語と同じ見出し読みの音声が26本あった。Irodoriが20本、Qwenが6本。
+      旧表記の <code>GitHub</code> と今回の
+      <code>github</code> のような差があり、全件が聴取待ちなので、
+      旧音声と転写は今回の教師や最終試験に流用しない。
+    </p>
+    <details>
+      <summary>保存済み音声の照合方法</summary>
+      <p>
+        2026年12月17日、<code>/srv/ai/experiments/</code> 以下の
+        <code>miyabi-tts-dictionary-20261215-pm8n5FBw/dictionary/inventory.jsonl</code>
+        で122本のWAVをSHA-256で照合し、追加試行18本を外して
+        <code>machine_pass</code> を集計した。
+        <code>miyabi-lexteach-20261216-uaM8rgK9/data/teachers.jsonl</code> の144本は元音声と整形後の両方を照合し、
+        <code>qc</code> が
+        <code>ok</code> のものを合成入力で突き合わせた。
+        <code>miyabi-short-1000-20261215-Lo7fr7uG/miyabi-short-ja-v2/</code>
+        の学習用・検証用の台帳2,001行は、見出し読みと
+        <code>spoken</code> をNFKCとひらがなにそろえ、
+        完全一致した26本のWAVのハッシュを確認した。長音の表記は統合していない。
+      </p>
+    </details>
+  </section>
+  <section id="pilot">
+    <h2>3種類のTTSで同じ24行を読み、発音を確かめる</h2>
+    <p>
+      <code>benchmarks/asr/tts-japanese/dictionary-ja-teachers-2026-12-17.json</code> に、
+      単独10語、同じ10語の会話文、対照4文を収録した。AI、C-3PO、JSON、Qwen、cm、macOS、openAI、
+      <code>tool chain</code
+      >、終値、誤認識を使い、短い語、数字、空白を含む表記、同音語を試す。
+      <a href="./miyabi-asr-training-plan-2026-12-14.html#teachers">3種類の合成音声を使う既存計画</a
+      >の24行×6条件を今回の辞書に適用する。学習対象は122語を測ってから選ぶ。
+    </p>
+    <table>
+      <caption>
+        最初の144音声の合成条件。声と話速を含めた組み合わせの比較
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">合成元</th>
+          <th scope="col">声と出力条件</th>
+          <th scope="col">今回の役割</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Qwen3-TTS 12Hz 1.7B Base</th>
+          <td>VoiceDesignで作った架空の女性声・男性声。日本語指定、等速、24 kHz。</td>
+          <td>単語と短文の両方で教材を作る。学習では単独使用とIrodori併用を優先して比べる。</td>
+        </tr>
+        <tr>
+          <th scope="row">Irodori-TTS v4.1 Small MF</th>
+          <td>過去の試験のlady・dandy。F16、4ステップ、等速、48 kHz。</td>
+          <td>Qwenで崩れる発音を補えるか調べる。波形の端と語尾の反復も調べる。</td>
+        </tr>
+        <tr>
+          <th scope="row">みやび dialogue100</th>
+          <td>ソースのlady・dandy。Q8_0、1.4倍速適用済み、24 kHz。</td>
+          <td>前案との比較と速い発話の検査。3種類の混合で本人の声への効果が増すか調べる。</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      参照WAVのSHA-256を照合すると、6条件で5種類だった。みやびとIrodoriのdandyは同一で、Irodoriの旧ladyは現在の
+      <code>benchmarks/tts/miyabi/avatars.json</code> のcalmに対応する。
+      みやびはIrodori系なので、同じ音声参照の一致を独立した話者の裏付けとして扱わない。
+      参照WAVのSHA-256単位でも結果をまとめる。
+    </p>
+    <p>
+      みやびは設定上 <code>tts-miyabi</code> のProfileと同名の経路から
+      <code>miyabi-tts</code>、<code>miyabi-tts.service</code>
+      へ解決する。 IrodoriとQwenの上記2モデルは既存の実験環境で順に合成する。
+      <code>tts-expressive</code> のProfileと同名の経路から
+      <code>qwen-tts</code>、<code>qwen-tts.service</code>
+      へ進む構成は0.6B CustomVoiceであり、 1.7B Baseの結果に混ぜない。以前の計画のIrodori v4.1 Small
+      RFも別条件として残し、 初回は保存済みの単語試験と比較できるMF版を選ぶ。
+    </p>
+    <h3>合成時の誤読を分ける</h3>
+    <ol>
+      <li>
+        全条件に同じ <code>spoken</code> を渡す。元の波形を保存し、16
+        kHzのモノラルPCM16にそろえる。
+        1秒未満の単語も残し、無音、音割れ、語頭・語尾の欠け、反復を調べる。
+      </li>
+      <li>
+        <a href="./miyabi-asr-training-plan-2026-12-14.html#quality">発音の検査手順</a>に従い、
+        正解のヒントを与えずKana Whisperで読みを調べ、初回144本は合成元を隠して全件を聴く。
+        2列目の指定音と実際の音が異なる例は合成側の失敗として数え、ASRの精度計算から外す。
+        学習対象のT3が正解できたかは、教師音声の採否に使わない。
+      </li>
+      <li>
+        合成元・声別に初回の通過数、失敗理由、再合成で回復した数、採用秒数、生成時間を記録する。
+        指定音を保ったまま文字種や区切りを調整する再試行は1回まで。元の台本IDと分割を引き継ぐ。
+        不合格の音声を別のTTSで差し替えて元のTTSの成功に数えない。
+      </li>
+    </ol>
+  </section>
+  <section id="corpus">
+    <h2>528行の台本から学習する語を選ぶ</h2>
+    <p>
+      <code>benchmarks/asr/tts-japanese/dictionary-ja-2026-12-17.csv</code> の先頭2列は原本と同じ順序。
+      <code>split</code> は用途、<code
+        >target</code
+      >
+      は正解文に入る指定表記、
+      <code>avoid</code>
+      は対照文で誤って出してはいけない表記。対照文にも正しい全文を付けた。
+      <code>id</code>
+      の末尾3桁は原本のヘッダーを除く行番号で、050は012に統合した。
+    </p>
+    <table>
+      <caption>
+        台本の内訳。音声本数はまだ含まない
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">用途</th>
+          <th scope="col">指定表記のある行</th>
+          <th scope="col">対照文</th>
+          <th scope="col">使い方</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">solo</th>
+          <td>122</td>
+          <td>0</td>
+          <td>元の読みと表記を一語ずつ測る。学習から外す。</td>
+        </tr>
+        <tr>
+          <th scope="row">dev</th>
+          <td>122</td>
+          <td>20</td>
+          <td>会話文と同音・類似音の対照文で対象語と学習の停止点を選ぶ。学習から外す。</td>
+        </tr>
+        <tr>
+          <th scope="row">train</th>
+          <td>244</td>
+          <td>20</td>
+          <td>各語に別の2文を用意。選んだ語の文と、日常語のまま残すべき対照文を学習に使う。</td>
+        </tr>
+      </tbody>
+    </table>
+    <ol>
+      <li>
+        <strong>現状を測る。</strong>
+        <code>solo</code> と
+        <code>dev</code>
+        の264行を3種類のTTS、各2声で合成すると計1,584音声。初回144本はこの中に含める。
+        読みを反映した2列目だけを読み上げに使い、ASRには音声と日本語指定を渡す。
+        原本のかなや正解文、語の候補は認識時に渡さない。話者、音声モデルの版、速度とWAVのハッシュを残す。
+      </li>
+      <li>
+        <strong>失敗の理由を分ける。</strong>
+        読みが確認できた音声で、異なる2種類以上のTTSかつ異なる参照音声で外す語と、本人の発話で外した語を候補にする。
+        1種類でしか発音を確認できない語は未判定として、本人の声か別の声で再確認する。
+        別文で再現を確認し、同じ音を別表記にした例、別語への誤認・欠落、期限後に正しくなる例を分ける。
+        最後の群は補正の遅れとして調べる。末尾の句読点だけの差は語の学習対象から外す。合成の誤読は音声を作り直す。
+        本人の実例を優先し、その後は再現回数が多い順に最大12語。件数を満たすために正しい語を足さない。
+      </li>
+      <li>
+        <strong>音声と正解文を組にする。</strong>
+        12語なら学習候補の24文と対照20文を6条件で合成し、計264音声から選ぶ。
+        本人の声を加える場合は各語を含む別の自然な発話を1〜2本ずつ足し、言い直しを含め実際の発話に正解文を合わせる。
+        対象部分を試聴し、違う音や欠落を含む教材は除く。現行ASRが正しく書けたかどうかで教材を選別しない。
+        同音語の混入が想定される語には、台本にない対照文も追加する。
+      </li>
+      <li>
+        <strong>最終試験を分ける。</strong>
+        同じ台本の別の声・別のTTSは同じ分割に置き、本人への効果は別の日や別収録で確認する。
+        同一録音、切り出しや速度違い、同じ例文の読み直しを学習と最終試験にまたがせない。
+        原音と派生音声を同じ組で管理し、評価用の文と読みを一般発話の学習分からも除く。
+      </li>
+    </ol>
+  </section>
+  <section id="mix">
+    <h2>教材の量をそろえて合成元の効果を比べる</h2>
+    <p>
+      発音の検査を通った学習用の文のうち、3種類のTTSでそれぞれ1声以上を確保できた文を使う。
+      同じ文に複数の声があるときは、声ごとの本数が偏らないよう、その文でのT3の結果を見る前に選ぶ。
+      各条件で1文1音声とし、学習に見せる正解文、語の順番、一般発話、更新数をそろえる。
+      話速の差は残るため、実際の音声秒数も併記する。
+    </p>
+    <table>
+      <caption>
+        12語の対象24文と対照20文がそろった場合の合成音声数。各行から別々にLoRAを作る
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">学習条件</th>
+          <th scope="col">Qwen</th>
+          <th scope="col">Irodori</th>
+          <th scope="col">みやび</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">Qwen単独</th>
+          <td>44</td>
+          <td>0</td>
+          <td>0</td>
+        </tr>
+        <tr>
+          <th scope="row">Irodori単独</th>
+          <td>0</td>
+          <td>44</td>
+          <td>0</td>
+        </tr>
+        <tr>
+          <th scope="row">みやび単独</th>
+          <td>0</td>
+          <td>0</td>
+          <td>44</td>
+        </tr>
+        <tr>
+          <th scope="row">QwenとIrodori</th>
+          <td>22</td>
+          <td>22</td>
+          <td>0</td>
+        </tr>
+        <tr>
+          <th scope="row">3種類を併用</th>
+          <td>22</td>
+          <td>11</td>
+          <td>11</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      混合条件では各語の2文のうち1文をQwenに割り当て、もう1文をIrodori、またはIrodoriとみやびで交互に担当する。
+      3種類併用では、系統の近いみやびとIrodoriの合計をQwenと同数にする。対照文も同じ比率とする。
+      別シードでは文と合成元の割当を入れ替える。共通文が足りなければ全条件で同じ文を外し、実数を記録する。
+      特定の合成元しか通らなかった文は別枠で、教材を補える語数と追加した場合の効果を測る。
+    </p>
+    <p>
+      最初は下記の全文学習で5条件を比較し、次に有望な配分で対象語の重みを変える。
+      開発用の本人音声がある場合はその指定表記と誤挿入を優先する。
+      合成音声では共通の評価文を使い、合成元ごとの成績と学習に使わなかった参照音声での成績を分ける。
+      本人の学習用音声を追加する効果も別に比較する。最終試験の本人音声は選定に使わない。
+    </p>
+  </section>
+  <section id="training">
+    <h2>日本語版T3を固定し、追加のLoRAだけを学習する</h2>
+    <p>
+      ソース <code>da430623915c75d74b3d62a8f32be34b3053d1f8</code> の
+      <code>asr-qwen</code> で
+      <code>asr</code>
+      を要求すると、<code>stt-qwen</code>、
+      <code>qwen-asr</code>、systemdの
+      <code>qwen-asr.service</code> を経て Qwen3-ASR-1.7Bを使う。<code
+        >stt-default</code
+      >
+      も同じランタイムを選ぶ。 ここでは<a href="./miyabi-qwen17-stream-readiness-2026-12-15.html#t3"
+        >日本語版 ja-t3-160</a
+      >を比較元にする。 ローカルの差分ファイルは
+      <code>apps/qwen-asr/japanese_adapter.py</code> のSHA-256と一致した。
+      稼働中のサービスの版や利用者の現在の接続先は調査対象に含めていない。
+    </p>
+    <p>
+      <a href="./miyabi-qwen17-asr-100-trials-2026-12-15.html#training">既存の共同学習試験</a>
+      と同じくデコーダーの末尾4層の <code>q_proj</code> と
+      <code>v_proj</code> を使う。
+      元モデルへT3を一度だけ統合して固定し、その上にランク8、倍率2（α=16）のLoRAを新設する。
+      更新するのは229,376個のパラメーター。音声エンコーダー、語彙、入出力層は固定する。
+      初回は発話が完了した音声に対する正解文と終了トークンを学習し、途中音声に未発話の語尾を教えない。
+    </p>
+    <table>
+      <caption>
+        同じ音声と復号設定で比較する3条件
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">条件</th>
+          <th scope="col">何を変えるか</th>
+          <th scope="col">分かること</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">基準</th>
+          <td>FP32のT3を固定</td>
+          <td>現状で何をどの表記に間違うか。</td>
+        </tr>
+        <tr>
+          <th scope="row">全文学習</th>
+          <td>新しいLoRAで正解文全体を等しく学習</td>
+          <td>発音と正しい文の例を足した効果。</td>
+        </tr>
+        <tr>
+          <th scope="row">対象語を重視</th>
+          <td>全文学習と同じ初期値、音声、順序で対象語部分の損失だけを最大2倍にする。</td>
+          <td>固有の綴りを強調する効果と、他の発話で語を出し過ぎる副作用。</td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>対象語の位置を正解文から求める</h3>
+    <p>
+      ローカルのQwen3-ASR-1.7B用
+      <code>Qwen2TokenizerFast</code> で、台本528行すべての正解文が
+      トークン化後に元の文字列へ戻ることを確認した。単独の122語は1トークンが57語、2が46語、3が12語、4が6語、5が1語。
+      <code>openAI</code> は2トークン、<code
+        >C-3PO</code
+      >
+      は4トークン。新しい語彙IDを作る必要はない。
+    </p>
+    <p>
+      正解文全体を一度に分割し、<code>return_offsets_mapping</code>
+      で各出力トークンが占める文字範囲を得る。 その範囲のうち
+      <code>target</code> と重なる文字の割合を <var>r</var> とし、
+      各トークンの交差エントロピーに <code>1 + r</code> を掛ける。
+      行ごとに重みの合計で割り、8行の平均を取る。全文学習は全て重み1。
+      前置きの指示文とパディングは損失から除き、終了トークン、対照文、一般発話は重み1で保つ。
+    </p>
+    <p>
+      例えば
+      <code>b111</code>
+      の「前と同じやり方に戻して。」では「方に」が1トークンになる。
+      対象「やり方」と重なるのは「方」だけなので、このトークンの重みは1.5。
+      <code>avoid</code>
+      の語を出すように学習する処理は入れず、対照文の正しい全文を教える。
+    </p>
+    <h3>小規模試験の初期値</h3>
+    <ul>
+      <li>
+        1回の更新は対象語3本、対照文1本、一般日本語4本。対象語を均等に選んでから音声を選ぶ。
+        一般日本語はFLEURS日本語の学習用音声などを使う。合成例以外の通常の文字起こしを維持する目的で混ぜる。
+      </li>
+      <li>
+        FP32、AdamW、最大学習率0.00005、勾配ノルム上限1。最初の2更新で立ち上げて線形に減衰する案。
+        1更新に対象音声3本を使い、各音声を平均3回まで見せる。対象24本なら24更新で、8、16、24更新を保存する。
+        本数が減れば更新数も減らす。シード42で選び、73で再現性を確かめる。
+      </li>
+    </ul>
+    <details>
+      <summary>実装時に既存の学習コードへ加える変更</summary>
+      <ol>
+        <li>
+          <code>benchmarks/asr/streaming-ctc/qwen17_labels.py</code> の入力は現在FLEURS用。 台本の
+          <code>train</code>
+          に対応するWAV、正解文、対象範囲、話者、録音元IDを読めるようにする。
+          特徴作成と学習の両方でT3適用済みの基準を使う。最終4層への入力と検算用の隠れ状態を記録し、
+          正解トークンの一つ前までを入力する。正解は音声から作った仮説で置き換えない。
+        </li>
+        <li>
+          <code>qwen17_train.py</code> の
+          <code>t2</code>
+          は元の重みから始まるので、そのままではT3の続きにならない。
+          <code>apply_t3</code> の後に
+          <code>attach</code>
+          し、全文用の標本抽出と損失に上記の配分と重みを追加する。
+          更新前にT3と出力IDが一致すること、固定部に勾配がないこと、保存した差分の統合後も出力IDが一致することを検査する。
+        </li>
+        <li>
+          既存の
+          <code>apply_t3</code>
+          は指定されたT3のハッシュと二重適用を検査する。
+          新しい差分は別のIDとハッシュで管理し、検証専用の起動処理でT3の後に一度だけ統合する。
+          本番の検査を維持し、T3のファイルを上書きしない。録音、特徴量、差分、ログはソースの外に保存する。
+          比較に戻るときは追加差分を載せずT3だけを読み直す。
+        </li>
+      </ol>
+    </details>
+  </section>
+  <section id="evaluation">
+    <h2>発話の終了から1.4秒後に、指定表記が増えたかを測る</h2>
+    <p>
+      <a href="./asr-keywords-ja-2026-12-15.html#replay">既存の日本語用語試験</a>とそろえ、 16
+      kHz、モノラル、PCM16の同一WAVを20ミリ秒ずつ実時間で送り、同じSilero VADの最後の有声区間から
+      1.4秒後の表示文を主に比べる。<code>finish</code>
+      後の確定文とファイル認識も別々に採点する。
+      1.4秒は比較のための固定条件で、実際の送信設定は変えない。
+    </p>
+    <table>
+      <caption>
+        同じ録音でT3と候補を一対一で比較する指標
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">試験</th>
+          <th scope="col">何を正解とするか</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">単独</th>
+          <td>
+            認識した文字列が
+            <code>written</code>
+            と完全に一致する割合。余分な句点だけの違いも記録する。
+            <code>C-3PO</code> と
+            <code>c3po</code>、<code
+              >github</code
+            >
+            と <code>GitHub</code> は別に扱う。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">文中</th>
+          <td>
+            正解の位置で指定表記が過不足なく出た割合。語ごとの正解率を平均し、学習対象、その他の語、声別にも集計する。
+            語の外の誤りは全文の文字誤り率で追う。数字を伴う5単位は数値と単位の組も照合する。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">対照文</th>
+          <td>
+            <code>avoid</code>
+            が混入した発話数と、他の辞書語も含めた誤挿入件数を記録する。
+            「終わりね」が「終値」に変わるなど、T3で正しかった文が崩れた件数を別に示す。
+          </td>
+        </tr>
+        <tr>
+          <th scope="row">一般発話</th>
+          <td>
+            学習に含めない日本語100録音で全文の文字誤り率、数字の変化、発話末尾の欠落、補正完了率と遅延の95パーセンタイルを比較する。
+            遅延は時刻つきの逐次イベントを別途記録する。
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <h3>部分一致を除く</h3>
+    <p>
+      <code>benchmarks/asr/tts-japanese/keyword_eval.py</code> の従来の採点に
+      <code>solo</code> と
+      <code>dev</code>
+      の正解文264件をそのまま入れると、10件に誤挿入の判定が付いた。
+      <code>openAI</code> の中の
+      <code>AI</code>、<code>Recovery</code>
+      の中の <code>cover</code>、
+      <code>connectivity</code> の中の
+      <code>connect</code>、<code>snowflake</code>
+      の中の <code>snow</code>、
+      <code>windows</code> の中の
+      <code>window</code> が単独と文中で各1件ずつ該当した。
+      また空白を消すと <code>toolchain</code> を
+      <code>tool chain</code> として数えてしまう。
+    </p>
+    <p>
+      今回は生の出力を使い、大文字・小文字、幅、空白、記号を保持する。
+      英数字の語は前後の英数字・ハイフン・アンダースコアへの連結を除く。単位の直前は数字を許す。
+      左から最長一致で一度だけ数え、出現順と重複を残す。日本語の複合語や位置の曖昧な結果は原文と突き合わせる。
+      この方法で台本528行の対象語の抽出と、部分一致や表記違いなど17例の判定を確認した。
+      発音だけ合っている例は診断に残し、指定表記の正解数には加えない。
+    </p>
+    <p>
+      <a href="./asr-keywords-ja-2026-12-15.html#field-design">以前の5分野の試験で取り置いた50語</a>
+      には「コンテナ」が含まれる。今回の
+      <code>Container</code> と読みが同じなので、
+      以前の50語で汎化を調べる場合はこの1語を別集計し、残り49語も教材との重なりを確認する。
+    </p>
+    <details>
+      <summary>台本から既存の試験用JSONを作り、指定表記の抽出を検算する</summary>
+      <p>
+        次のPython例をリポジトリのルートから実行し、第1引数にソース外の新しいJSONファイル名を渡す。
+        出力を <code>keyword_eval.py</code> の
+        <code>--panel</code> に指定する。 初回24行だけなら<a href="#pilot"
+          >共通試験用JSON</a
+        >をそのまま使える。 JSONの
+        <code>speakers</code> は合成条件の記録用。評価時には各キーを
+        <code>--speakers</code> に明示し、<code
+          >qwen-male-s012.wav</code
+        >
+        のように音声名を付ける。
+        全行と全声の組を読む実装なので、欠測時は声ごとに合格した行だけのJSONを作って別々に実行する。
+        合成元を比べる際は台本IDの共通部分を集計する。
+      </p>
+      <pre><code>import csv, json, re, sys
+from pathlib import Path
+
+src = Path("benchmarks/asr/tts-japanese/dictionary-ja-2026-12-17.csv")
+with src.open(encoding="utf-8", newline="") as f:
+    rows = list(csv.DictReader(f))
+terms = {r["id"]: dict(surface=r["written"], reading=r["spoken"])
+         for r in rows if r["split"] == "solo"}
+cases = []
+for r in rows:
+    if r["split"] not in ("solo", "dev"):
+        continue
+    key = "s" + r["id"][-3:]
+    assert terms[key]["surface"] == (r["target"] or r["avoid"])
+    text = r["written"]
+    kind = "negative"
+    if r["target"]:
+        assert text.count(r["target"]) == 1
+        text = text.replace(r["target"], "{" + key + "}")
+        kind = "isolated" if r["split"] == "solo" else "context"
+    cases.append(dict(id=r["id"], kind=kind, text=text, spoken=r["spoken"]))
+assert len(terms) == 122 and len(cases) == 264
+with Path(sys.argv[1]).open("x", encoding="utf-8") as f:
+    json.dump(dict(split="development", terms=terms, cases=cases), f, ensure_ascii=False)</code></pre>
+      <p>
+        続けて以下を実行すると、全行の正解文から意図した語だけを取り出せることを検算できる。
+        認識試験では従来の <code>scores</code> を集計せず、保存された
+        <code>results</code> 内の
+        <code>visible</code
+        >、<code>final</code>、<code>file</code>
+        を別々に読む。 単独は全文比較、文中と対照文は
+        <code>find_terms</code> で抽出し、正解位置や数値は別に照合する。
+      </p>
+      <pre><code>units = {"cm", "kg", "km", "mg", "mm"}
+labels = [t["surface"] for t in terms.values()]
+parts = []
+for word in sorted(labels, key=lambda w: (-len(w), w)):
+    p = re.escape(word)
+    if word.isascii():
+        left = "[A-Za-z_-]" if word in units else "[A-Za-z0-9_-]"
+        p = f"(?&lt;!{left}){p}(?![A-Za-z0-9_-])"
+    parts.append(p)
+find_terms = re.compile("|".join(parts)).findall
+for r in rows:
+    assert find_terms(r["written"]) == ([r["target"]] if r["target"] else [])</code></pre>
+    </details>
+    <h3>採用を判断する条件案</h3>
+    <p>
+      開発用の結果から条件と更新数を一つに絞り、本人の新しい録音でT3と比較する。
+      12語なら別収録の単独12本、新しい会話文各2本で24本、別の対照文20本の計56本。
+      単独は同じ語の新しい声、会話文は新しい言い回しへの効果を測る。
+      学習にも候補選びにもこの録音を使わない。次の数値は初回試験の判断目安である。
+    </p>
+    <ul>
+      <li>単独と会話文の正解数がどちらも減らず、計36本で指定表記が差し引き3件以上増える。</li>
+      <li>対照文で新たな誤挿入がなく、正しかった数値と単位の組も崩れない。</li>
+      <li>
+        一般発話の文字誤り率の悪化は0.5ポイント以内、補正遅延の95パーセンタイルの増加は100ミリ秒以内とする。
+      </li>
+    </ul>
+    <p>
+      選定語数が12未満なら対象発話数に合わせ、改善幅の目安を12本につき1件以上に換算して切り上げる。
+      改善と悪化を発話別に残し、少数の録音から全122語への精度を推定しない。
+      本人の録音がない段階では合成音声での比較にとどめる。
+      採用条件に届かない場合はT3を維持し、実際の言い方と対照文を追加して次の試験を組む。
+    </p>
+    <h3>残りの語に広げる</h3>
+    <p>
+      初回で改善したら、残る語も同じ基準で最大12語ずつ追加する。毎回、固定したT3から始め、
+      前回までに改善した語の教材と今回の教材を合わせて一つのLoRAを学習する。
+      対象語が増えたら、対象音声を各2〜3回使う分だけ更新数を調整する。
+      新しい候補をT3と前回の候補の両方に対して122語で再評価し、以前に直った表記が崩れたら原因を調べる。
+      単独でだけ外す語は、本人の短い発話を追加する条件も試し、テスト用の録音は別に取る。
+      すでに正しい語は回帰試験に残し、再現する誤りがなくなれば終了する。
+      途中で結果を見た本人の録音は以後の開発用に移し、最終候補には未使用の録音を確保する。
+    </p>
+  </section>
+</article>
