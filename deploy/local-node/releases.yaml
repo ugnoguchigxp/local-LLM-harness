@@ -305,6 +305,15 @@ runtimeReleases:
     estimatedMemoryGB: 56
     healthPath: /health
     default: false
+  muse-glimmer-1-5-conversation-v2:
+    runtime: muse-glimmer-1-5-conversation
+    artifacts:
+      - muse-glimmer-15-30b-int4
+      - muse-glimmer-15-vision
+    providerConfigRevision: llama-b13509-rocm-glimmer-p4-800768-q8-chat-count-v2
+    estimatedMemoryGB: 32
+    healthPath: /health
+    default: false
   muse-glimmer-1-5-conversation-v3:
     runtime: muse-glimmer-1-5-conversation
     artifacts:
