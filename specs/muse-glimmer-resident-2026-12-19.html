@@ -226,8 +226,30 @@
     <p>
       同日、runtime releaseの更新後に旧リリースの常駐参照が残り、Agent
       Connectionが409を返すことを確認した。 LARM daemonを再起動して参照を揃え、LANの
-      <code>saaa-desktop</code> audienceで
-      Glimmerの131,072トークン枠をclaimした。Eumenesでの常用設定は「会話後の整理」のProfileに保存する。
+      <code>saaa-desktop</code> audienceで Glimmerの131,072トークン枠をclaimした。
+    </p>
+  </section>
+  <section id="eumenes-curation-verification">
+    <h2>Eumenesの整理用Profileと実行履歴</h2>
+    <p>
+      2026年12月19日23時40分（日本時間）のMac側の作業記録で、「会話後の整理」の
+      <code>curationLarmProfile</code> に
+      <code>muse-glimmer-1.5</code> を保存し、読み直した値が一致したことを確認した。
+      Macの稼働環境では知識グラフ点検が2バッチ完了した。
+    </p>
+    <p>
+      LARMのAgent Connection、割り当て、推論監査を照合した。Eumenesが
+      <code>muse-glimmer-1.5</code> を指定した推論は、
+      同日23時46分59秒から23時58分52秒（日本時間）に8件がHTTP 200で完了した。
+      この件数には検証用データの実行を含む。有効runtime releaseは通常デコードの
+      <code>muse-glimmer-1-5-conversation-v3</code> だった。
+    </p>
+    <p>
+      DFlash-2配備後は、2026年12月20日00時14分33秒（日本時間）にEumenesの
+      <code>lfm2.5</code> Profile経由の推論が
+      <code>muse-glimmer-1-5-dflash2-conversation-v1</code> で完了した。 同日00時26分時点で、Eumenesが
+      <code>muse-glimmer-1.5</code>
+      を直接指定したDFlash-2配備後の完了件数は0件だった。
     </p>
   </section>
 </article>
