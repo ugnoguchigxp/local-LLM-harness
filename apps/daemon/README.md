@@ -350,17 +350,17 @@ wait_artifact_operation() {
   return 1
 }
 
-release_id="qwen-worker-fast-current"
+release_id="qwen36-35b-current"
 operation_json="$(curl -fsS -X POST "${management_headers[@]}" \
   "http://127.0.0.1:9810/v1/runtime-releases/${release_id}/stage")"
 wait_artifact_operation "$(jq -r .id <<<"${operation_json}")"
 
 active_release="$(curl -fsS "${management_headers[@]}" \
-  http://127.0.0.1:9810/v1/deployments/qwen-worker-fast | jq -c .activeRelease)"
+  http://127.0.0.1:9810/v1/deployments/qwen36-35b | jq -c .activeRelease)"
 operation_json="$(curl -fsS -X POST "${management_headers[@]}" \
   -H 'content-type: application/json' \
   -d "{\"release\":\"${release_id}\",\"expectedActiveRelease\":${active_release}}" \
-  http://127.0.0.1:9810/v1/deployments/qwen-worker-fast/activate)"
+  http://127.0.0.1:9810/v1/deployments/qwen36-35b/activate)"
 wait_artifact_operation "$(jq -r .id <<<"${operation_json}")"
 ```
 

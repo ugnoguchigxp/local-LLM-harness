@@ -68,9 +68,6 @@ a different declared Provider.
   qualified optimization.
 - Qwen 3.5 2B supplies short responses, backchannel decisions, and simple tool selection at 64K.
   Agent Connection owns its lifetime; it is not a separate boot-resident LLM.
-- Qwen 3.8 general and Agent workers are explicit routes used by matching workloads.
-- `UD-Q4_K_XL` is the quality-oriented 256K worker and `Q4_0` is its faster fallback.
-  Both are loaded through llama-swap only when needed.
 - Ornith-1.5-35B-A3B uses the official Q5_K_M artifact for the quality route and the
   Aug-24 MTP-refresh gfx1151 ROCmFP4 STRIX_LEAN artifact for the explicit speed route.
   The quality route keeps MTP disabled; the refreshed speed and Agent routes use MTP n4/p0.6.
@@ -78,9 +75,8 @@ a different declared Provider.
   `ngram-mod` stays disabled, and q38rocm prompt/idle-slot caching is disabled after a repeat-request
   sequence assertion reproduced on local-node. Qwen3.6-35B remains an explicit comparison and fallback
   Runtime in the same swap group.
-- The worker and 35B comparison routes retain separate 64K launch contracts. Their admission
-  reservations are 28 GB and 30 GB respectively; the latter includes the q8_0 Value cache selected
-  after perplexity validation. Consumers select them through explicit public models or profiles.
+- The explicit Qwen3.6-35B comparison uses a 64K context and a 44 GB admission reservation. Its
+  q8_0 value cache was selected after perplexity validation.
 - Qwen3-ASR 1.7B stays resident: the measured error reduction was worth roughly 3 GB over
   the 0.6B fallback for voice-chat input.
 - VOICEVOX is the normal response voice because it remains real-time while the LLM is busy.

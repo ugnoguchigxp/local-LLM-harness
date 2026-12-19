@@ -20,10 +20,6 @@ describe("runtime release catalog", () => {
       providerConfigRevision: "llama-server-ornith15-rocmfp4-128k-mtp-n4-p06-v1",
       estimatedMemoryGB: 40,
     });
-    expect(defaultRuntimeRelease(releases, "qwen-worker-fast")).toMatchObject({
-      id: "qwen-worker-fast-current",
-      providerConfigRevision: "llama-swap-qwen-q4-0-mtp-225k-ubatch256-v1",
-    });
     expect(defaultRuntimeRelease(releases, "qwen36-35b")?.artifacts).toEqual(["qwen36-35b-speed"]);
     expect(defaultRuntimeRelease(releases, "qwen35-decision")).toMatchObject({
       id: "qwen35-decision-current",
@@ -60,10 +56,6 @@ describe("runtime release catalog", () => {
       .toMatchObject({ class: "managed-context", sourceTokenLimit: 20_000_000 });
     expect(defaultRuntimeRelease(releases, "ornith-general")?.contextCertification)
       .toBeUndefined();
-    expect(defaultRuntimeRelease(releases, "qwen-worker-agent-efficientthink")).toMatchObject({
-      id: "qwen-worker-agent-efficientthink-v1",
-      artifacts: ["qwen38-worker-efficientthink-q3", "qwen38-efficientthink-mtp"],
-    });
     expect(defaultRuntimeRelease(releases, "qwen-tts")?.digest).toMatch(/^[a-f0-9]{64}$/);
   });
 
@@ -96,10 +88,10 @@ describe("runtime release catalog", () => {
     expect(() => parseRuntimeReleaseCatalog({
       runtimeReleases: {
         bad: {
-          runtime: "qwen-worker-agent",
-          artifacts: ["qwen38-worker-quality"],
+          runtime: "ornith15-35b",
+          artifacts: ["ornith15-35b-quality"],
           providerConfigRevision: "v1",
-          estimatedMemoryGB: 28,
+          estimatedMemoryGB: 50,
           default: true,
         },
       },

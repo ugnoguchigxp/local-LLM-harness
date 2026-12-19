@@ -25,7 +25,6 @@ usermod -aG render,video "${operator}"
 
 install -d -o "${operator}" -g "${operator}" \
   /srv/ai/models /srv/ai/apps /srv/ai/cache /srv/ai/logs \
-  /srv/ai/models/qwen38-worker \
   /srv/ai/models/qwen36-35b \
   /srv/ai/models/ornith15-35b \
   /srv/ai/models/qwen-tts \

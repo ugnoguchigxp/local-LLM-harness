@@ -141,93 +141,6 @@ runtimes:
       service: llama-server.service
       healthPort: 8080
       endpoint: http://127.0.0.1:8080
-  qwen-worker-agent:
-    artifacts:
-      - qwen38-worker-quality
-      - qwen38-mtp
-    capability:
-      - llm.general
-      - llm.reasoning
-      - llm.coding
-    protocol: openai.chat-completions.v1
-    backend: llama-swap
-    node: local-node
-    policy:
-      class: preferred
-      lifecycle: managed
-      warm:
-        minInstances: 0
-        idleTtlSeconds: 60
-      swapGroup: qwen-worker-slot
-    resources:
-      estimatedMemoryGB: 28
-      maxConcurrentAllocations: 1
-      maxConcurrentRequests: 1
-      maxQueuedRequests: 16
-      queueTimeoutMs: 120000
-    deployment:
-      modelId: qwen-agent
-      listen: http://127.0.0.1:8083
-      endpoint: http://127.0.0.1:8083/upstream/qwen-agent
-      backendEndpoint: http://127.0.0.1:8083/upstream/qwen-agent
-  qwen-worker-agent-efficientthink:
-    artifacts:
-      - qwen38-worker-efficientthink-q3
-      - qwen38-efficientthink-mtp
-    capability:
-      - llm.general
-      - llm.reasoning
-      - llm.coding
-    protocol: openai.chat-completions.v1
-    backend: llama-swap
-    node: local-node
-    policy:
-      class: preferred
-      lifecycle: managed
-      warm:
-        minInstances: 0
-        idleTtlSeconds: 60
-      swapGroup: qwen-worker-slot
-    resources:
-      estimatedMemoryGB: 28
-      maxConcurrentAllocations: 1
-      maxConcurrentRequests: 1
-      maxQueuedRequests: 16
-      queueTimeoutMs: 120000
-    deployment:
-      modelId: qwen-agent-efficientthink
-      listen: http://127.0.0.1:8083
-      endpoint: http://127.0.0.1:8083/upstream/qwen-agent-efficientthink
-      backendEndpoint: http://127.0.0.1:8083/upstream/qwen-agent-efficientthink
-  qwen-worker-fast:
-    artifacts:
-      - qwen38-worker-fast
-      - qwen38-mtp
-    capability:
-      - llm.general
-      - llm.reasoning
-      - llm.coding
-    protocol: openai.chat-completions.v1
-    backend: llama-swap
-    node: local-node
-    policy:
-      class: preferred
-      lifecycle: managed
-      warm:
-        minInstances: 0
-        idleTtlSeconds: 60
-      swapGroup: qwen-worker-slot
-    resources:
-      estimatedMemoryGB: 36
-      maxConcurrentAllocations: 1
-      maxConcurrentRequests: 1
-      maxQueuedRequests: 16
-      queueTimeoutMs: 120000
-    deployment:
-      modelId: qwen-fast
-      listen: http://127.0.0.1:8083
-      endpoint: http://127.0.0.1:8083/upstream/qwen-fast
-      backendEndpoint: http://127.0.0.1:8083/upstream/qwen-fast
   ornith-contextstill:
     artifacts:
       - ornith15-35b-speed
@@ -258,35 +171,6 @@ runtimes:
       listen: http://127.0.0.1:8083
       endpoint: http://127.0.0.1:8083/upstream/ornith-contextstill
       backendEndpoint: http://127.0.0.1:8083/upstream/ornith-contextstill
-  qwen-contextstill-64k:
-    artifacts:
-      - qwen38-worker-fast
-      - qwen38-mtp
-    capability:
-      - llm.general
-      - llm.reasoning
-      - llm.coding
-    protocol: openai.chat-completions.v1
-    backend: llama-swap
-    node: local-node
-    policy:
-      class: preferred
-      lifecycle: managed
-      warm:
-        minInstances: 0
-        idleTtlSeconds: 60
-      swapGroup: qwen-worker-slot
-    resources:
-      estimatedMemoryGB: 28
-      maxConcurrentAllocations: 1
-      maxConcurrentRequests: 1
-      maxQueuedRequests: 16
-      queueTimeoutMs: 120000
-    deployment:
-      modelId: qwen-contextstill-64k
-      listen: http://127.0.0.1:8083
-      endpoint: http://127.0.0.1:8083/upstream/qwen-contextstill-64k
-      backendEndpoint: http://127.0.0.1:8083/upstream/qwen-contextstill-64k
   qwen35-decision:
     artifacts:
       - qwen35-2b-q4-k-m
@@ -1080,58 +964,6 @@ runtimes:
       principalMaxBytes: 4294967296
       entryMaxBytes: 1073741824
       stagingMaxBytes: 1073741824
-      metadataMaxBytes: 67108864
-      maxEntries: 64
-      principalMaxEntries: 16
-      idleTtlMs: 300000
-      maxAgeMs: 1800000
-  qwen38-rocmfp4-fast-conversation:
-    textInput:
-      protocol: llama-chat-input-tokens.v1
-      engineBuild: rocmfpx-120141f-larm-mtp-retention-v1
-    artifacts:
-      - qwen38-primary
-    capability:
-      - llm.general
-      - llm.reasoning
-      - llm.coding
-    protocol: openai.chat-completions.v1
-    reasoning:
-      defaultEffort: medium
-      readinessDisableThinking: true
-      budgets:
-        low: 64
-        medium: 256
-        high: 512
-        max: -1
-      allowNone: true
-    backend: llama-swap
-    node: local-node
-    policy:
-      class: preferred
-      lifecycle: managed
-      warm:
-        minInstances: 0
-        idleTtlSeconds: 60
-      swapGroup: conversation-llm-slot
-    resources:
-      estimatedMemoryGB: 48
-      maxConcurrentAllocations: 4
-      maxConcurrentRequests: 4
-      maxQueuedRequests: 16
-      queueTimeoutMs: 30000
-    deployment:
-      chatAdapter: llama-reasoning-budget-v1
-      modelId: qwen38-rocmfp4-fast-conversation
-      listen: http://127.0.0.1:8083
-      endpoint: http://127.0.0.1:8083/upstream/qwen38-rocmfp4-fast-conversation
-      backendEndpoint: http://127.0.0.1:8083/upstream/qwen38-rocmfp4-fast-conversation
-    promptRetention:
-      protocol: larm-prompt-cache.v1
-      maxBytes: 25769803776
-      principalMaxBytes: 25769803776
-      entryMaxBytes: 8589934592
-      stagingMaxBytes: 8589934592
       metadataMaxBytes: 67108864
       maxEntries: 64
       principalMaxEntries: 16

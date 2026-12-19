@@ -95,8 +95,6 @@ test("production agent profiles compile to strict protocol-aware provider contra
     "asr-qwen",
     "contextstill-backchannel-qwen35-2b",
     "contextstill-background",
-    "contextstill-background-128k",
-    "contextstill-background-64k",
     "contextstill-embedding",
     "decision-general-background",
     "decision-training-background",
@@ -107,7 +105,6 @@ test("production agent profiles compile to strict protocol-aware provider contra
     "lfm2.5",
     "lfm3-vl-2b",
     "lfm3.1.7b",
-    "nightworker-background",
     "ornith1.5Strix-game",
     "ornith1.5Strix-vision",
     "ruri-context",
@@ -190,32 +187,6 @@ test("production agent profiles compile to strict protocol-aware provider contra
         route: "tts-kittentts-nano",
         protocol: "openai.audio-speech.v1",
         readiness: "tts-speech",
-      }],
-    });
-  expect(catalog.profiles.find((profile) => profile.id === "contextstill-background-64k"))
-    .toMatchObject({
-      selectionPolicy: "explicit-only",
-      providers: [{
-        route: "llm-contextstill-64k",
-        publicModel: "qwen-contextstill-64k",
-        contextWindow: {
-          maxTokens: 65_536,
-          outputReserveTokens: 4_096,
-          safetyMarginTokens: 1_976,
-        },
-      }],
-    });
-  expect(catalog.profiles.find((profile) => profile.id === "contextstill-background-128k"))
-    .toMatchObject({
-      selectionPolicy: "explicit-only",
-      providers: [{
-        route: "llm-contextstill-128k",
-        publicModel: "qwen-contextstill-128k",
-        contextWindow: {
-          maxTokens: 131_072,
-          outputReserveTokens: 4_096,
-          safetyMarginTokens: 1_976,
-        },
       }],
     });
   for (const [profileId, route, publicModel] of [
@@ -357,11 +328,6 @@ test("production agent profiles compile to strict protocol-aware provider contra
         },
       }],
     });
-  expect(catalog.profiles.find((profile) => profile.id === "nightworker-background"))
-    .toMatchObject({
-      schedulingPriority: 2000,
-      providers: [{ publicModel: "qwen-nightworker", route: "llm-agent-worker" }],
-    });
   expect(catalog.profiles.find((profile) => profile.id === "asr-qwen"))
     .toMatchObject({
       selectionPolicy: "explicit-only",
@@ -387,35 +353,35 @@ test("production agent profiles compile to strict protocol-aware provider contra
   expect(catalog.profiles.every((profile) => /^[a-f0-9]{64}$/.test(profile.revision))).toBeTrue();
 });
 
-test("ContextStill context tiers choose the smallest complete request budget", () => {
+test("Gemma context tiers choose the smallest complete request budget", () => {
   const catalog = loadAgentConnectionCatalogForRegistry(configDir, registry);
-  const profileIds = ["contextstill-background-64k", "contextstill-background-128k"];
+  const profileIds = ["saaa-conversation-gemma4-26b-64k", "saaa-conversation-gemma4-26b-voice"];
 
   expect(matchAgentProfileContextWindow({
     catalog,
     profileIds,
     promptTokens: 1_661,
     requestedOutputTokens: 4_000,
-  })?.profile.id).toBe("contextstill-background-64k");
+  })?.profile.id).toBe("saaa-conversation-gemma4-26b-64k");
 
   expect(matchAgentProfileContextWindow({
     catalog,
     profileIds,
     promptTokens: 59_464,
     requestedOutputTokens: 4_096,
-  })?.profile.id).toBe("contextstill-background-64k");
+  })?.profile.id).toBe("saaa-conversation-gemma4-26b-64k");
 
   expect(matchAgentProfileContextWindow({
     catalog,
     profileIds,
     promptTokens: 59_465,
     requestedOutputTokens: 4_096,
-  })?.profile.id).toBe("contextstill-background-128k");
+  })?.profile.id).toBe("saaa-conversation-gemma4-26b-voice");
 
   expect(matchAgentProfileContextWindow({
     catalog,
     profileIds,
-    promptTokens: 125_001,
+    promptTokens: 256_073,
     requestedOutputTokens: 4_096,
   })).toBeUndefined();
 
@@ -572,10 +538,10 @@ test("agent profile compilation rejects unknown fields and semantic protocol dri
     agentProfiles: {
       speed: {
         ...base.agentProfiles.coding,
-        providers: [{ ...base.agentProfiles.coding.providers[0]!, route: "llm-speed" }],
+        providers: [{ ...base.agentProfiles.coding.providers[0]!, route: "llm-35b-speed" }],
       },
     },
-  }, registry).profiles[0]?.providers[0]?.route).toBe("llm-speed");
+  }, registry).profiles[0]?.providers[0]?.route).toBe("llm-35b-speed");
   expect(() => parseAgentConnectionCatalog({
     ...base,
     agentProfiles: {
@@ -837,7 +803,7 @@ test("v3 discovery carries embedding space and context budgets without changing 
     .toContainEqual(expect.objectContaining({ id: embedding.id }));
   expect(publicAgentProfileListV3Schema.parse(response).profiles)
     .toContainEqual(expect.objectContaining({
-      id: "contextstill-background-64k",
+      id: "saaa-conversation-gemma4-26b-64k",
       providers: [expect.objectContaining({
         contextWindow: {
           maxTokens: 65_536,

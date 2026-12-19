@@ -16,8 +16,6 @@ test("loads the production artifact manifest and builds pinned download URLs", (
   const artifacts = loadArtifactManifest(
     join(import.meta.dir, "../../../deploy/local-node/models.yaml"),
   );
-  const primary = artifacts.find((artifact) => artifact.id === "qwen38-primary")!;
-  const mtp = artifacts.find((artifact) => artifact.id === "qwen38-mtp")!;
   const model35b = artifacts.find((artifact) => artifact.id === "qwen36-35b-speed")!;
   const decisionDefault = artifacts.find((artifact) => artifact.id === "qwen35-2b-q4-k-m")!;
   const lfmBackchannel = artifacts.find((artifact) => artifact.id === "lfm25-1.2b-jp-q4-k-m")!;
@@ -25,11 +23,8 @@ test("loads the production artifact manifest and builds pinned download URLs", (
   const ornith35b = artifacts.find((artifact) => artifact.id === "ornith15-35b-quality")!;
   const ornith35bSpeed = artifacts.find((artifact) => artifact.id === "ornith15-35b-speed")!;
   const gemma4_26b = artifacts.find((artifact) => artifact.id === "gemma4-26b-a4b-it-qat-q4-0")!;
-  expect(isFileArtifact(primary)).toBe(true);
   if (
-    !isFileArtifact(primary)
-    || !isFileArtifact(mtp)
-    || !isFileArtifact(model35b)
+    !isFileArtifact(model35b)
     || !isFileArtifact(decisionDefault)
     || !isFileArtifact(lfmBackchannel)
     || !isFileArtifact(gemmaBackchannel)
@@ -39,10 +34,6 @@ test("loads the production artifact manifest and builds pinned download URLs", (
   ) {
     throw new Error("production GGUF artifacts must be files");
   }
-  expect(artifactDownloadUrl(primary)).toContain(
-    `/resolve/${primary.revision}/${primary.filename}`,
-  );
-  expect(artifactDownloadUrl(mtp)).toContain("/MTP/mtp-Qwen3.8-27B-Q4_0.gguf");
   expect(model35b).toEqual(expect.objectContaining({
     revision: "a483e9e6cbd595906af30beda3187c2663a1118c",
     bytes: 22_134_528_992,

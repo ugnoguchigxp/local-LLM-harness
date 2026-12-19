@@ -49,7 +49,6 @@ state_dir="$(target_path /var/lib/larm)"
 audit_dir="$(target_path /var/lib/larm/inference-audit)"
 staging_dir="$(target_path /srv/ai/models/.larm-staging)"
 rollback_dir="$(target_path /srv/ai/models/.larm-rollback)"
-worker_dir="$(target_path /srv/ai/models/qwen38-worker)"
 worker_35b_dir="$(target_path /srv/ai/models/qwen36-35b)"
 ornith_35b_dir="$(target_path /srv/ai/models/ornith15-35b)"
 tts_dir="$(target_path /srv/ai/models/qwen-tts)"
@@ -144,7 +143,6 @@ else
     larm-http-provider-monitor.timer
   )
   data_directories=(
-    "${worker_dir}"
     "${worker_35b_dir}"
     "${ornith_35b_dir}"
     "${tts_dir}"

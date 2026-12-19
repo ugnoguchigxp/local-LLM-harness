@@ -66,19 +66,6 @@ routes:
     candidates:
       - runtime: ornith15-strix-conversation
         purpose: primary
-  llm-agent-worker:
-    capabilities:
-      - llm.general
-      - llm.reasoning
-      - llm.coding
-    explicitOnly: true
-    candidates:
-      - runtime: qwen-worker-fast
-        purpose: primary
-      - runtime: qwen-worker-agent
-        purpose: fallback
-      - runtime: qwen-worker-agent-efficientthink
-        purpose: fallback
   llm-contextstill-ornith:
     capabilities:
       - llm.general
@@ -88,32 +75,6 @@ routes:
     explicitOnly: true
     candidates:
       - runtime: ornith15-strix-conversation
-        purpose: primary
-  llm-contextstill-64k:
-    capabilities:
-      - llm.general
-      - llm.reasoning
-      - llm.coding
-    explicitOnly: true
-    candidates:
-      - runtime: qwen-contextstill-64k
-        purpose: primary
-  llm-contextstill-128k:
-    capabilities:
-      - llm.general
-      - llm.reasoning
-      - llm.coding
-    explicitOnly: true
-    candidates:
-      - runtime: qwen-worker-fast
-        purpose: primary
-  llm-speed:
-    capabilities:
-      - llm.general
-      - llm.coding
-    explicitOnly: true
-    candidates:
-      - runtime: qwen-worker-fast
         purpose: primary
   llm-decision-default:
     capabilities:
@@ -171,8 +132,6 @@ routes:
         purpose: fallback
       - runtime: qwen36-35b
         purpose: fallback
-      - runtime: qwen-worker-fast
-        purpose: fallback
   llm-35b-speed:
     capabilities:
       - llm.general
@@ -184,8 +143,6 @@ routes:
         purpose: primary
       - runtime: ornith15-35b
         purpose: fallback
-      - runtime: qwen-worker-fast
-        purpose: fallback
   llm-agent-35b:
     capabilities:
       - llm.general
@@ -195,8 +152,6 @@ routes:
     candidates:
       - runtime: ornith15-35b-agent
         purpose: primary
-      - runtime: qwen-worker-fast
-        purpose: fallback
   llm-qwen36-35b:
     capabilities:
       - llm.general
@@ -206,8 +161,6 @@ routes:
     candidates:
       - runtime: qwen36-35b
         purpose: primary
-      - runtime: qwen-worker-fast
-        purpose: fallback
   stt-default:
     capabilities:
       - speech.stt
@@ -347,15 +300,6 @@ routes:
     explicitOnly: true
     candidates:
       - runtime: ornith15-strix-conversation
-        purpose: primary
-  llm-qwen38-rocmfp4-fast:
-    capabilities:
-      - llm.general
-      - llm.reasoning
-      - llm.coding
-    explicitOnly: true
-    candidates:
-      - runtime: qwen38-rocmfp4-fast-conversation
         purpose: primary
   system-one-router:
     capabilities:

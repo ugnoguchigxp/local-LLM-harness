@@ -76,42 +76,6 @@ runtimeReleases:
     estimatedMemoryGB: 40
     healthPath: /health
     default: true
-  qwen-worker-agent-current:
-    runtime: qwen-worker-agent
-    artifacts:
-      - qwen38-worker-quality
-      - qwen38-mtp
-    providerConfigRevision: llama-swap-qwen-agent-64k-v1
-    estimatedMemoryGB: 28
-    healthPath: /health
-    default: true
-  qwen-worker-agent-efficientthink-v1:
-    runtime: qwen-worker-agent-efficientthink
-    artifacts:
-      - qwen38-worker-efficientthink-q3
-      - qwen38-efficientthink-mtp
-    providerConfigRevision: llama-swap-efficientthink-q3-agent-64k-v1
-    estimatedMemoryGB: 28
-    healthPath: /health
-    default: true
-  qwen-worker-fast-current:
-    runtime: qwen-worker-fast
-    artifacts:
-      - qwen38-worker-fast
-      - qwen38-mtp
-    providerConfigRevision: llama-swap-qwen-q4-0-mtp-225k-ubatch256-v1
-    estimatedMemoryGB: 36
-    healthPath: /health
-    default: true
-  qwen-contextstill-64k-current:
-    runtime: qwen-contextstill-64k
-    artifacts:
-      - qwen38-worker-fast
-      - qwen38-mtp
-    providerConfigRevision: llama-swap-qwen-q4-0-mtp-contextstill-64k-v1
-    estimatedMemoryGB: 28
-    healthPath: /health
-    default: true
   qwen35-decision-current:
     runtime: qwen35-decision
     artifacts:
@@ -321,22 +285,6 @@ runtimeReleases:
       - lfm3-1.7b-qad-q4-0
     providerConfigRevision: llama-lfm3-qad-q4-0-32k-p4-reasoning-effort-v1-scoped-cache-v2
     estimatedMemoryGB: 12
-    healthPath: /health
-    default: true
-  qwen38-rocmfp4-fast-conversation-mtp-retained-p4-v1:
-    runtime: qwen38-rocmfp4-fast-conversation
-    artifacts:
-      - qwen38-primary
-    providerConfigRevision: rocmfpx-120141f-fast-32k-p4-mtp3-scoped-cache-v1
-    estimatedMemoryGB: 40
-    healthPath: /health
-    default: false
-  qwen38-rocmfp4-fast-conversation-mtp-retained-200k-p4-v1:
-    runtime: qwen38-rocmfp4-fast-conversation
-    artifacts:
-      - qwen38-primary
-    providerConfigRevision: rocmfpx-120141f-fast-200k-p4-mtp3-scoped-cache-24g-v1
-    estimatedMemoryGB: 40
     healthPath: /health
     default: true
   ornith15-strix-conversation-200k-p4-retention-v6:

@@ -22,17 +22,10 @@ test("loads the Linux production registry", () => {
   const expressiveTts = registry.runtimes.find((runtime) => runtime.id === "qwen-tts");
   const defaultRoute = registry.routes.find((route) => route.id === "llm-default");
   const saaaRoute = registry.routes.find((route) => route.id === "llm-saaa-qwen38");
-  const speedRoute = registry.routes.find((route) => route.id === "llm-speed");
   const model35b = registry.runtimes.find((runtime) => runtime.id === "qwen36-35b");
   const ornith35b = registry.runtimes.find((runtime) => runtime.id === "ornith15-35b");
   const ornith35bSpeed = registry.runtimes.find(
     (runtime) => runtime.id === "ornith15-35b-speed",
-  );
-  const agentWorker = registry.runtimes.find((runtime) => runtime.id === "qwen-worker-agent");
-  const fastWorker = registry.runtimes.find((runtime) => runtime.id === "qwen-worker-fast");
-  const contextStill64 = registry.runtimes.find((runtime) => runtime.id === "qwen-contextstill-64k");
-  const efficientAgent = registry.runtimes.find(
-    (runtime) => runtime.id === "qwen-worker-agent-efficientthink",
   );
   const decisionDefault = registry.runtimes.find((runtime) => runtime.id === "qwen35-decision");
   const lfmBackchannel = registry.runtimes.find((runtime) => runtime.id === "lfm25-backchannel-jp");
@@ -40,9 +33,6 @@ test("loads the Linux production registry", () => {
   const agent35b = registry.runtimes.find((runtime) => runtime.id === "ornith15-35b-agent");
   const route35b = registry.routes.find((route) => route.id === "llm-35b");
   const route35bSpeed = registry.routes.find((route) => route.id === "llm-35b-speed");
-  const agentWorkerRoute = registry.routes.find((route) => route.id === "llm-agent-worker");
-  const contextStill64Route = registry.routes.find((route) => route.id === "llm-contextstill-64k");
-  const contextStill128Route = registry.routes.find((route) => route.id === "llm-contextstill-128k");
   const decisionDefaultRoute = registry.routes.find((route) => route.id === "llm-decision-default");
   const backchannelDefaultRoute = registry.routes.find((route) =>
     route.id === "llm-backchannel-default"
@@ -90,17 +80,6 @@ test("loads the Linux production registry", () => {
     warm: { minInstances: 0, idleTtlSeconds: 60 },
     swapGroup: "qwen-worker-slot",
   });
-  expect(agentWorker?.resources.estimatedMemoryGB).toBe(28);
-  expect(fastWorker).toMatchObject({
-    capability: ["llm.general", "llm.reasoning", "llm.coding"],
-    resources: { estimatedMemoryGB: 36 },
-    deployment: { modelId: "qwen-fast" },
-  });
-  expect(contextStill64).toMatchObject({
-    artifacts: ["qwen38-worker-fast", "qwen38-mtp"],
-    resources: { estimatedMemoryGB: 28 },
-    deployment: { modelId: "qwen-contextstill-64k" },
-  });
   expect(decisionDefault).toMatchObject({
     backend: "llama-swap",
     capability: ["llm.decision.default", "llm.backchannel.classifier"],
@@ -131,14 +110,6 @@ test("loads the Linux production registry", () => {
     resources: { estimatedMemoryGB: 3 },
     deployment: { modelId: "gemma3-backchannel" },
   });
-  expect(efficientAgent).toMatchObject({
-    resources: { estimatedMemoryGB: 28 },
-    deployment: { modelId: "qwen-agent-efficientthink" },
-  });
-  expect(efficientAgent?.artifacts).toEqual([
-    "qwen38-worker-efficientthink-q3",
-    "qwen38-efficientthink-mtp",
-  ]);
   expect(agent35b?.resources.estimatedMemoryGB).toBe(32);
   expect(registry.profiles.some((profile) => profile.id === "voice-expressive")).toBe(true);
   expect(defaultRoute?.candidates[0]).toEqual({
@@ -147,10 +118,6 @@ test("loads the Linux production registry", () => {
   });
   expect(defaultRoute?.candidates).toHaveLength(1);
   expect(defaultRoute?.explicitOnly).toBe(false);
-  expect(speedRoute?.explicitOnly).toBe(true);
-  expect(speedRoute?.candidates).toEqual([
-    { runtime: "qwen-worker-fast", purpose: "primary" },
-  ]);
   expect(saaaRoute?.candidates).toEqual([
     { runtime: "ornith-general", purpose: "primary" },
   ]);
@@ -165,28 +132,7 @@ test("loads the Linux production registry", () => {
     runtime: "ornith15-35b-speed",
     purpose: "primary",
   });
-  expect(agentWorkerRoute?.candidates[0]).toEqual({
-    runtime: "qwen-worker-fast",
-    purpose: "primary",
-  });
-  expect(agentWorkerRoute?.candidates[1]).toEqual({
-    runtime: "qwen-worker-agent",
-    purpose: "fallback",
-  });
-  expect(agentWorkerRoute?.candidates[2]).toEqual({
-    runtime: "qwen-worker-agent-efficientthink",
-    purpose: "fallback",
-  });
-  expect(contextStill64Route).toMatchObject({
-    explicitOnly: true,
-    candidates: [{ runtime: "qwen-contextstill-64k", purpose: "primary" }],
-  });
-  expect(contextStill128Route).toMatchObject({
-    explicitOnly: true,
-    candidates: [{ runtime: "qwen-worker-fast", purpose: "primary" }],
-  });
-  expect(contextStill64?.policy.swapGroup).toBe(fastWorker?.policy.swapGroup);
-  for (const route of [defaultRoute, saaaRoute, agentWorkerRoute, speedRoute]) {
+  for (const route of [defaultRoute, saaaRoute]) {
     expect(route?.candidates.some((candidate) => candidate.runtime === "qwen-general")).toBe(false);
   }
   expect(decisionDefaultRoute).toMatchObject({
@@ -329,10 +275,6 @@ test("production swap group matches llama-swap model membership", () => {
   expect(group!.members).not.toContain("gemma3-backchannel");
   const ornithCommand = configured.models["ornith15-35b"]?.cmd ?? "";
   const ornithSpeedCommand = configured.models["ornith15-35b-speed"]?.cmd ?? "";
-  const agentWorkerCommand = configured.models["qwen-agent"]?.cmd ?? "";
-  const fastWorkerCommand = configured.models["qwen-fast"]?.cmd ?? "";
-  const contextStill64Command = configured.models["qwen-contextstill-64k"]?.cmd ?? "";
-  const efficientAgentCommand = configured.models["qwen-agent-efficientthink"]?.cmd ?? "";
   const decisionDefaultCommand = configured.models["qwen35-decision"]?.cmd ?? "";
   const lfmBackchannelCommand = configured.models["lfm25-backchannel-jp"]?.cmd ?? "";
   const gemmaBackchannelCommand = configured.models["gemma3-backchannel"]?.cmd ?? "";
@@ -363,20 +305,6 @@ test("production swap group matches llama-swap model membership", () => {
   expect(agent35bCommand).toContain("--spec-type draft-mtp");
   expect(agent35bCommand).toContain("--spec-draft-n-max 4");
   expect(agent35bCommand).toContain("--spec-draft-p-min 0.6");
-  expect(agentWorkerCommand).toContain("--ctx-size 65536");
-  expect(configured.models["qwen-agent"]?.aliases).toContain("qwen-agent-worker");
-  expect(fastWorkerCommand).toContain("Qwen3.8-27B-Q4_0.gguf");
-  expect(fastWorkerCommand).toContain("/srv/ai/models/qwen38-worker/MTP/mtp-Qwen3.8-27B-Q4_0.gguf");
-  expect(fastWorkerCommand).toContain("--spec-type draft-mtp");
-  expect(fastWorkerCommand).toContain("--ctx-size 230400");
-  expect(fastWorkerCommand).toContain("--batch-size 2048");
-  expect(fastWorkerCommand).toContain("--ubatch-size 256");
-  expect(contextStill64Command).toContain("Qwen3.8-27B-Q4_0.gguf");
-  expect(contextStill64Command).toContain("/srv/ai/models/qwen38-worker/MTP/mtp-Qwen3.8-27B-Q4_0.gguf");
-  expect(contextStill64Command).toContain("--spec-type draft-mtp");
-  expect(contextStill64Command).toContain("--ctx-size 65536");
-  expect(contextStill64Command).toContain("--batch-size 2048");
-  expect(contextStill64Command).toContain("--ubatch-size 256");
   expect(gemma4_26bCommand).toContain("gemma-4-26B_q4_0-it.gguf");
   expect(gemma4_26bCommand).toContain("--ctx-size 524288");
   expect(gemma4_26bCommand).toContain("--parallel 4");
@@ -385,13 +313,6 @@ test("production swap group matches llama-swap model membership", () => {
   expect(gemma4_26bCommand).toContain("--cont-batching");
   expect(gemma4_26bCommand).toContain("--kv-unified");
   expect(gemma4_26bCommand).not.toContain("draft-mtp");
-  expect(efficientAgentCommand).toContain("--ctx-size 65536");
-  expect(efficientAgentCommand).toContain(
-    "Qwen3.8-27B-EfficientThink-SimPO-Q3-LynnStyle.gguf",
-  );
-  expect(efficientAgentCommand).toContain(
-    "/srv/ai/models/qwen38-efficientthink/MTP/mtp-Qwen3.8-27B-Q4_0.gguf",
-  );
   expect(decisionDefaultCommand).toContain("Qwen3.5-2B-Q4_K_M.gguf");
   expect(decisionDefaultCommand).toContain("--ctx-size 65536");
   expect(configured.models["qwen35-decision"]?.ttl).toBe(0);
@@ -825,21 +746,34 @@ test("d1 game decisions require the explicit Ornith game profile and leave ordin
 });
 
 
-test("Qwen FAST remains prepared with 200k four-slot MTP and branch cache but is not kept warm", () => {
+test("the production catalog and llama-swap no longer expose Qwen 3.8", () => {
   const registry = loadRegistry(repoConfig);
-  const runtime = registry.runtimes.find(runtime => runtime.id === "qwen38-rocmfp4-fast-conversation")!;
-  expect(runtime).toMatchObject({ artifacts: ["qwen38-primary"], reasoning: { allowNone: true },
-    policy: { warm: { minInstances: 0 }, swapGroup: "conversation-llm-slot" },
-    resources: { estimatedMemoryGB: 48, maxConcurrentRequests: 4, maxConcurrentAllocations: 4 },
-    promptRetention: { maxBytes: 24 * 1024 ** 3, entryMaxBytes: 8 * 1024 ** 3, stagingMaxBytes: 8 * 1024 ** 3 } });
-  const configured = parseYaml(readFileSync(join(repoConfig, "llama-swap.yaml"), "utf8"));
-  const command = configured.models["qwen38-rocmfp4-fast-conversation"].cmd;
-  for (const option of ["Qwen3.8-27B-ROCmFP4-FAST.gguf", "--ctx-size 800000", "--parallel 4", "--ctx-checkpoints 8", "--spec-type draft-mtp", "--no-spec-mtp-strict-qwen"])
-    expect(command).toContain(option);
-  expect(registry.routes.find(route => route.id === "llm-qwen38-rocmfp4-fast"))
-    .toMatchObject({ explicitOnly: true, candidates: [{ runtime: runtime.id, purpose: "primary" }] });
-});
+  const retiredRuntimes = [
+    "qwen-worker-agent",
+    "qwen-worker-agent-efficientthink",
+    "qwen-worker-fast",
+    "qwen-contextstill-64k",
+    "qwen38-rocmfp4-fast-conversation",
+  ];
+  const retiredRoutes = [
+    "llm-agent-worker",
+    "llm-contextstill-64k",
+    "llm-contextstill-128k",
+    "llm-speed",
+    "llm-qwen38-rocmfp4-fast",
+  ];
+  expect(registry.runtimes.filter((runtime) => retiredRuntimes.includes(runtime.id))).toEqual([]);
+  expect(registry.routes.filter((route) => retiredRoutes.includes(route.id))).toEqual([]);
 
+  const configured = parseYaml(readFileSync(join(repoConfig, "llama-swap.yaml"), "utf8")) as {
+    models: Record<string, { cmd?: string; aliases?: string[] }>;
+  };
+  const retiredModels = Object.values(configured.models).filter(
+    (model) => model.cmd?.includes("/srv/ai/models/qwen38-")
+      || model.aliases?.some((alias) => alias.startsWith("qwen3.8-")),
+  );
+  expect(retiredModels).toEqual([]);
+});
 
 test("Japanese TTS selects Miyabi and keeps VOICEVOX and Audio8 available", () => {
   const registry = loadRegistry(repoConfig);

@@ -86,40 +86,12 @@ for await (const event of larm.streamChatCompletion({
 ```
 
 ContextStillの標準接続は公開selector `contextStill` を指定し、claim応答の接続情報を使います。
-`contextstill-background` は Ornith 1.5 ROCmFP4の `llm`、Layaの `system-one`、E5の `embedding` を提供します。
-LLMは1プロセスに64K相当のKV枠を4セッション分確保し、LARMも4並列を許可します。
-各要求は入力＋生成で32,768 token以内です。送信前に実tokenizerで全入力を数え、
-4,096 tokenの出力を予約する場合は入力を28,672 token以内にしてください。
+`contextstill-background` の `llm` はOrnith 1.5 STRIX_LEANに解決し、`system-one` はLaya、`embedding` はRuriを使います。
+LLMを呼ぶ前にProfileの公開ドキュメントから `contextWindow` を読み、実modelのtokenizerでsystem prompt、tool schema、
+履歴、検索結果、入力本文の合計を計測して出力に必要な枠を確保します。
 
-以下の固定モデル指定とQwen tier選択は旧consumerの互換経路についての説明です。
-
-ContextStillの背景jobは固定LARM URL、Bearer、`qwen-agent-worker` modelで通常のChat Completionsを使います。
-旧static portやclaim済みURLを永続化しません。Provider取得・loading・busyはjob failure attemptへ加算せず、
-LARMのrelease/config/boot identityが変わった後のcanary成功時だけinfra起因paused jobを一件から再開します。
-NightWorkerは`qwen-nightworker`を使います。daemon側のProfile優先度はSAAA 3000、NightWorker 2000、
-ContextStill 1000で、実行中jobの完了後に高い値から次のProviderまたは実行枠へ進みます。
-
-新規ContextStill統合では、最終的に送るsystem prompt、tool schema、履歴、検索結果、現在入力を実modelの
-tokenizerで数え、`promptTokens + max_tokens + safetyMarginTokens`で最小tierを選びます。`max_tokens`の
-既定上限は4,096、safety marginは1,976 tokenです。59,464 input token以下は
-`qwen-contextstill-64k`、59,465〜125,000 input tokenは`qwen-contextstill-128k`を指定します。
-両tierは同じQwen3.8-27B Q4_0 main weightとMTPを使い、windowだけが異なります。
-125,000 input tokenを超える要求は、履歴を暗黙に削らずfail closedにします。現行hostには受入済み256K
-Providerがないため、`qwen-contextstill-256k`は公開しません。既存`qwen-agent-worker`は互換modelとして
-維持されますが、Context Windowによる選択contractを表さないため新規consumerでは使用しません。
-
-```ts
-function contextStillModel(promptTokens: number, maxOutputTokens: number): string {
-  if (!Number.isInteger(promptTokens) || promptTokens < 0) throw new Error("invalid prompt token count");
-  if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > 4096) {
-    throw new Error("unsupported ContextStill output budget");
-  }
-  const required = promptTokens + maxOutputTokens + 1976;
-  if (required <= 65536) return "qwen-contextstill-64k";
-  if (required <= 131072) return "qwen-contextstill-128k";
-  throw new Error(`ContextStill request needs ${required} tokens; largest accepted window is 131072`);
-}
-```
+Qwen 3.8のNightWorkerとContextStill 64K・128Kの専用Profileは提供を終了しました。
+固定モデル名を保存していたconsumerは、使用するProfileとProviderの接続情報を再取得してください。
 
 ## SAAA Provider選択
 
