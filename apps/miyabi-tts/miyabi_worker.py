@@ -13,20 +13,24 @@ from pathlib import Path
 
 import av
 import numpy as np
+from miyabi_readings import learned_text, short_seed
 
 MODEL = "miyabi-tts"
 RATE = 24000
 NATIVE_RATE = 48000
 BINARY_SHA256 = "9aebee58867b99903c3833f32b86690be3ce1d75ef0259a36b6bd2e1f37a6fb8"
-GGUF_NAME = "LARM-Miyabi-Daytrial-reading19b"
+GGUF_NAME = "LARM-Miyabi-Daytrial-names19ml"
 NATURAL_SHA256 = "5de97a7ede8ddc205042bf9270f912f54a2c7652617c1b99c62e91c1a5ea0e9b"
 LEXFIT_SHA256 = "ed24733a70621a5252d3735cbf6a06460d636d3e2d162f6723c29e0f1fd6d09f"
 DIALOGUE_SHA256 = "5d12969ec68030a4a7f68ce144f682b70fe82877610ccb508ffebeca339ed776"
 INITIALISMS_SHA256 = "29cba66502fe1b01ea2a7cef464df486b3e827662befc1d1e250047d78c59c80"
 READING19_SHA256 = "0a2d0a050a7f8d781e53b636c205cf9ffbdafbed145b4e159d710730b7e804eb"
 READING19B_SHA256 = "b9e82fc9764125b05ac034a326ecb52c62e117d724aee700b91bd7a02d6fbeb9"
-MODEL_SHA256 = READING19B_SHA256
-MOSEZU_MODELS = {READING19_SHA256, READING19B_SHA256}
+NAMES19ML_SHA256 = "84bccb95bdf0a5eb193d39ba6c7ade7576a1c2fb07483375e360db9afb3eec98"
+NAME_MAP_SHA256 = "6dc91472aee5caf6cb652bbd0c45c152428e5ee76a58d1390c1457a2a8b4f4f8"
+MODEL_SHA256 = NAMES19ML_SHA256
+DATOYU_MODELS = {READING19B_SHA256, NAMES19ML_SHA256}
+MOSEZU_MODELS = {READING19_SHA256, *DATOYU_MODELS}
 INITIALISM_MODELS = {INITIALISMS_SHA256, *MOSEZU_MODELS}
 DIALOGUE_MODELS = {DIALOGUE_SHA256, *INITIALISM_MODELS}
 GUIDED_MODELS = {LEXFIT_SHA256, *DIALOGUE_MODELS}
@@ -128,6 +132,15 @@ def checked(path: Path, expected: str) -> str:
         if hashlib.file_digest(handle, "sha256").hexdigest() != expected:
             raise WorkerError(f"Unexpected asset checksum for {path.name}")
     return str(path)
+
+
+def load_readings(root: Path):
+    if MODEL_SHA256 != NAMES19ML_SHA256:
+        return None
+    data = (root / "models/miyabi-readings.json").read_bytes()
+    if hashlib.sha256(data).hexdigest() != NAME_MAP_SHA256:
+        raise WorkerError("Unexpected Miyabi pronunciation map checksum")
+    return json.loads(data)
 
 
 def command(root: Path) -> list[str]:
@@ -253,6 +266,7 @@ class Worker:
         self.process = None
         self.ready = False
         self.active = None
+        self.readings = None
 
     def healthy(self):
         return self.ready and self.process is not None and self.process.returncode is None
@@ -260,6 +274,7 @@ class Worker:
     async def start(self):
         await self.stop()
         root = Path(os.environ.get("MIYABI_ROOT", "/srv/ai/experiments/miyabi"))
+        self.readings = load_readings(root)
         args = await asyncio.to_thread(command, root)
         self.process = await asyncio.create_subprocess_exec(
             *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=2 * 1024**2,
@@ -332,10 +347,15 @@ class Worker:
                     steps = 4
             # The reading19b row and seed were evaluated together. Keep them
             # local to the locative phrase so a following という stays unchanged.
-            if MODEL_SHA256 == READING19B_SHA256 and not guided:
+            if MODEL_SHA256 in DATOYU_MODELS and not guided:
                 spoken, locative = re.subn("にお住まいだという情報", "にお住まいダトユー情報", spoken)
                 if locative:
                     steps, seed = 4, 43
+        if self.readings is not None:
+            spoken = learned_text(spoken, self.readings)
+            selected = short_seed(text, voice)
+            if selected is not None and not guided:
+                steps, seed = 4, selected
         smoother = None
         if dialogue and rate == RATE:
             smoother = LowPitchSmoother() if voice == "dandy" else PeriodicSmoother()

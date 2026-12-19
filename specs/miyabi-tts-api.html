@@ -106,6 +106,8 @@
         href="#dandy-datoyu"
         >「にお住まいだという情報」</a
       >は4ステップで合成する。
+      <a href="#names19ml">一部の短い固有名詞や専門用語</a
+      >も、声と句の組み合わせに応じて4ステップで合成する。
     </p>
   </section>
   <section id="rest">
@@ -155,7 +157,7 @@
     <p>
       外部資産は
       <code>/srv/ai/experiments/miyabi</code> のVulkanワーカー、Q8_0モデル、
-      3声の参照音声。起動時にファイルのハッシュとロード結果を確認する。
+      読み対応表、3声の参照音声。起動時にファイルのハッシュとロード結果を確認する。
       <code>avatars/references/</code> に<a href="#voices">現在の対応表</a
       >の各ファイルを配置する。 既存のファイル名は固定し、<code
         >reference</code
@@ -167,6 +169,22 @@
       とPython環境を準備する。起動管理はLARMが担当する。 内部の
       <code>127.0.0.1:8107/health</code>
       は合成を行わない。VOICEVOXのユニットと資産は維持する。
+    </p>
+  </section>
+  <section id="names19ml">
+    <h2>2026年12月19日の固有名詞、118元素、機械学習用語の読み</h2>
+    <p>
+      本番のみやびは<code>names19ml</code>と<code>models/miyabi-readings.json</code>を使う。
+      RESTもWebSocketも元の文字列を送る。ワーカーは句が確定してから読みを選ぶ。
+      「Hydrogen」はハイドロゲン、「元素記号のH」はゲンソキゴウノスイソと読む。
+      単独のHe、In、Noや化学式の一部は元素記号として展開しない。
+      英名と専門用語は一般の文中でも技術分野での読みを優先する。
+    </p>
+    <p>
+      Anthropicとanthoropicにはアンソロピックを指定する。Mixture of Experts、Mixture of Expert、
+      Mixture of Expartには共通でミクスチャーオブエクスパートを指定する。
+      <a href="./miyabi-tts-names-2026-12-19.html#production">学習結果と本番検証</a>に
+      声ごとの設定、読みの揺れ、復旧方法を記載した。
     </p>
   </section>
   <section id="dandy-datoyu">

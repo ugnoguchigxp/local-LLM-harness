@@ -1,0 +1,235 @@
+<article lang="ja">
+  <h1>みやびの固有名詞、118元素、機械学習用語の読みの追加学習</h1>
+  <p>
+    2026年12月19日。英語の元素名をモデル名として読む場面を想定し、
+    <a href="./miyabi-tts-api.html#dandy-datoyu">reading19b</a>を基に試聴用の
+    <code>names19</code
+    >を作成した。学習に使わなかった「モデルはHydrogenです。」などの文で、
+    目的のカナが連続して認識された音声は2声合計で20件から178件に増えた。各236件。 その後、Mixture of
+    Expertsの読みを加えた<code>names19p</code>、
+    機械学習用語を加えた<code>names19ml</code>の順に学習を進めた。
+    同日16時33分、<a href="#production">本番のみやびをnames19mlに更新した</a>。
+    公開API、既定の声、LARM本体と実効カタログは維持した。
+  </p>
+  <section id="readings">
+    <h2>英名と元素記号の使い分け</h2>
+    <p>
+      英名はコードネームを想定したカタカナの読み候補とした。たとえば
+      <code>hydrogen</code> はハイドロゲン、<code
+        >iron</code
+      >
+      はアイアン、
+      <code>gold</code> はゴールド。元素記号を明示的に選んだ場合の
+      <code>H</code
+      >、<code>Fe</code>、<code>Au</code>はスイソ、テツ、キン。
+      118元素のうち両方の読みが同じものは81、異なるものは37ある。
+      原子番号と記号、和名、英名は日本化学会の原子量表と照合した。
+      英名のカナは合成用に選定した。製品としての正式な読みは未確認。
+    </p>
+    <p>
+      英名はASCIIの単語単位で大文字と小文字を区別せずに照合する。
+      <code>aluminum</code
+      >、<code>cesium</code>、<code>sulphur</code>も対応する英名の読みを使う。
+      <code>lead</code
+      >などは一般の文中でも元素名の読みを優先するため、文意に合わない場合がある。
+      本番では「元素記号のFe」「元素記号はH」のように明示した記号を、大文字と小文字を区別して別の表から引く。普通の文のHe、In、Noや、
+      H2O、Qwen3、Solana、my_hydrogenの一部分は置換しない。
+    </p>
+    <p>
+      <code>benchmarks/tts/miyabi/corpus/ja-elements-preview.jsonl</code>の236件は
+      記号と英名を原子番号順に対にした。<code>ja-names-preview.jsonl</code>には
+      基本16表記と、QwenとFableの別の読み2件、文中の例16件を収録した。
+      Anthropicと入力例のanthoropicはどちらもアンソロピックを指定する。
+      Qwenは既存の合成用コーパスに合わせてクウェンを選び、
+      音声認識用の辞書にあるクェンも試聴用に残した。Fableはフェイブルを選び、フェーブルも比較した。
+    </p>
+  </section>
+  <section id="training">
+    <h2>既存の語彙を維持した学習</h2>
+    <p>
+      小文字の英名118語のうち、親モデルで1トークンになるのは14語。
+      104語は複数に分かれる。共通のつづりを含む他の語への影響を避けるため、
+      同じカナをまとめた169通りの読みについて、カナの分割位置ごとに専用の語彙を追加した。
+      チェックポイントと一緒に書き出した<code>readings.json</code>が英名と記号を内部の文字列に対応付ける。
+      内部の文字列はそのモデル専用である。元の英字だけを直接GGUFに入力すると従来のトークンを使う。
+    </p>
+    <p>
+      <code>train_names.py</code
+      >は各位置の初期値に元のつづりの埋め込みを20%、カナを80%使う。
+      「〜の話です」「これは〜です」「〜にします」「名前は〜です」の4文型にladyとdandyを組み合わせた
+      1,352例を使い、1語あたり40回更新した。親モデルにカナで指定したときのMeanFlowの初段出力、
+      予測した長さとカナの埋め込みを教師とした。IrodoriとQwen3の比較音声は学習に使っていない。
+      Qwen3でほぼ無音になったフェイブルは再生成して試聴用に差し替えた。
+    </p>
+    <p>
+      Q8_0の先頭102,402行、ほかの1,035テンソル、既存の語彙とスコアは親モデルと一致した。
+      追加は395行。従来の挨拶や英字略語など、変換対象を含まない10文を2声で合成し、
+      全20件で親モデルとPCMの一致を確認した。
+    </p>
+  </section>
+  <section id="terms">
+    <h2>複合語と機械学習用語</h2>
+    <p>
+      <code>ja-phrases-preview.jsonl</code>はMixture of Experts、Mixture of Expert、
+      入力例のMixture of Expartを同じ「ミクスチャーオブエクスパート」に対応付ける。
+      空白、タブ、ハイフンを語の区切りにできる。複合語を先に照合し、of単独には読みを付けない。
+      略語の<code>MoE</code>はエムオーイーとした。
+    </p>
+    <p>
+      <code>ja-ml-preview.jsonl</code>はモデル構造40件、注意機構とトークン34件、
+      学習と最適化45件、強化学習22件、拡散モデル32件、推論25件、日本語の用語33件の計231件。
+      LoRAとLORAは大文字小文字を区別しない。日本語は長い語を優先し、
+      深層強化学習の内部で強化学習だけを置換することを避ける。
+      一般語とつづりが同じ場合も技術用語の読みを使う。必要に応じてカナで指定できる。
+    </p>
+    <ul>
+      <li>Denseはデンス、Transformerはトランスフォーマー、Self-Attentionはセルフアテンション。</li>
+      <li>
+        強化学習はキョウカガクシュウ、Reinforcementはリインフォースメント、 Reinforcement
+        Learningはリインフォースメントラーニング。
+      </li>
+      <li>LoRAはローラ、QLoRAはキューローラ、Diffusionはディフュージョン。</li>
+    </ul>
+    <p>
+      <code>train_names.py</code
+      >の初回実行に続き、<code>--extend phrases</code>で1通りの読みを
+      6行追加し、<code>--extend terms</code>で同じ読みをまとめた225通りを657行追加する。
+      前段の対応表と埋め込みを保持する。最終版は計395通り、元の語彙から1,058行増えた。
+      技術用語では「モデルです」が1トークンになるなどの境界の違いがあったため、
+      「〜の話です」「次は〜」「〜を選びます」「次に〜を使います」の4文型で
+      カナとの対応を検証し、2声で1,800例を使った。
+    </p>
+    <p>
+      最終版で以前の固有名詞16表記、Mixture of Experts関連の8例、対照10文を2声で再合成した。
+      計68件のPCMがそれぞれ対応する前段の試験結果と一致した。
+      「LoRAです。」と「LORAです。」も各声で同じPCMになった。 「Mixture of
+      Expart。」はladyの通常設定で指定したカナと一致した。
+      後に「です。」が続くと「エックスパート」や「エキスパート」と認識されることがある。
+      4ステップの試聴ではladyはシード7、dandyはシード82で
+      「ミクスチャーオブエクスパートデス」と認識された。
+    </p>
+    <p>
+      技術用語231件を単独で読み上げ、通常設定のreading19bとnames19mlを比較した。 Kana
+      Whisperの短い入力長で句読点と空白を除いた全文が一致した件数は、
+      ladyが29件から117件、dandyが34件から115件で、計462件中63件から232件に増えた。
+      英字の198件は2声合計で56件から225件、日本語の33件は合計7件のままだった。
+      「キョウカガクシュウ」と「キョーカガクシュー」のような表記の違いも不一致とした。
+      先に一致したものが不一致になったのはladyが7件、dandyが10件。 FFN、RLHF、Vision
+      Transformerは両方の声で不一致に変わった。
+      単語の完全一致と、英名を文中で検出した件数とは集計条件が異なる。
+    </p>
+    <p>
+      通常設定の「Reinforcementを読みます。」「Diffusionで画像を生成します。」 「このモデルはMixture
+      of Expertsを使います。」は、両声で指定したカナを確認できた。 「Reinforcement
+      Learningの話です。」のdandyでは読みが崩れた。
+      比較用の集計には、試聴時の設定変更やカナ指定への切り替えを含めていない。
+    </p>
+  </section>
+  <section id="evaluation">
+    <h2>学習に使わなかった文での評価</h2>
+    <p>
+      先頭だけを大文字にした各英名を「モデルは〜です。」に入れ、通常設定で合成した。 24
+      kHz、1.4倍速、シード42、dandyは2ステップ、ladyは3ステップ。 Kana
+      Whisperの転写から句読点と空白を除き、指定した英名のカナを連続して含むか、
+      「モデルワ〜デス」の全文と一致するかを数えた。長音の表記差も不一致に含めた。
+    </p>
+    <table>
+      <caption>
+        各条件118件の一致数。試聴用に選び直す前の結果
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">声</th>
+          <th scope="col">英名の一致（前／後）</th>
+          <th scope="col">全文一致（前／後）</th>
+          <th scope="col">英名が一致から不一致に変わった語</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">dandy</th>
+          <td>8／86</td>
+          <td>8／85</td>
+          <td>tin</td>
+        </tr>
+        <tr>
+          <th scope="row">lady</th>
+          <td>12／92</td>
+          <td>12／89</td>
+          <td>zinc、flerovium</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      別の試験で「GoogleとHydrogenを読みます。」のように社名と英名を同じ文に入れた。
+      学習後の通常設定で「グーグル」と英名の両方が一致したのは、各118件中dandyで66件、
+      ladyで89件だった。「グーグル」だけの一致は各114件。
+      Hydrogenはどちらでも「ハイドロゲン」と認識された。2語の一致は助詞を含めた全文の一致を保証しない。
+    </p>
+    <p>
+      短い発話では同じPCMでも認識器の入力長によって転写が変わる。
+      たとえばクウェンは「クエン」「クーエン」、ミュトスは「ミュートス」と記録された。
+      単語と「〜です。」の試聴では声、ステップ数、シードを変えて選んだ例もある。
+      dandyの「anthoropicです。」は通常設定で「アンゾロビックデス」、
+      シード42の4ステップで「アンソロピックデス」と認識された。
+      元素の単語の試聴では、Cf、Bh、Mtに親モデルでカナを指定した音声を使った。
+      SulfurとCopperは英名の末尾の長音を自動認識で確認できなかった。
+      語の聞き取りやアクセントの最終判断には音声の確認が必要である。
+    </p>
+  </section>
+  <section id="production">
+    <h2>本番の切り替えと検証</h2>
+    <p>
+      2026年12月19日16時33分46秒（日本時間）に外部管理の<code>miyabi-tts.service</code>を更新した。
+      稼働中の要求がないことを確認し、同サービスだけを再起動した。正常応答まで2.674秒。
+      <a href="./miyabi-tts-api.html#voices">3声の参照音声</a>と既定のlady、公開モデル名
+      <code>miyabi-tts</code>、LARMの稼働リリースと実効カタログに変更はない。
+      検証前後に確認したリビジョンは<a href="#artifacts">再現に必要なファイル</a>に記した。
+    </p>
+    <p>
+      句を確定した後、ワーカー内でモデル専用の語彙に変換する。単語だけの場合と「〜です。」の一部で
+      声別に検証した4ステップの設定を使う。「Mixture of Expartです。」はladyとmaidがシード7、
+      dandyが82。単語だけならladyは通常設定、dandyは4ステップで42、maidは4ステップで7を使う。
+      いずれも「エクスパート」と転写された。RLHF、Temperature、Vision Transformerの単独発話は
+      カナを直接指定する。これらの設定を別の文中や後続の句には引き継がない。
+    </p>
+    <p>
+      LARM経由のWAV 182件、PCM一括9件、逐次PCM 9件、WebSocket 9件、声省略1件の全210件で、
+      本番と配備前の検証環境のPCMが一致した。従来の10文は3声とも更新前と一致した。
+      さらに<code>lfm2.5</code>、<code>SAAA-gemma4-26b</code>、<code>lfm3.1.7b</code>から
+      TTSだけを要求し、各接続で3声を指定した。1文字ずつ送ったWebSocketの出力は9件とも
+      同じ入力のWAVと一致した。初回の音声受信は57〜80ミリ秒。各接続を解放した。
+      PCMの一致は転送と設定の再現を確かめるもので、全語の発音の正しさは保証しない。
+    </p>
+    <p>
+      作業場所の<code>delivery/checks/deployed.json</code>に切り替え日時と各ファイルのハッシュ、
+      <code>delivery/backup</code>に直前のreading19bとワーカーを保存した。
+      この配備直後の状態から戻す場合は作業場所で<code>source ./env.sh</code>を実行し、
+      <code>"$PY" -B delivery/bin/switch_names.py rollback</code>を使う。
+      現在のファイルと稼働リリース、カタログ、空き状態を確認してから復旧し、従来音声と照合する。
+    </p>
+  </section>
+  <section id="artifacts">
+    <h2>再現に必要なファイル</h2>
+    <p>
+      ソース基点は<code>3f179ee25d858198382270200e7370768e90e934</code>。
+      作業場所は<code>/srv/ai/experiments/miyabi-names-20261219-EGVb98y6</code>。
+      <code>artifacts/names19</code
+      >にチェックポイント、トークナイザー、追加分、対応表、
+      学習と検証の記録がある。<code>gguf/q8_0.gguf</code>のSHA-256は
+      <code>4f9ddb24f915b36b4ef21126092f9906f6dab5de15a435e01e312cb477967f35</code>。
+      最終版は<code>artifacts/names19ml</code>の対応表と同じディレクトリ内の
+      <code>gguf/q8_0.gguf</code>を使う。最終版のSHA-256は
+      <code>84bccb95bdf0a5eb193d39ba6c7ade7576a1c2fb07483375e360db9afb3eec98</code>。
+      本番の<code>models/miyabi-readings.json</code>のSHA-256は
+      <code>6dc91472aee5caf6cb652bbd0c45c152428e5ee76a58d1390c1457a2a8b4f4f8</code>。
+      <code>miyabi_worker.py</code>は<code>ee8c7e2acdc2580de7e0cfcfb8c8833d0981d4495ecd862bc3844d26a089c4e4</code>、
+      <code>miyabi_readings.py</code>は<code>5b1f43b24aaa89cde186ff01a4d827dd51d1569362bd10437c0bf7c9da4fe699</code>。
+      別途、試聴用の<code>speak</code>が英字と日本語の技術用語を変換し、<code>--symbol</code>の指定時にだけ
+      元素記号を和名に変換する。<code>--standard</code>で声ごとの通常の設定を選べる。
+      試聴にはローカルの独立したワーカーを使った。確認時のLARM稼働リリースは
+      <code>77a60acba1c7e3e1e34fe485a2c5cc6e3ee29f7e</code>、実効カタログは
+      <code>ee62715fc9a4d2bc9ca77e4435ef2f76c56e18a9ec03e8d0dbebfe998ce8fafc</code>。
+    </p>
+  </section>
+</article>

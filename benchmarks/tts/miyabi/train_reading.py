@@ -179,6 +179,14 @@ def append_piece(checkpoint, out, word, token, piece, row, texts):
         if after.encode(text, add_special_tokens=False).ids != old or inferred != expected:
             raise ValueError(f"Unexpected tokenization of {text!r}")
 
+    hashes = export_extended(checkpoint, out, data, row[None, :])
+    return dict(added_id=index, piece=piece, **hashes)
+
+
+def export_extended(checkpoint, out, data, rows):
+    """Write a tokenizer and matching additional text embeddings to a new checkpoint."""
+    count = len(rows)
+    index = len(data["model"]["vocab"]) - count
     parent = checkpoint / "model.safetensors"
     with safe_open(parent, framework="np") as f:
         meta = f.metadata()
@@ -188,19 +196,20 @@ def append_piece(checkpoint, out, word, token, piece, row, texts):
         for field in fields:
             if config[field] != index:
                 raise ValueError(f"Unexpected {field} in {section}")
-            config[field] += 1
+            config[field] += count
         meta[section] = json.dumps(config, ensure_ascii=False)
     weights = load_file(parent)
-    if weights[KEY].shape != (index, row.size) or row.dtype != weights[KEY].dtype or not np.isfinite(row).all():
+    if (not count or rows.ndim != 2 or weights[KEY].shape != (index, rows.shape[1])
+            or rows.dtype != weights[KEY].dtype or not np.isfinite(rows).all()):
         raise ValueError("Incompatible reading row")
-    weights[KEY] = np.concatenate([weights[KEY], row[None, :]])
+    weights[KEY] = np.concatenate([weights[KEY], rows])
     tokenizer = out / "tokenizer/tokenizer.json"
-    shutil.copytree(source.parent, tokenizer.parent, ignore=shutil.ignore_patterns("tokenizer.json"))
+    shutil.copytree(checkpoint / "tokenizer", tokenizer.parent, ignore=shutil.ignore_patterns("tokenizer.json"))
     tokenizer.parent.chmod(0o700)
     tokenizer.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     model = out / "model.safetensors"
     save_checkpoint(weights, model, metadata=meta)
-    return dict(added_id=index, piece=piece, tokenizer=tr.digest(tokenizer), sha256=tr.digest(model))
+    return dict(tokenizer=tr.digest(tokenizer), sha256=tr.digest(model))
 
 
 def main():

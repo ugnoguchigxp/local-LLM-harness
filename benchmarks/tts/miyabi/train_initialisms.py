@@ -86,6 +86,11 @@ def prepare(model, tok, refs, voices, ids, items, seed_noise):
     for row, x, y in zip(items, raw[0].tolist(), kana[0].tolist(), strict=True):
         if [t for t in x if t in ids] != [row[0]] or any(t in ids for t in y):
             raise ValueError(f"Shared or missing training token in {row[2]}")
+    return distillation_losses(model, tok, refs, voices, items, seed_noise, raw, kana)
+
+
+def distillation_losses(model, tok, refs, voices, items, seed_noise, raw, kana):
+    """Match the frozen kana teacher's first MeanFlow step and phrase duration."""
     with torch.no_grad(), amp():
         style = tr.encode(model, tok, ["です。"] * len(voices), [v.instructions for v in voices], refs)[2:]
     speaker = torch.tensor([r[1] for r in items], device="cuda")

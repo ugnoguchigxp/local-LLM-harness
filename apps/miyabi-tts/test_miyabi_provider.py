@@ -3,6 +3,7 @@ import base64
 import io
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 import wave
@@ -12,6 +13,7 @@ from starlette.websockets import WebSocketDisconnect
 import numpy as np
 
 from miyabi_provider import create_app, Phrases
+from miyabi_readings import learned_text, short_seed
 import miyabi_worker
 from miyabi_worker import LowPitchSmoother, PeriodicSmoother, Playback
 
@@ -89,6 +91,36 @@ class MiyabiTest(unittest.TestCase):
                 self.assertEqual(res.headers["X-Audio-Sample-Rate"], "24000")
                 self.assertEqual(res.headers["X-TTS-Voice"], voice)
             self.assertEqual(self.worker.calls[-1], ("試験です。", voice, 24000))
+
+    def test_reading_map_requires_the_matching_checkpoint_and_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(miyabi_worker, "MODEL_SHA256", miyabi_worker.READING19B_SHA256):
+                self.assertIsNone(miyabi_worker.load_readings(root))
+            (root / "models").mkdir()
+            (root / "models/miyabi-readings.json").write_text("{}", encoding="utf-8")
+            with self.assertRaises(miyabi_worker.WorkerError):
+                miyabi_worker.load_readings(root)
+
+    def test_learned_phrases_and_explicit_elements(self):
+        mapping = {"names": {"mixture of expart": "X", "expert": "Y", "hydrogen": "Z", "強化学習": "K"},
+                   "symbols": {"H": "水素", "He": "ヘリウム", "In": "インジウム", "No": "ノーベリウム"}}
+        text = "Mixture of Expartと強化学習、元素記号のHeとHydrogen。"
+        for split in range(len(text) + 1):
+            phrases = Phrases()
+            parts = list(phrases.push(text[:split])) + list(phrases.push(text[split:], final=True))
+            self.assertEqual([learned_text(p, mapping) for p in parts], ["XとK、", "元素記号のヘリウムとZ。"])
+        for other in ["He In No H", "元素記号H2O", "元素記号のHE", "my_Hydrogen", "Expertise"]:
+            self.assertEqual(learned_text(other, mapping), other)
+        self.assertEqual(learned_text("元素記号はH。", mapping), "元素記号は水素。")
+        self.assertNotIn("\ue100", learned_text("\ue100", mapping))
+        self.assertEqual(learned_text("RLHF。", mapping), "アールエルエイチエフ。")
+        self.assertEqual(short_seed("Mixture-of-Expertsです。", "lady"), 7)
+        self.assertEqual(short_seed("Mixture of Expart。", "dandy"), 42)
+        self.assertEqual(short_seed("Mixture of Expertです", "dandy"), 82)
+        self.assertEqual(short_seed("Mixture of Experts", "maid"), 7)
+        self.assertEqual(short_seed("anthoropicです。", "dandy"), 42)
+        self.assertIsNone(short_seed("これはanthoropicです。", "dandy"))
 
     def test_voice_selection_is_per_utterance(self):
         with self.client.websocket_connect(SOCKET) as ws:
@@ -229,10 +261,16 @@ class MiyabiTest(unittest.TestCase):
     def test_voice_and_phrase_specific_readings(self):
         async def check():
             worker = miyabi_worker.Worker()
+            worker.readings = {"names": {"hydrogen": "\ue100", "anthoropic": "\ue101"}, "symbols": {}}
             pcm = base64.b64encode(bytes(9600)).decode()
             for voice, guided_seed, normal_seed in (("lady", 81, 42), ("dandy", 82, 42), ("maid", 86, 42)):
                 dandy = voice == "dandy"
                 for text, spoken, steps, seed, scale in [
+                    ("Hydrogenです。", "\ue100です。", {"lady": 4, "dandy": 2, "maid": 3}[voice],
+                     43 if voice == "lady" else normal_seed, 1.0),
+                    ("anthoropicです。", "\ue101です。", 3 if voice == "lady" else 4,
+                     43 if voice == "maid" else normal_seed, 1.0),
+                    ("TCPとHydrogen。", "ティーシーピーと\ue100。", 4, guided_seed, 1.10),
                     ("こんにちは。", "コンニチワ。" if dandy else "こんにちは。",
                      3, guided_seed if dandy else normal_seed, 1.0),
                     ("こんにちわ！", "コンニチワ！" if dandy else "こんにちわ！",

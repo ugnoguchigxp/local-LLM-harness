@@ -15,11 +15,11 @@ matching periods over 56–190 samples for the female voices and 96–344 sample
 for `dandy`. On `initials17` and its successors, `dandy` uses three steps with smoothing for phrases
 containing こんにちは, こんにちわ or 落ち着いた. The worker supplies the readings
 コンニチワ and オチツイタ. The six shared guided readings take priority and use
-four steps without smoothing for all voices. On `reading19` and `reading19b`, when a `dandy`
+four steps without smoothing for all voices. On `reading19` and its successors, when a `dandy`
 phrase has at least 20 characters and 確認もせず immediately precedes a kanji,
 the worker selects the trained モセズ token and uses four steps with smoothing.
 This keeps the phrase intact and preserves the original もせず token elsewhere.
-On `reading19b`, `dandy` also selects a trained ダトユー token within
+Starting with `reading19b`, `dandy` also selects a trained ダトユー token within
 にお住まいだという情報, using four steps, seed 43 and normal
 duration with smoothing. The next phrase starts with its own synthesis settings.
 
@@ -108,6 +108,58 @@ The runner sends `spoken_text` by default. Use `--text raw` for dictionary A and
 `--text spoken` for dictionary B. Dictionary replacement itself is deliberately
 limited to the benchmark helper: NFKC is applied first, then longest match,
 priority, and declaration order.
+
+## Japanese names, elements and machine learning terms
+
+`ja-names-preview.jsonl` pairs 16 spellings with their readings, two alternate
+pronunciations and 16 context checks. `ja-elements-preview.jsonl` pairs each
+of the 118 symbols with a Japanese name and each English name with its proposed
+katakana reading. `ja-phrases-preview.jsonl` covers Mixture of Experts, its
+singular and the input spelling Mixture of Expart. All three use
+ミクスチャーオブエクスパート. `ja-ml-preview.jsonl` contains 231 technical terms,
+including Japanese compounds. Each corpus supports the raw and spoken modes.
+The [listening trial](../../../specs/miyabi-tts-names-2026-12-19.html)
+records the settings and the limitations of automatic transcription.
+
+To reproduce the local checkpoint, use the same environment, seed-42 noise and
+verified references as for the other reading trainers. Supply a fresh output
+directory outside the repository.
+
+```sh
+python benchmarks/tts/miyabi/train_names.py \
+  --checkpoint "$READING19B" --references "$MIYABI_ROOT/avatars/references" \
+  --noise "$SEED42" --out "$EXPERIMENT/names19" --steps 40
+python benchmarks/tts/miyabi/train_names.py --extend phrases \
+  --checkpoint "$EXPERIMENT/names19" --references "$MIYABI_ROOT/avatars/references" \
+  --noise "$SEED42" --out "$EXPERIMENT/names19p" --steps 40
+python benchmarks/tts/miyabi/train_names.py --extend terms \
+  --checkpoint "$EXPERIMENT/names19p" --references "$MIYABI_ROOT/avatars/references" \
+  --noise "$SEED42" --out "$EXPERIMENT/names19ml" --steps 40
+```
+
+The trainer uses the main readings in four training phrases with two voices.
+It keeps the alternative and context rows out of training. The output includes
+the checkpoint, tokenizer, appended rows, `readings.json` and provenance.
+Each extension retains all prior mappings and trains only the newly added rows.
+The final map handles ASCII case, spaces and hyphens in phrases, and longest
+matches for Japanese compounds. The provider favors technical readings even
+when words such as lead, key and gate have other meanings in general text.
+
+Use each checkpoint with its own map. In the offline runner, pass
+`render_names(phrase, mapping["names"])` from `apps/miyabi-tts/miyabi_readings.py` to the
+synthesizer after buffering a complete phrase. Only look up
+`mapping["symbols"][symbol]` for an explicitly selected, case-sensitive
+element symbol. Normal text can contain He, In or No. The markers are private
+to this model. Keep display text and ordinary API requests unchanged.
+
+The deployed `names19ml` worker verifies the paired Q8_0 GGUF and
+`$MIYABI_ROOT/models/miyabi-readings.json` (the exported `readings.json`)
+against the digests in `miyabi_worker.py` at startup. Keep both assets outside
+the repository. For REST and WebSocket requests, the worker recognizes a
+symbol after an explicit cue, e.g. 元素記号のFeです。 It reads Hydrogen as
+ハイドロゲン and 元素記号のH as ゲンソキゴウノスイソ. A small set of complete
+short phrases uses four steps with a voice-specific seed. See the
+[deployment checks](../../../specs/miyabi-tts-names-2026-12-19.html#production).
 
 ## Run
 

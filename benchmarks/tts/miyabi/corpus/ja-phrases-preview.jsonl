@@ -1,0 +1,5 @@
+{"id":"phrase-experts","category":"name","display_text":"Mixture of Expertsです。","spoken_text":"ミクスチャーオブエクスパートです。","keyword":"Mixture of Experts","keyword_reading":"ミクスチャーオブエクスパート"}
+{"id":"phrase-expart","category":"name","display_text":"Mixture of Expartです。","spoken_text":"ミクスチャーオブエクスパートです。","keyword":"Mixture of Expart","keyword_reading":"ミクスチャーオブエクスパート"}
+{"id":"phrase-expert","category":"name","display_text":"Mixture of Expertです。","spoken_text":"ミクスチャーオブエクスパートです。","keyword":"Mixture of Expert","keyword_reading":"ミクスチャーオブエクスパート"}
+{"id":"context-experts","category":"context","display_text":"このモデルはMixture of Expertsを使います。","spoken_text":"このモデルはミクスチャーオブエクスパートを使います。","keyword":"Mixture of Experts","keyword_reading":"ミクスチャーオブエクスパート"}
+{"id":"context-hyphenated","category":"context","display_text":"Mixture-of-Expertsです。","spoken_text":"ミクスチャーオブエクスパートです。","keyword":"Mixture-of-Experts","keyword_reading":"ミクスチャーオブエクスパート"}

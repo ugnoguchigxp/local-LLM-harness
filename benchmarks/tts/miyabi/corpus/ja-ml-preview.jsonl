@@ -1,0 +1,231 @@
+{"id":"architecture-01","category":"architecture","display_text":"Dense。","spoken_text":"デンス。"}
+{"id":"architecture-02","category":"architecture","display_text":"Dense Model。","spoken_text":"デンスモデル。"}
+{"id":"architecture-03","category":"architecture","display_text":"Dense Layer。","spoken_text":"デンスレイヤー。"}
+{"id":"architecture-04","category":"architecture","display_text":"Dense Transformer。","spoken_text":"デンストランスフォーマー。"}
+{"id":"architecture-05","category":"architecture","display_text":"Sparse。","spoken_text":"スパース。"}
+{"id":"architecture-06","category":"architecture","display_text":"Sparse Model。","spoken_text":"スパースモデル。"}
+{"id":"architecture-07","category":"architecture","display_text":"Sparse Transformer。","spoken_text":"スパーストランスフォーマー。"}
+{"id":"architecture-08","category":"architecture","display_text":"Transformer。","spoken_text":"トランスフォーマー。"}
+{"id":"architecture-09","category":"architecture","display_text":"Transformers。","spoken_text":"トランスフォーマーズ。"}
+{"id":"architecture-10","category":"architecture","display_text":"Transformer Block。","spoken_text":"トランスフォーマーブロック。"}
+{"id":"architecture-11","category":"architecture","display_text":"MoE。","spoken_text":"エムオーイー。"}
+{"id":"architecture-12","category":"architecture","display_text":"Expert。","spoken_text":"エクスパート。"}
+{"id":"architecture-13","category":"architecture","display_text":"Experts。","spoken_text":"エクスパート。"}
+{"id":"architecture-14","category":"architecture","display_text":"Router。","spoken_text":"ルーター。"}
+{"id":"architecture-15","category":"architecture","display_text":"Routing。","spoken_text":"ルーティング。"}
+{"id":"architecture-16","category":"architecture","display_text":"Gating。","spoken_text":"ゲーティング。"}
+{"id":"architecture-17","category":"architecture","display_text":"Gate。","spoken_text":"ゲート。"}
+{"id":"architecture-18","category":"architecture","display_text":"Load Balancing。","spoken_text":"ロードバランシング。"}
+{"id":"architecture-19","category":"architecture","display_text":"Encoder。","spoken_text":"エンコーダー。"}
+{"id":"architecture-20","category":"architecture","display_text":"Decoder。","spoken_text":"デコーダー。"}
+{"id":"architecture-21","category":"architecture","display_text":"Encoder Decoder。","spoken_text":"エンコーダーデコーダー。"}
+{"id":"architecture-22","category":"architecture","display_text":"Decoder Only。","spoken_text":"デコーダーオンリー。"}
+{"id":"architecture-23","category":"architecture","display_text":"Feed Forward。","spoken_text":"フィードフォワード。"}
+{"id":"architecture-24","category":"architecture","display_text":"Feed Forward Network。","spoken_text":"フィードフォワードネットワーク。"}
+{"id":"architecture-25","category":"architecture","display_text":"FFN。","spoken_text":"エフエフエヌ。"}
+{"id":"architecture-26","category":"architecture","display_text":"MLP。","spoken_text":"エムエルピー。"}
+{"id":"architecture-27","category":"architecture","display_text":"Layer。","spoken_text":"レイヤー。"}
+{"id":"architecture-28","category":"architecture","display_text":"Hidden State。","spoken_text":"ヒドゥンステート。"}
+{"id":"architecture-29","category":"architecture","display_text":"LayerNorm。","spoken_text":"レイヤーノルム。"}
+{"id":"architecture-30","category":"architecture","display_text":"RMSNorm。","spoken_text":"アールエムエスノルム。"}
+{"id":"architecture-31","category":"architecture","display_text":"Residual。","spoken_text":"リジデュアル。"}
+{"id":"architecture-32","category":"architecture","display_text":"Residual Connection。","spoken_text":"リジデュアルコネクション。"}
+{"id":"architecture-33","category":"architecture","display_text":"Dropout。","spoken_text":"ドロップアウト。"}
+{"id":"architecture-34","category":"architecture","display_text":"Activation。","spoken_text":"アクティベーション。"}
+{"id":"architecture-35","category":"architecture","display_text":"ReLU。","spoken_text":"レルー。"}
+{"id":"architecture-36","category":"architecture","display_text":"GELU。","spoken_text":"ゲルー。"}
+{"id":"architecture-37","category":"architecture","display_text":"SiLU。","spoken_text":"シルー。"}
+{"id":"architecture-38","category":"architecture","display_text":"SwiGLU。","spoken_text":"スウィグルー。"}
+{"id":"architecture-39","category":"architecture","display_text":"Softmax。","spoken_text":"ソフトマックス。"}
+{"id":"architecture-40","category":"architecture","display_text":"Sigmoid。","spoken_text":"シグモイド。"}
+{"id":"attention-01","category":"attention","display_text":"Attention。","spoken_text":"アテンション。"}
+{"id":"attention-02","category":"attention","display_text":"Self Attention。","spoken_text":"セルフアテンション。"}
+{"id":"attention-03","category":"attention","display_text":"Cross Attention。","spoken_text":"クロスアテンション。"}
+{"id":"attention-04","category":"attention","display_text":"Multi Head Attention。","spoken_text":"マルチヘッドアテンション。"}
+{"id":"attention-05","category":"attention","display_text":"Multi Query Attention。","spoken_text":"マルチクエリアテンション。"}
+{"id":"attention-06","category":"attention","display_text":"Grouped Query Attention。","spoken_text":"グループドクエリアテンション。"}
+{"id":"attention-07","category":"attention","display_text":"FlashAttention。","spoken_text":"フラッシュアテンション。"}
+{"id":"attention-08","category":"attention","display_text":"Flash Attention。","spoken_text":"フラッシュアテンション。"}
+{"id":"attention-09","category":"attention","display_text":"Causal Attention。","spoken_text":"コーザルアテンション。"}
+{"id":"attention-10","category":"attention","display_text":"Sliding Window。","spoken_text":"スライディングウィンドウ。"}
+{"id":"attention-11","category":"attention","display_text":"MHA。","spoken_text":"エムエイチエー。"}
+{"id":"attention-12","category":"attention","display_text":"GQA。","spoken_text":"ジーキューエー。"}
+{"id":"attention-13","category":"attention","display_text":"MQA。","spoken_text":"エムキューエー。"}
+{"id":"attention-14","category":"attention","display_text":"MLA。","spoken_text":"エムエルエー。"}
+{"id":"attention-15","category":"attention","display_text":"Query。","spoken_text":"クエリ。"}
+{"id":"attention-16","category":"attention","display_text":"Key。","spoken_text":"キー。"}
+{"id":"attention-17","category":"attention","display_text":"Value。","spoken_text":"バリュー。"}
+{"id":"attention-18","category":"attention","display_text":"QKV。","spoken_text":"キューケーブイ。"}
+{"id":"attention-19","category":"attention","display_text":"KV Cache。","spoken_text":"ケーブイキャッシュ。"}
+{"id":"attention-20","category":"attention","display_text":"KVCache。","spoken_text":"ケーブイキャッシュ。"}
+{"id":"attention-21","category":"attention","display_text":"Attention Mask。","spoken_text":"アテンションマスク。"}
+{"id":"attention-22","category":"attention","display_text":"RoPE。","spoken_text":"ロープ。"}
+{"id":"attention-23","category":"attention","display_text":"Positional Encoding。","spoken_text":"ポジショナルエンコーディング。"}
+{"id":"attention-24","category":"attention","display_text":"Position Embedding。","spoken_text":"ポジションエンベディング。"}
+{"id":"attention-25","category":"attention","display_text":"Embedding。","spoken_text":"エンベディング。"}
+{"id":"attention-26","category":"attention","display_text":"Embeddings。","spoken_text":"エンベディングス。"}
+{"id":"attention-27","category":"attention","display_text":"Token。","spoken_text":"トークン。"}
+{"id":"attention-28","category":"attention","display_text":"Tokens。","spoken_text":"トークンズ。"}
+{"id":"attention-29","category":"attention","display_text":"Tokenizer。","spoken_text":"トークナイザー。"}
+{"id":"attention-30","category":"attention","display_text":"Tokenization。","spoken_text":"トークナイゼーション。"}
+{"id":"attention-31","category":"attention","display_text":"Vocabulary。","spoken_text":"ボキャブラリー。"}
+{"id":"attention-32","category":"attention","display_text":"Context。","spoken_text":"コンテキスト。"}
+{"id":"attention-33","category":"attention","display_text":"Context Window。","spoken_text":"コンテキストウィンドウ。"}
+{"id":"attention-34","category":"attention","display_text":"Context Length。","spoken_text":"コンテキストレングス。"}
+{"id":"training-01","category":"training","display_text":"Machine Learning。","spoken_text":"マシンラーニング。"}
+{"id":"training-02","category":"training","display_text":"Deep Learning。","spoken_text":"ディープラーニング。"}
+{"id":"training-03","category":"training","display_text":"Learning。","spoken_text":"ラーニング。"}
+{"id":"training-04","category":"training","display_text":"Training。","spoken_text":"トレーニング。"}
+{"id":"training-05","category":"training","display_text":"Pretraining。","spoken_text":"プリトレーニング。"}
+{"id":"training-06","category":"training","display_text":"Pre Training。","spoken_text":"プリトレーニング。"}
+{"id":"training-07","category":"training","display_text":"Post Training。","spoken_text":"ポストトレーニング。"}
+{"id":"training-08","category":"training","display_text":"Fine Tuning。","spoken_text":"ファインチューニング。"}
+{"id":"training-09","category":"training","display_text":"Finetuning。","spoken_text":"ファインチューニング。"}
+{"id":"training-10","category":"training","display_text":"Fine Tune。","spoken_text":"ファインチューン。"}
+{"id":"training-11","category":"training","display_text":"Supervised Learning。","spoken_text":"スーパーバイズドラーニング。"}
+{"id":"training-12","category":"training","display_text":"Unsupervised Learning。","spoken_text":"アンスーパーバイズドラーニング。"}
+{"id":"training-13","category":"training","display_text":"Self Supervised Learning。","spoken_text":"セルフスーパーバイズドラーニング。"}
+{"id":"training-14","category":"training","display_text":"Transfer Learning。","spoken_text":"トランスファーラーニング。"}
+{"id":"training-15","category":"training","display_text":"Instruction Tuning。","spoken_text":"インストラクションチューニング。"}
+{"id":"training-16","category":"training","display_text":"SFT。","spoken_text":"エスエフティー。"}
+{"id":"training-17","category":"training","display_text":"LoRA。","spoken_text":"ローラ。"}
+{"id":"training-18","category":"training","display_text":"QLoRA。","spoken_text":"キューローラ。"}
+{"id":"training-19","category":"training","display_text":"DoRA。","spoken_text":"ドーラ。"}
+{"id":"training-20","category":"training","display_text":"PEFT。","spoken_text":"ペフト。"}
+{"id":"training-21","category":"training","display_text":"Low Rank Adaptation。","spoken_text":"ローランクアダプテーション。"}
+{"id":"training-22","category":"training","display_text":"Adapter。","spoken_text":"アダプター。"}
+{"id":"training-23","category":"training","display_text":"Distillation。","spoken_text":"ディスティレーション。"}
+{"id":"training-24","category":"training","display_text":"Knowledge Distillation。","spoken_text":"ナレッジディスティレーション。"}
+{"id":"training-25","category":"training","display_text":"Dataset。","spoken_text":"データセット。"}
+{"id":"training-26","category":"training","display_text":"Epoch。","spoken_text":"エポック。"}
+{"id":"training-27","category":"training","display_text":"Batch。","spoken_text":"バッチ。"}
+{"id":"training-28","category":"training","display_text":"Batch Size。","spoken_text":"バッチサイズ。"}
+{"id":"training-29","category":"training","display_text":"Learning Rate。","spoken_text":"ラーニングレート。"}
+{"id":"training-30","category":"training","display_text":"Optimizer。","spoken_text":"オプティマイザー。"}
+{"id":"training-31","category":"training","display_text":"Gradient。","spoken_text":"グラディエント。"}
+{"id":"training-32","category":"training","display_text":"Gradient Descent。","spoken_text":"グラディエントディセント。"}
+{"id":"training-33","category":"training","display_text":"Backpropagation。","spoken_text":"バックプロパゲーション。"}
+{"id":"training-34","category":"training","display_text":"Loss。","spoken_text":"ロス。"}
+{"id":"training-35","category":"training","display_text":"Loss Function。","spoken_text":"ロスファンクション。"}
+{"id":"training-36","category":"training","display_text":"Cross Entropy。","spoken_text":"クロスエントロピー。"}
+{"id":"training-37","category":"training","display_text":"Adam。","spoken_text":"アダム。"}
+{"id":"training-38","category":"training","display_text":"AdamW。","spoken_text":"アダムダブリュー。"}
+{"id":"training-39","category":"training","display_text":"SGD。","spoken_text":"エスジーディー。"}
+{"id":"training-40","category":"training","display_text":"Checkpoint。","spoken_text":"チェックポイント。"}
+{"id":"training-41","category":"training","display_text":"Parameter。","spoken_text":"パラメーター。"}
+{"id":"training-42","category":"training","display_text":"Parameters。","spoken_text":"パラメーターズ。"}
+{"id":"training-43","category":"training","display_text":"Weight。","spoken_text":"ウェイト。"}
+{"id":"training-44","category":"training","display_text":"Bias。","spoken_text":"バイアス。"}
+{"id":"training-45","category":"training","display_text":"Warmup。","spoken_text":"ウォームアップ。"}
+{"id":"reinforcement-01","category":"reinforcement","display_text":"Reinforcement。","spoken_text":"リインフォースメント。"}
+{"id":"reinforcement-02","category":"reinforcement","display_text":"Reinforcement Learning。","spoken_text":"リインフォースメントラーニング。"}
+{"id":"reinforcement-03","category":"reinforcement","display_text":"RL。","spoken_text":"アールエル。"}
+{"id":"reinforcement-04","category":"reinforcement","display_text":"RLHF。","spoken_text":"アールエルエイチエフ。"}
+{"id":"reinforcement-05","category":"reinforcement","display_text":"RLAIF。","spoken_text":"アールエルエーアイエフ。"}
+{"id":"reinforcement-06","category":"reinforcement","display_text":"RLVR。","spoken_text":"アールエルブイアール。"}
+{"id":"reinforcement-07","category":"reinforcement","display_text":"PPO。","spoken_text":"ピーピーオー。"}
+{"id":"reinforcement-08","category":"reinforcement","display_text":"DPO。","spoken_text":"ディーピーオー。"}
+{"id":"reinforcement-09","category":"reinforcement","display_text":"GRPO。","spoken_text":"ジーアールピーオー。"}
+{"id":"reinforcement-10","category":"reinforcement","display_text":"Reward。","spoken_text":"リワード。"}
+{"id":"reinforcement-11","category":"reinforcement","display_text":"Reward Model。","spoken_text":"リワードモデル。"}
+{"id":"reinforcement-12","category":"reinforcement","display_text":"Reward Function。","spoken_text":"リワードファンクション。"}
+{"id":"reinforcement-13","category":"reinforcement","display_text":"Policy。","spoken_text":"ポリシー。"}
+{"id":"reinforcement-14","category":"reinforcement","display_text":"Policy Gradient。","spoken_text":"ポリシーグラディエント。"}
+{"id":"reinforcement-15","category":"reinforcement","display_text":"Actor Critic。","spoken_text":"アクタークリティック。"}
+{"id":"reinforcement-16","category":"reinforcement","display_text":"Q Learning。","spoken_text":"キューラーニング。"}
+{"id":"reinforcement-17","category":"reinforcement","display_text":"Alignment。","spoken_text":"アライメント。"}
+{"id":"reinforcement-18","category":"reinforcement","display_text":"Feedback。","spoken_text":"フィードバック。"}
+{"id":"reinforcement-19","category":"reinforcement","display_text":"Human Feedback。","spoken_text":"ヒューマンフィードバック。"}
+{"id":"reinforcement-20","category":"reinforcement","display_text":"Agent。","spoken_text":"エージェント。"}
+{"id":"reinforcement-21","category":"reinforcement","display_text":"Rollout。","spoken_text":"ロールアウト。"}
+{"id":"reinforcement-22","category":"reinforcement","display_text":"Environment。","spoken_text":"エンバイロメント。"}
+{"id":"diffusion-01","category":"diffusion","display_text":"Diffusion。","spoken_text":"ディフュージョン。"}
+{"id":"diffusion-02","category":"diffusion","display_text":"Diffusion Model。","spoken_text":"ディフュージョンモデル。"}
+{"id":"diffusion-03","category":"diffusion","display_text":"Stable Diffusion。","spoken_text":"ステーブルディフュージョン。"}
+{"id":"diffusion-04","category":"diffusion","display_text":"Latent Diffusion。","spoken_text":"レイテントディフュージョン。"}
+{"id":"diffusion-05","category":"diffusion","display_text":"Diffusion Transformer。","spoken_text":"ディフュージョントランスフォーマー。"}
+{"id":"diffusion-06","category":"diffusion","display_text":"DiT。","spoken_text":"ディーアイティー。"}
+{"id":"diffusion-07","category":"diffusion","display_text":"U Net。","spoken_text":"ユーネット。"}
+{"id":"diffusion-08","category":"diffusion","display_text":"UNet。","spoken_text":"ユーネット。"}
+{"id":"diffusion-09","category":"diffusion","display_text":"VAE。","spoken_text":"ブイエーイー。"}
+{"id":"diffusion-10","category":"diffusion","display_text":"Autoencoder。","spoken_text":"オートエンコーダー。"}
+{"id":"diffusion-11","category":"diffusion","display_text":"Latent。","spoken_text":"レイテント。"}
+{"id":"diffusion-12","category":"diffusion","display_text":"Latent Space。","spoken_text":"レイテントスペース。"}
+{"id":"diffusion-13","category":"diffusion","display_text":"Denoising。","spoken_text":"デノイジング。"}
+{"id":"diffusion-14","category":"diffusion","display_text":"Denoise。","spoken_text":"デノイズ。"}
+{"id":"diffusion-15","category":"diffusion","display_text":"Noise。","spoken_text":"ノイズ。"}
+{"id":"diffusion-16","category":"diffusion","display_text":"Noise Schedule。","spoken_text":"ノイズスケジュール。"}
+{"id":"diffusion-17","category":"diffusion","display_text":"Scheduler。","spoken_text":"スケジューラー。"}
+{"id":"diffusion-18","category":"diffusion","display_text":"Sampler。","spoken_text":"サンプラー。"}
+{"id":"diffusion-19","category":"diffusion","display_text":"Sampling。","spoken_text":"サンプリング。"}
+{"id":"diffusion-20","category":"diffusion","display_text":"Guidance。","spoken_text":"ガイダンス。"}
+{"id":"diffusion-21","category":"diffusion","display_text":"Classifier Free Guidance。","spoken_text":"クラシファイアフリーガイダンス。"}
+{"id":"diffusion-22","category":"diffusion","display_text":"CFG。","spoken_text":"シーエフジー。"}
+{"id":"diffusion-23","category":"diffusion","display_text":"DDPM。","spoken_text":"ディーディーピーエム。"}
+{"id":"diffusion-24","category":"diffusion","display_text":"DDIM。","spoken_text":"ディーディーアイエム。"}
+{"id":"diffusion-25","category":"diffusion","display_text":"Flow Matching。","spoken_text":"フローマッチング。"}
+{"id":"diffusion-26","category":"diffusion","display_text":"Rectified Flow。","spoken_text":"レクティファイドフロー。"}
+{"id":"diffusion-27","category":"diffusion","display_text":"ControlNet。","spoken_text":"コントロールネット。"}
+{"id":"diffusion-28","category":"diffusion","display_text":"Inpainting。","spoken_text":"インペインティング。"}
+{"id":"diffusion-29","category":"diffusion","display_text":"Text to Image。","spoken_text":"テキストトゥイメージ。"}
+{"id":"diffusion-30","category":"diffusion","display_text":"Image to Image。","spoken_text":"イメージトゥイメージ。"}
+{"id":"diffusion-31","category":"diffusion","display_text":"Negative Prompt。","spoken_text":"ネガティブプロンプト。"}
+{"id":"diffusion-32","category":"diffusion","display_text":"Seed。","spoken_text":"シード。"}
+{"id":"inference-01","category":"inference","display_text":"Inference。","spoken_text":"インファレンス。"}
+{"id":"inference-02","category":"inference","display_text":"Prefill。","spoken_text":"プリフィル。"}
+{"id":"inference-03","category":"inference","display_text":"Decode。","spoken_text":"デコード。"}
+{"id":"inference-04","category":"inference","display_text":"Decoding。","spoken_text":"デコーディング。"}
+{"id":"inference-05","category":"inference","display_text":"Speculative Decoding。","spoken_text":"スペキュレイティブデコーディング。"}
+{"id":"inference-06","category":"inference","display_text":"Quantization。","spoken_text":"クオンタイゼーション。"}
+{"id":"inference-07","category":"inference","display_text":"Quantized。","spoken_text":"クオンタイズド。"}
+{"id":"inference-08","category":"inference","display_text":"Pruning。","spoken_text":"プルーニング。"}
+{"id":"inference-09","category":"inference","display_text":"Prompt。","spoken_text":"プロンプト。"}
+{"id":"inference-10","category":"inference","display_text":"System Prompt。","spoken_text":"システムプロンプト。"}
+{"id":"inference-11","category":"inference","display_text":"Temperature。","spoken_text":"テンパラチャー。"}
+{"id":"inference-12","category":"inference","display_text":"Top K。","spoken_text":"トップケー。"}
+{"id":"inference-13","category":"inference","display_text":"Top P。","spoken_text":"トップピー。"}
+{"id":"inference-14","category":"inference","display_text":"Beam Search。","spoken_text":"ビームサーチ。"}
+{"id":"inference-15","category":"inference","display_text":"Logits。","spoken_text":"ロジット。"}
+{"id":"inference-16","category":"inference","display_text":"Perplexity。","spoken_text":"パープレキシティ。"}
+{"id":"inference-17","category":"inference","display_text":"Throughput。","spoken_text":"スループット。"}
+{"id":"inference-18","category":"inference","display_text":"Latency。","spoken_text":"レイテンシー。"}
+{"id":"inference-19","category":"inference","display_text":"Reasoning。","spoken_text":"リーズニング。"}
+{"id":"inference-20","category":"inference","display_text":"Chain of Thought。","spoken_text":"チェーンオブソート。"}
+{"id":"inference-21","category":"inference","display_text":"Multimodal。","spoken_text":"マルチモーダル。"}
+{"id":"inference-22","category":"inference","display_text":"Vision Transformer。","spoken_text":"ビジョントランスフォーマー。"}
+{"id":"inference-23","category":"inference","display_text":"LLM。","spoken_text":"エルエルエム。"}
+{"id":"inference-24","category":"inference","display_text":"VLM。","spoken_text":"ブイエルエム。"}
+{"id":"inference-25","category":"inference","display_text":"RAG。","spoken_text":"ラグ。"}
+{"id":"japanese-01","category":"japanese","display_text":"機械学習。","spoken_text":"キカイガクシュウ。"}
+{"id":"japanese-02","category":"japanese","display_text":"深層学習。","spoken_text":"シンソウガクシュウ。"}
+{"id":"japanese-03","category":"japanese","display_text":"強化学習。","spoken_text":"キョウカガクシュウ。"}
+{"id":"japanese-04","category":"japanese","display_text":"深層強化学習。","spoken_text":"シンソウキョウカガクシュウ。"}
+{"id":"japanese-05","category":"japanese","display_text":"教師あり学習。","spoken_text":"キョウシアリガクシュウ。"}
+{"id":"japanese-06","category":"japanese","display_text":"教師なし学習。","spoken_text":"キョウシナシガクシュウ。"}
+{"id":"japanese-07","category":"japanese","display_text":"自己教師あり学習。","spoken_text":"ジコキョウシアリガクシュウ。"}
+{"id":"japanese-08","category":"japanese","display_text":"事前学習。","spoken_text":"ジゼンガクシュウ。"}
+{"id":"japanese-09","category":"japanese","display_text":"事後学習。","spoken_text":"ジゴガクシュウ。"}
+{"id":"japanese-10","category":"japanese","display_text":"転移学習。","spoken_text":"テンイガクシュウ。"}
+{"id":"japanese-11","category":"japanese","display_text":"追加学習。","spoken_text":"ツイカガクシュウ。"}
+{"id":"japanese-12","category":"japanese","display_text":"過学習。","spoken_text":"カガクシュウ。"}
+{"id":"japanese-13","category":"japanese","display_text":"微調整。","spoken_text":"ビチョウセイ。"}
+{"id":"japanese-14","category":"japanese","display_text":"学習率。","spoken_text":"ガクシュウリツ。"}
+{"id":"japanese-15","category":"japanese","display_text":"推論。","spoken_text":"スイロン。"}
+{"id":"japanese-16","category":"japanese","display_text":"量子化。","spoken_text":"リョウシカ。"}
+{"id":"japanese-17","category":"japanese","display_text":"蒸留。","spoken_text":"ジョウリュウ。"}
+{"id":"japanese-18","category":"japanese","display_text":"知識蒸留。","spoken_text":"チシキジョウリュウ。"}
+{"id":"japanese-19","category":"japanese","display_text":"拡散モデル。","spoken_text":"カクサンモデル。"}
+{"id":"japanese-20","category":"japanese","display_text":"潜在空間。","spoken_text":"センザイクウカン。"}
+{"id":"japanese-21","category":"japanese","display_text":"大規模言語モデル。","spoken_text":"ダイキボゲンゴモデル。"}
+{"id":"japanese-22","category":"japanese","display_text":"注意機構。","spoken_text":"チュウイキコウ。"}
+{"id":"japanese-23","category":"japanese","display_text":"自己注意機構。","spoken_text":"ジコチュウイキコウ。"}
+{"id":"japanese-24","category":"japanese","display_text":"埋め込み。","spoken_text":"ウメコミ。"}
+{"id":"japanese-25","category":"japanese","display_text":"勾配降下法。","spoken_text":"コウバイコウカホウ。"}
+{"id":"japanese-26","category":"japanese","display_text":"誤差逆伝播法。","spoken_text":"ゴサギャクデンパホウ。"}
+{"id":"japanese-27","category":"japanese","display_text":"損失関数。","spoken_text":"ソンシツカンスウ。"}
+{"id":"japanese-28","category":"japanese","display_text":"報酬関数。","spoken_text":"ホウシュウカンスウ。"}
+{"id":"japanese-29","category":"japanese","display_text":"報酬モデル。","spoken_text":"ホウシュウモデル。"}
+{"id":"japanese-30","category":"japanese","display_text":"方策勾配法。","spoken_text":"ホウサクコウバイホウ。"}
+{"id":"japanese-31","category":"japanese","display_text":"最適化。","spoken_text":"サイテキカ。"}
+{"id":"japanese-32","category":"japanese","display_text":"活性化関数。","spoken_text":"カッセイカカンスウ。"}
+{"id":"japanese-33","category":"japanese","display_text":"正規化。","spoken_text":"セイキカ。"}
