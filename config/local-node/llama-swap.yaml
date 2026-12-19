@@ -88,7 +88,7 @@ models:
       /srv/ai/apps/larm-glimmer-b13509-rocm-v1/llama-server
       -m /srv/storage/nextorage/files/models/muse-glimmer-1.5-30b-gguf/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
       --mmproj /srv/storage/nextorage/files/models/muse-glimmer-1.5-30b-gguf/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf
-      --image-max-tokens 4096 -dev ROCm0 -ngl 999 --fit off --no-mmap --flash-attn on
+      --image-max-tokens 4096 -dev ROCm0 -ngl 999 --fit off --load-mode none --flash-attn on
       --ctx-size 800768 --parallel 4 --no-kv-unified --batch-size 2048 --ubatch-size 512 --threads 16
       --cache-type-k q8_0 --cache-type-v q8_0 --cont-batching --no-context-shift
       --no-cache-prompt --no-cache-idle-slots --ctx-checkpoints 0 --cache-ram 0
