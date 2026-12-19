@@ -514,6 +514,7 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
     return failure("context_capacity_unavailable", "requested context capacity is not configured", 503, "context_capacity_unavailable");
   }
   if (contextPool && options.chatInputWindow) options = { ...options, chatInputWindow: { ...options.chatInputWindow, maxTokens: contextTokens! } };
+  const partitionedPool = contextPools?.sharedSlots ? undefined : contextPool;
   const queueEnd = observation?.stage("execution_wait");
   const queueState = options.executionGate.snapshot(options.runtime.id);
   observation?.attribute("larm.queue_depth_at_arrival", queueState.queued);
@@ -526,7 +527,7 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
         abort.signal,
         options.priority ?? 0,
       )
-      : contextPool && !contextPools?.sharedSlots ? options.executionGate.acquirePartition(options.runtime.id, String(contextPool.maxTokens), contextPool.slots,
+      : partitionedPool ? options.executionGate.acquirePartition(options.runtime.id, String(partitionedPool.maxTokens), partitionedPool.slots,
         options.runtime.resources, abort.signal, options.priority ?? 0)
       : options.executionGate.acquire(
       options.runtime.id,
@@ -801,7 +802,7 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
       const chat = options.protocol === "openai.chat-completions.v1" && body instanceof Uint8Array
         ? JSON.parse(new TextDecoder().decode(body)) as { prompt_cache_key?: string | null } : undefined;
       const privateHeaders = await options.prepareUpstreamHeaders(current.binding, requestId, abort.signal,
-        { ...(typeof chat?.prompt_cache_key === "string" ? { promptCacheKey: chat.prompt_cache_key } : {}), ...(contextPool ? { contextTokens: contextPool.maxTokens } : {}) });
+        { ...(typeof chat?.prompt_cache_key === "string" ? { promptCacheKey: chat.prompt_cache_key } : {}), ...(partitionedPool ? { contextTokens: partitionedPool.maxTokens } : {}) });
       for (const [key, value] of privateHeaders) headers.set(key, value);
       abort.signal.throwIfAborted();
       const validated = options.revalidate();
@@ -809,9 +810,9 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
         return failure("connection_invalidated", "provider binding changed during cache preparation", 409, "allocation_invalidated");
       }
     }
-    if (contextPool) {
+    if (partitionedPool) {
       if (!headers.has("x-larm-cache-key")) return failure("context_capacity_unavailable", "context pool authentication is unavailable", 503, "context_capacity_unavailable");
-      headers.set("x-larm-context-tokens", String(contextPool.maxTokens));
+      headers.set("x-larm-context-tokens", String(partitionedPool.maxTokens));
     }
     await options.onForwarded?.();
     forwardPreparationEnd?.();
