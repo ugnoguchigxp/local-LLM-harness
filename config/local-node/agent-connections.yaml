@@ -192,7 +192,7 @@ agentProfiles:
         publicModel: ornith-1.5-strix-lean
         readiness: llm-inference
         contextWindow:
-          maxTokens: 200000
+          maxTokens: 131072
           outputReserveTokens: 4096
           outputLimit: remaining-context
           safetyMarginTokens: 1976
@@ -256,7 +256,7 @@ agentProfiles:
           outputReserveTokens: 4096
           safetyMarginTokens: 1976
   contextstill-background:
-    description: Muse Glimmer 1.5 30B INT4。最大4件の同時生成。接続時contextTokens省略は131072、明示指定で200000。
+    description: Muse Glimmer 1.5 30B INT4。各131072トークン、同時生成4件。
     schedulingPriority: 1000
     requestScheduling: background-when-idle
     providers:
@@ -266,11 +266,11 @@ agentProfiles:
         publicModel: ornith1.5-strix-contextstill
         readiness: llm-inference
         contextWindow:
-          maxTokens: 200000
+          maxTokens: 131072
           outputReserveTokens: 4096
           outputLimit: remaining-context
           safetyMarginTokens: 0
-        description: Muse Glimmer 1.5 30B INT4。最大4件の同時生成。接続時contextTokens省略は131072、明示指定で200000。履歴は毎回messagesへ送信。
+        description: Muse Glimmer 1.5 30B INT4。各131072トークン、同時生成4件。履歴は毎回messagesへ送信。
       - name: asr
         capability: speech.stt
         route: stt-qwen
@@ -393,7 +393,7 @@ agentProfiles:
         publicModel: granite-speech-4.1-2b
         readiness: stt-transcription
   muse-glimmer-1.5:
-    description: Muse Glimmer 1.5 30B INT4。最大4件の同時生成。接続時contextTokens省略は131072、明示指定で200000。
+    description: Muse Glimmer 1.5 30B INT4。メモリー整理などのサブエージェント向け。各131072トークン、同時生成4件。
     schedulingPriority: 4000
     providers:
       - name: llm
@@ -402,12 +402,12 @@ agentProfiles:
         publicModel: muse-glimmer-1.5
         readiness: llm-inference
         contextWindow:
-          maxTokens: 200000
+          maxTokens: 131072
           outputReserveTokens: 4096
           outputLimit: remaining-context
           safetyMarginTokens: 1976
   lfm2.5:
-    description: Muse Glimmer 1.5 30B INT4。最大4件の同時生成。接続時contextTokens省略は131072、明示指定で200000。
+    description: Muse Glimmer 1.5 30B INT4。各131072トークン、同時生成4件。
     schedulingPriority: 4000
     requestScheduling: foreground-exclusive
     usageProtection:
@@ -426,10 +426,10 @@ agentProfiles:
         capability: llm.general
         route: llm-lfm25
         publicModel: ornith1.5-strix
-        description: Muse Glimmer 1.5 30B INT4。最大4件の同時生成。接続時contextTokens省略は131072、明示指定で200000。履歴は毎回messagesへ送信。
+        description: Muse Glimmer 1.5 30B INT4。各131072トークン、同時生成4件。履歴は毎回messagesへ送信。
         readiness: llm-inference
         contextWindow:
-          maxTokens: 200000
+          maxTokens: 131072
           outputReserveTokens: 4096
           outputLimit: remaining-context
           safetyMarginTokens: 1976
@@ -550,7 +550,7 @@ agentProfiles:
         publicModel: ornith-1.5-strix-lean
         readiness: llm-inference
         contextWindow:
-          maxTokens: 200000
+          maxTokens: 131072
           outputReserveTokens: 4096
           outputLimit: remaining-context
           safetyMarginTokens: 1976

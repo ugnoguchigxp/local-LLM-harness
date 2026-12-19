@@ -552,17 +552,12 @@ test("ContextStill resolves the default Glimmer backend shared with the distinct
     policy: { warm: { minInstances: 1 }, swapGroup: "conversation-llm-slot" },
     resources: { maxConcurrentAllocations: 4, maxConcurrentRequests: 4 },
     deployment: { modelId: "muse-glimmer-1-5-conversation" },
-    contextPools: {
-      defaultTokens: 131072,
-      sharedSlots: true,
-      pools: [{ maxTokens: 131072, slots: 4 }, { maxTokens: 200000, slots: 4 }],
-    },
   });
   const configured = parseYaml(readFileSync(join(repoConfig, "llama-swap.yaml"), "utf8"));
   if (!runtime || runtime.backend !== "llama-swap") throw new Error("expected llama-swap runtime");
   const command = configured.models[runtime.deployment.modelId].cmd;
   expect(command).toContain("Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf");
-  expect(command).toContain("--ctx-size 800768");
+  expect(command).toContain("--ctx-size 524288");
   expect(command).toContain("--parallel 4");
   expect(command).toContain("--cache-type-k q8_0");
   expect(command).toContain("--cache-type-v q8_0");
@@ -573,7 +568,7 @@ test("ContextStill resolves the default Glimmer backend shared with the distinct
   expect(context.id).not.toBe(voice.id);
   expect(context.schedulingPriority).toBe(1000);
   expect(context.providers.find(provider => provider.name === "llm")).toMatchObject({
-    publicModel: "ornith1.5-strix-contextstill", contextWindow: { maxTokens: 200000 },
+    publicModel: "ornith1.5-strix-contextstill", contextWindow: { maxTokens: 131072 },
   });
   for (const name of ["asr", "tts", "tts-english", "embedding"]) {
     expect(context.providers.find(provider => provider.name === name))
@@ -692,7 +687,7 @@ test("the legacy vision selector keeps its Provider contract with Glimmer", () =
   expect(strix.providers.find(provider => provider.name === "llm")).toEqual({
     ...base.providers.find(provider => provider.name === "llm")!,
     supportedCapabilities: ["llm.general", "llm.vision"],
-    contextWindow: { ...base.providers.find(provider => provider.name === "llm")!.contextWindow!, maxTokens: 200000, outputLimit: "remaining-context" },
+    contextWindow: { ...base.providers.find(provider => provider.name === "llm")!.contextWindow!, maxTokens: 131072, outputLimit: "remaining-context" },
     route: "llm-ornith15-strix",
     publicModel: "ornith-1.5-strix-lean",
     chatInput: registry.runtimes.find(runtime => runtime.id === "muse-glimmer-1-5-conversation")!.chatInput,
@@ -712,7 +707,7 @@ test("the legacy vision selector keeps its Provider contract with Glimmer", () =
   expect(swap.models[runtime.id].cmd).toContain("--no-cache-prompt");
   expect(swap.models[runtime.id].cmd).toContain("--ctx-checkpoints 0");
   expect(swap.models[runtime.id].cmd).toContain("--parallel 4");
-  expect(swap.models[runtime.id].cmd).toContain("--ctx-size 800768");
+  expect(swap.models[runtime.id].cmd).toContain("--ctx-size 524288");
   expect(runtime.resources.estimatedMemoryGB).toBe(32);
   expect(runtime.promptRetention).toBeUndefined();
   expect(swap.models[runtime.id].cmd).toContain("--no-kv-unified");

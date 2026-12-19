@@ -156,32 +156,6 @@ test("mixed context pools keep OpenAI bodies unchanged and use authenticated int
   }
 });
 
-test("shared slots enforce both connection capacities without private placement headers", async () => {
-  const shared: RuntimeDefinition = {
-    ...runtime,
-    resources: { ...runtime.resources, maxConcurrentRequests: 4 },
-    contextPools: { defaultTokens: 128, sharedSlots: true,
-      pools: [{ maxTokens: 128, slots: 4 }, { maxTokens: 200, slots: 4 }] },
-  };
-  for (const contextTokens of [undefined, 200]) {
-    const response = await proxyGateway({
-      ...base, request: request(), runtime: shared, contextTokens, executionGate: new ExecutionGate(),
-      chatInputWindow: { ...window, outputLimit: "remaining-context" },
-      fetchImpl: async (url, init) => {
-        if (String(url).endsWith("/tokenize")) return countResponse();
-        const headers = new Headers(init?.headers);
-        expect(headers.has("x-larm-context-tokens")).toBe(false);
-        expect(headers.has("x-larm-cache-key")).toBe(false);
-        expect(JSON.parse(new TextDecoder().decode(init?.body as Uint8Array)).max_tokens)
-          .toBe((contextTokens ?? 128) - 20 - window.safetyMarginTokens);
-        return Response.json({ choices: [] });
-      },
-    });
-    expect(response.status).toBe(200);
-    await response.text();
-  }
-});
-
 test("mixed context generation refuses missing private authentication and excessive completion count", async () => {
   const mixed = { ...runtime, contextPools: { defaultTokens: 200, pools: [{ maxTokens: 200, slots: 1 }] } };
   for (const n of [undefined, 2]) {

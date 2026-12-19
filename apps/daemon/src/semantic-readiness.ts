@@ -433,7 +433,8 @@ export class SemanticReadiness {
           model: provider.publicModel,
           messages: [{ role: "user", content: "0" }],
           temperature: 0,
-          max_tokens: 1,
+          // Streaming parsers can buffer the first few generated tokens before emitting a delta.
+          max_tokens: stream && !privateKvProbe ? 4 : 1,
           ...(disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
           stream,
         }),

@@ -138,7 +138,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
   expect(primary.providers.find(provider => provider.name === "llm")).toMatchObject({
     capability: "llm.general", supportedCapabilities: ["llm.general", "llm.vision"],
     publicModel: "ornith-1.5-strix-lean", route: "llm-ornith15-strix",
-    contextWindow: { maxTokens: 200_000, outputReserveTokens: 4_096, safetyMarginTokens: 1_976 },
+    contextWindow: { maxTokens: 131_072, outputReserveTokens: 4_096, safetyMarginTokens: 1_976 },
   });
   for (const id of ["coding-default", "saaa-conversation-ornith15", "ornith1.5Strix-64k"]) {
     expect(catalog.profiles.some(profile => profile.id === id)).toBe(false);
@@ -173,7 +173,7 @@ test("production agent profiles compile to strict protocol-aware provider contra
         protocol: "openai.chat-completions.v1",
         publicModel: "ornith1.5-strix-contextstill",
         readiness: "llm-inference",
-        contextWindow: { maxTokens: 200000, outputReserveTokens: 4096, safetyMarginTokens: 0 },
+        contextWindow: { maxTokens: 131072, outputReserveTokens: 4096, safetyMarginTokens: 0 },
       }, {
         name: "system-one",
         route: "system-one-laya",
@@ -443,15 +443,15 @@ test("Gemma main and auxiliary context tiers share four allocations within one K
     .toMatchObject({ ok: false, reason: "runtime_capacity", runtime: runtimeId });
 });
 
-test("four retained Ornith profile sessions share one KV pool without the retired auxiliary profile", () => {
+test("the legacy vision profile shares Glimmer’s four 128K slots", () => {
   const catalog = loadAgentConnectionCatalogForRegistry(configDir, registry);
   const main = catalog.profiles.find((profile) => profile.id === "ornith1.5Strix-vision")!;
   const mainLlm = main.providers.find((provider) => provider.name === "llm")!;
   const route = registry.routes.find((route) => route.id === mainLlm.route)!;
   const runtimeId = route.candidates[0]!.runtime;
-  expect(mainLlm.contextWindow!.maxTokens * 4).toBe(800_000);
+  expect(mainLlm.contextWindow!.maxTokens * 4).toBe(524_288);
   expect(matchAgentProfileContextWindow({
-    catalog, profileIds: [main.id], promptTokens: 193_928, requestedOutputTokens: 4_096,
+    catalog, profileIds: [main.id], promptTokens: 125_000, requestedOutputTokens: 4_096,
   })?.profile.id).toBe(main.id);
 
   const observedAt = "2026-10-07T00:00:00.000Z";
@@ -973,12 +973,12 @@ test("agent claim validation rejects inconsistent HTTP descriptors", () => {
   }).providers[0]?.baseUrl).toBe("http://127.example:9810/v1");
 });
 
-test("Ornith profiles advertise context-limited output and select budgets above the reserve", () => {
+test("Glimmer profiles advertise context-limited output and select budgets above the reserve", () => {
   const registry = loadRegistry(import.meta.dir + "/../../../config/local-node");
   const catalog = loadAgentConnectionCatalogForRegistry(configDir, registry);
   const profile = catalog.profiles.find(p => p.id === "ornith1.5Strix-vision")!;
   expect(profile.providers.find(p => p.name === "llm")!.contextWindow?.outputLimit).toBe("remaining-context");
   const match = matchAgentProfileContextWindow({ catalog, profileIds: [profile.id], promptTokens: 10000, requestedOutputTokens: 8192 });
-  expect(match?.inputBudgetTokens).toBe(189832);
-  expect(matchAgentProfileContextWindow({ catalog, profileIds: [profile.id], promptTokens: 190000, requestedOutputTokens: 8192 })).toBeUndefined();
+  expect(match?.inputBudgetTokens).toBe(120904);
+  expect(matchAgentProfileContextWindow({ catalog, profileIds: [profile.id], promptTokens: 120905, requestedOutputTokens: 8192 })).toBeUndefined();
 });

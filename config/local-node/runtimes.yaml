@@ -332,14 +332,6 @@ runtimes:
       listen: http://127.0.0.1:8083
       endpoint: http://127.0.0.1:8083/upstream/muse-glimmer-1-5-conversation
       backendEndpoint: http://127.0.0.1:8083/upstream/muse-glimmer-1-5-conversation
-    contextPools:
-      defaultTokens: 131072
-      sharedSlots: true
-      pools:
-        - maxTokens: 131072
-          slots: 4
-        - maxTokens: 200000
-          slots: 4
   ornith15-strix-conversation:
     chatInput: {}
     artifacts:

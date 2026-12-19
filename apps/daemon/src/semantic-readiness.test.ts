@@ -529,7 +529,7 @@ test("LLM semantic readiness requires both one-token JSON and OpenAI SSE", async
         model: "public-model",
         messages: [{ role: "user", content: "0" }],
         temperature: 0,
-        max_tokens: 1,
+        max_tokens: 4,
         stream: true,
       },
     },
