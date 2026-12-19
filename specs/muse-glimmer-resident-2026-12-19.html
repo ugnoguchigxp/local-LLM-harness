@@ -47,5 +47,11 @@
       Connectionでは128Kのclaim、入力計数、 JSON Schema出力とツール呼び出しを試験データで確認した。
       Glimmerプロセスが使用したGPU共有メモリは約21.4 GiBで、ホストの利用可能RAMは約79 GiBだった。
     </p>
+    <p>
+      同日、runtime releaseの更新後に旧リリースの常駐参照が残り、Agent
+      Connectionが409を返すことを確認した。 LARM daemonを再起動して参照を揃え、LANの
+      <code>saaa-desktop</code> audienceで
+      Glimmerの131,072トークン枠をclaimした。Eumenesでの常用設定は「会話後の整理」のProfileに保存する。
+    </p>
   </section>
 </article>
