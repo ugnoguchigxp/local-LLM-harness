@@ -1,0 +1,70 @@
+<article lang="ja">
+  <h1>Muse Glimmer 1.5の常駐APIと128K×4並列</h1>
+  <p>
+    通常会話、画像付き会話、ContextStillの共有LLMをMuse Glimmer 1.5 30B INT4へ切り替える。
+    Eumenesのメモリー整理、World model整理、ナレッジグラフ保守から、既存のLARM
+    APIで同じ実行枠を利用できる。
+  </p>
+  <section id="connection">
+    <h2>接続と起動</h2>
+    <p>
+      OpenAI互換の入口は <code>POST http://127.0.0.1:9810/v1/chat/completions</code>、 公開モデル名は
+      <code>muse-glimmer-1.5</code>。既存のControl認証を使う。
+      <code>lfm2.5</code
+      >、<code>ornith1.5Strix</code>、画像、ゲーム、ContextStillの
+      既存セレクターと公開モデル名は互換名として利用できる。 LLMだけを選択する明示Profileには
+      <code>muse-glimmer-1.5</code> を使う。
+    </p>
+    <p>
+      <code>llm-lfm25</code> などの経路は、llama-swap上の
+      <code>muse-glimmer-1-5-conversation</code> を選ぶ。平常時は1モデルを常駐させ、 会話用のswap
+      groupでは同時に1モデルを保持する。Ornith STRIXの常駐枠は解除し、
+      直前のLARMリリースを切り戻しに利用できる。
+    </p>
+    <p>
+      エンジンはllama.cpp b13509、ROCm
+      10.0、gfx1151。既存APIと同じ正確なテキスト・画像入力計数を提供するため、
+      同じ推論用テンプレートとMTMDの前処理を呼ぶ差分を適用する。主モデルと画像プロジェクターは公式GGUFを使用する。
+      推論強度の既定はlow。初回配備ではDFlash-2とリクエスト間のプロンプト保持を無効にする。
+    </p>
+  </section>
+  <section id="kv-capacity">
+    <h2>4並列とKVキャッシュ予算</h2>
+    <p>
+      128Kは131,072トークンで、入力・出力を合わせた1リクエストのコンテキスト容量を表す。
+      Eumenesの主会話は200,000を明示し、補助処理は省略時の131,072を確認する。
+      4つの物理スロットを同じ容量で構成し、両方の接続容量をどのスロットでも受け付ける。
+    </p>
+    <table>
+      <caption>
+        KVの起動前見積もり
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">設定</th>
+          <th scope="col">全域AttentionのKV</th>
+          <th scope="col">用途</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">131,072×4、Q8_0</th>
+          <td>3.45 GiB</td>
+          <td>128K×4の見積もり</td>
+        </tr>
+        <tr>
+          <th scope="row">200,192×4、Q8_0</th>
+          <td>5.27 GiB</td>
+          <td>200,000指定に対応する物理構成</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      全域Attentionは13層、KとVに各2ヘッド、ヘッド次元128、Q8_0は32要素あたり34バイトで、合計は1トークン7,072バイト。
+      39層のSliding Windowは2,048トークンで、別途SWA用バッファを持つ。
+      Q8_0キャッシュ、主モデル約14.61 GiB、画像プロジェクター約1.55
+      GiB、計算用バッファを含め、LARMでの見積もりは32 GBとする。
+      4スロットを使用したときの応答時間は、各要求の入力長・出力長とGPUの共有負荷に依存する。
+    </p>
+  </section>
+</article>

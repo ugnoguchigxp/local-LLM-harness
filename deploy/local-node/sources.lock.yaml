@@ -56,6 +56,19 @@ sources:
         cmake:
           - -DGGML_VULKAN=ON
           - -DCMAKE_BUILD_TYPE=Release
+  llama-cpp-rocm-glimmer:
+    repository: https://github.com/ggml-org/llama.cpp.git
+    revision: 998b40928dd4dc95ed0442e829eaf67bf20061c2
+    version: b13509
+    runtimePath: /srv/ai/apps/larm-glimmer-b13509-rocm-v1
+    cmake:
+      - -DGGML_HIP=ON
+      - -DGGML_HIP_GRAPHS=ON
+      - -DGPU_TARGETS=gfx1151
+      - -DCMAKE_BUILD_TYPE=Release
+    protocol: llama-chat-token-count.v1
+    patch: deploy/local-node/patches/llama-glimmer-token-count-998b409.patch
+    patchSha256: 44f26784d049e6d43b6f06cbf8c353f16daf99ac89c980fd18c270210b55441d
   q38rocm:
     repository: https://github.com/julianmb/q38rocm.git
     revision: 2301c54b387a25d5b39c4381b41856a4e336c7af

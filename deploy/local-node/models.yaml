@@ -229,6 +229,28 @@ models:
     sha256: ac0e2c1189e055faa36eff361580e79c5bd6f8e76bffb4ce547f167d53e31a61
     quantization: UD-Q4_K_M
     runtime: llama.cpp-vulkan
+  muse-glimmer-15-30b-int4:
+    kind: file
+    role: preferred-llm
+    source: https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF
+    revision: 916bf4e6737f6e99751310a7d4c569f21da516aa
+    filename: Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+    path: /srv/storage/nextorage/files/models/muse-glimmer-1.5-30b-gguf/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+    bytes: 15686273440
+    sha256: ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91
+    quantization: INT4-Q4_K
+    runtime: llama.cpp-rocm-glimmer
+  muse-glimmer-15-vision:
+    kind: file
+    role: vision-projector
+    source: https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF
+    revision: 916bf4e6737f6e99751310a7d4c569f21da516aa
+    filename: mmproj-Muse-Glimmer-1.5-30B-INT4.gguf
+    path: /srv/storage/nextorage/files/models/muse-glimmer-1.5-30b-gguf/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf
+    bytes: 1664293760
+    sha256: 7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827
+    quantization: INT4
+    runtime: llama.cpp-rocm-glimmer
   ornith15-35b-speed:
     kind: file
     role: preferred-llm

@@ -73,6 +73,8 @@ export const nodeDefinitionSchema = z.object({
 
 export const contextPoolsSchema = z.object({
   defaultTokens: z.number().int().min(1).max(1_000_000),
+  // Every engine slot can serve any listed capacity.
+  sharedSlots: z.literal(true).optional(),
   pools: z.array(z.object({ maxTokens: z.number().int().min(1).max(1_000_000), slots: z.number().int().min(1).max(256) }).strict()).min(1).max(16),
 }).strict().superRefine((value, context) => {
   if (!value.pools.some(pool => pool.maxTokens === value.defaultTokens)

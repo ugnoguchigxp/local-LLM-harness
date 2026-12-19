@@ -526,7 +526,7 @@ export async function proxyGateway(options: GatewayProxyOptions): Promise<Respon
         abort.signal,
         options.priority ?? 0,
       )
-      : contextPool ? options.executionGate.acquirePartition(options.runtime.id, String(contextPool.maxTokens), contextPool.slots,
+      : contextPool && !contextPools?.sharedSlots ? options.executionGate.acquirePartition(options.runtime.id, String(contextPool.maxTokens), contextPool.slots,
         options.runtime.resources, abort.signal, options.priority ?? 0)
       : options.executionGate.acquire(
       options.runtime.id,

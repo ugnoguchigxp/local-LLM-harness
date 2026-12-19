@@ -171,7 +171,7 @@ agentProfiles:
         publishModel: false
         readiness: system-one
   ornith1.5Strix-game:
-    description: Ornith STRIX_LEAN voice profile with an explicitly selected d1-3B game decision Provider
+    description: Muse Glimmer 1.5の音声会話と、明示選択するd1-3Bゲーム判断Provider。
     schedulingPriority: 4000
     requestScheduling: foreground-exclusive
     usageProtection:
@@ -256,7 +256,7 @@ agentProfiles:
           outputReserveTokens: 4096
           safetyMarginTokens: 1976
   contextstill-background:
-    description: Ornith 1.5 STRIX_LEAN。200k×1と128k×2の共通実行基盤。接続時contextTokens省略は128k、200000指定は主担当枠。
+    description: Muse Glimmer 1.5 30B INT4。最大4件の同時生成。接続時contextTokens省略は131072、明示指定で200000。
     schedulingPriority: 1000
     requestScheduling: background-when-idle
     providers:
@@ -270,7 +270,7 @@ agentProfiles:
           outputReserveTokens: 4096
           outputLimit: remaining-context
           safetyMarginTokens: 0
-        description: Ornith 1.5 STRIX_LEAN。接続時contextTokens省略は131072、200000指定は主担当枠。入力cacheはRAM 6 GiB、一時2 GiB。履歴は毎回messagesへ送信。
+        description: Muse Glimmer 1.5 30B INT4。最大4件の同時生成。接続時contextTokens省略は131072、明示指定で200000。履歴は毎回messagesへ送信。
       - name: asr
         capability: speech.stt
         route: stt-qwen
@@ -392,8 +392,22 @@ agentProfiles:
         route: stt-granite
         publicModel: granite-speech-4.1-2b
         readiness: stt-transcription
+  muse-glimmer-1.5:
+    description: Muse Glimmer 1.5 30B INT4。最大4件の同時生成。接続時contextTokens省略は131072、明示指定で200000。
+    schedulingPriority: 4000
+    providers:
+      - name: llm
+        capability: llm.general
+        route: llm-lfm25
+        publicModel: muse-glimmer-1.5
+        readiness: llm-inference
+        contextWindow:
+          maxTokens: 200000
+          outputReserveTokens: 4096
+          outputLimit: remaining-context
+          safetyMarginTokens: 1976
   lfm2.5:
-    description: Ornith 1.5 STRIX_LEAN。200k×1と128k×2の共通実行基盤。接続時contextTokens省略は128k、200000指定は主担当枠。
+    description: Muse Glimmer 1.5 30B INT4。最大4件の同時生成。接続時contextTokens省略は131072、明示指定で200000。
     schedulingPriority: 4000
     requestScheduling: foreground-exclusive
     usageProtection:
@@ -412,7 +426,7 @@ agentProfiles:
         capability: llm.general
         route: llm-lfm25
         publicModel: ornith1.5-strix
-        description: Ornith 1.5 STRIX_LEAN。接続時contextTokens省略は131072、200000指定は主担当枠。入力cacheはRAM 6 GiB、一時2 GiB。履歴は毎回messagesへ送信。
+        description: Muse Glimmer 1.5 30B INT4。最大4件の同時生成。接続時contextTokens省略は131072、明示指定で200000。履歴は毎回messagesへ送信。
         readiness: llm-inference
         contextWindow:
           maxTokens: 200000
@@ -515,7 +529,7 @@ agentProfiles:
         publishModel: false
         readiness: system-one
   ornith1.5Strix-vision:
-    description: Ornith 1.5 STRIX_LEAN（画像対応・明示選択）。画像を含む会話に使用する。標準のテキスト会話はlfm2.5。
+    description: Muse Glimmer 1.5による画像対応の音声会話。既存のornith1.5Strix-visionセレクターから選択できます。
     schedulingPriority: 4000
     requestScheduling: foreground-exclusive
     usageProtection:
@@ -667,6 +681,8 @@ profileSelectors:
     agentProfile: contextstill-embedding
   backchannelQwen35:
     agentProfile: contextstill-backchannel-qwen35-2b
+  muse-glimmer-1.5:
+    agentProfile: muse-glimmer-1.5
   lfm2.5:
     agentProfile: lfm2.5
   lfm3.1.7b:

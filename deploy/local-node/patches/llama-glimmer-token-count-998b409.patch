@@ -1,0 +1,65 @@
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -6878,6 +6878,34 @@
+     this->post_tokenize = [this](const server_http_req & req) {
+         auto res = create_response();
+         const json body = json::parse(req.body);
++        // Use the same template and tokenizer as generation, with media placeholders.
++        if (body.contains("messages")) {
++            json chat = body;
++            std::vector<raw_buffer> files;
++            common_chat_session session;
++            try {
++                oaicompat_chat_params_parse(ctx_server.vocab, chat, meta->chat_params, files, session);
++            } catch (const std::exception &) {
++                throw std::invalid_argument("larm_chat_input_invalid");
++            }
++            server_tokens tokens;
++            try {
++                tokens = tokenize_chat_prompt(ctx_server.vocab, ctx_server.mctx, session, files,
++                                              params.chat_input_special, ctx_server.init_opt, /* is_placeholder */ true);
++            } catch (const std::exception &) {
++                throw std::invalid_argument(files.empty() ? "larm_chat_input_invalid" : "larm_image_invalid");
++            }
++            const auto text_tokens = tokens.get_text_tokens().size();
++            res->ok(json{
++                {"contractVersion", "llama-chat-token-count.v1"},
++                {"promptTokens", tokens.size()},
++                {"textTokens", text_tokens},
++                {"imageTokens", tokens.size() - text_tokens},
++                {"imageCount", files.size()},
++                {"engineBuild", meta->build_info},
++            });
++            return res;
++        }
+         json tokens_response = json::array();
+         if (body.count("content") != 0) {
+             const bool add_special = json_value(body, "add_special", false);
+--- a/tools/server/server-http.cpp
++++ b/tools/server/server-http.cpp
+@@ -70,6 +70,10 @@
+ 
+     SRV_TRC("done request: %s %s %s %d\n", req.method.c_str(), req.path.c_str(), req.remote_addr.c_str(), res.status);
+ 
++    // Chat and token-count bodies can carry private text and image data.
++    if (req.path == "/tokenize" || req.path == "/v1/chat/completions" || req.path == "/chat/completions" || req.path == "/apply-template") {
++        return;
++    }
+     SRV_DBG("request:  %s\n", req.body.c_str());
+     SRV_DBG("response: %s\n", res.body.c_str());
+ }
+--- a/tools/server/server.cpp
++++ b/tools/server/server.cpp
+@@ -96,6 +96,12 @@
+             message = "unknown error";
+         }
+ 
++        // Chat parser exceptions can contain request data.
++        if (req.path == "/tokenize" || req.path == "/v1/chat/completions" || req.path == "/chat/completions" || req.path == "/apply-template") {
++            if (message != "larm_chat_input_invalid" && message != "larm_image_invalid") {
++                message = "chat input rejected";
++            }
++        }
+         auto res = std::make_unique<server_http_res>();
+         res->status = 500;
+         try {

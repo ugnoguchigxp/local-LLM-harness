@@ -35,6 +35,7 @@ export const agentProfileSelectorIdSchema = z.enum([
   "ruri-user-intent",
   "ruri-context",
   "lfm2.5",
+  "muse-glimmer-1.5",
   "lfm3.1.7b",
   "lfm3-vl-2b",
   "contextStill",
