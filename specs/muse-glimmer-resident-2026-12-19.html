@@ -28,8 +28,24 @@
     </p>
     <p>
       全域Attentionは13層、KとVに各2ヘッド、ヘッド次元128、Q8_0は32要素あたり34バイト。
-      4枠の全域KVキャッシュは約3.45 GiB。39層のSliding Windowは2,048トークンで、別途SWA用KVを持つ。
-      主モデル約14.61 GiBと画像プロジェクター約1.55 GiBに計算用バッファが加わる。
+      4枠の全域KVキャッシュは約3.45 GiB。39層のSliding
+      Windowとバッチ用領域を含めたKV見積もりは約3.66 GiB。 主モデル約14.61
+      GiBと画像プロジェクター約1.55 GiBに計算用バッファが加わる。
+    </p>
+  </section>
+  <section id="verification">
+    <h2>稼働確認</h2>
+    <p>
+      2026年12月19日23時28分（日本時間）に稼働構成を確認した。 配備用ソースと稼働LARMリリースは
+      <code>8abe5034233e86793e928719993668edc244724a</code>、 実効カタログは
+      <code>63f749cef65a86c3c30315d041b06f3941fe5ca9ea852367ec69532f2a958b60</code>。 Glimmerの有効runtime releaseは
+      <code>muse-glimmer-1-5-conversation-v3</code>。
+    </p>
+    <p>
+      131,072トークンの4スロットを実行中のエンジンで確認した。短い入力のSSE生成を4件同時に実行し、全件で
+      <code>[DONE]</code> を受信した。サブエージェント用のAgent
+      Connectionでは128Kのclaim、入力計数、 JSON Schema出力とツール呼び出しを試験データで確認した。
+      Glimmerプロセスが使用したGPU共有メモリは約21.4 GiBで、ホストの利用可能RAMは約79 GiBだった。
     </p>
   </section>
 </article>
