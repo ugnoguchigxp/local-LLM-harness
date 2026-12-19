@@ -33,6 +33,52 @@
       GiBと画像プロジェクター約1.55 GiBに計算用バッファが加わる。
     </p>
   </section>
+  <section id="memory-measurement">
+    <h2>稼働中のメモリ占有</h2>
+    <p>
+      2026年12月19日23時43分（日本時間）、4枠が空いている時点でGlimmerプロセスのGPU共有メモリ使用量は21.39
+      GiBだった。
+      同じ起動引数をllama.cppのメモリ算出モードに渡し、本体とKVを分けた。画像入力領域はMTMDのメモリ算出値。
+    </p>
+    <table>
+      <caption>
+        起動設定から求めた割り当ての内訳（GiB）
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">内訳</th>
+          <th scope="col">GPU共有</th>
+          <th scope="col">CPU側</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">テキストモデルの重み</th>
+          <td>13.89</td>
+          <td>0.70</td>
+        </tr>
+        <tr>
+          <th scope="row">KVキャッシュ（Q8_0、128K×4）</th>
+          <td>3.66</td>
+          <td>0</td>
+        </tr>
+        <tr>
+          <th scope="row">テキスト推論の計算用領域</th>
+          <td>0.69</td>
+          <td>0.18</td>
+        </tr>
+        <tr>
+          <th scope="row">画像プロジェクターと計算用領域</th>
+          <td>2.95</td>
+          <td>0.57</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      画像プロジェクターの重みは約1.55 GiB。KVキャッシュは1枠あたり約0.91 GiBで、
+      リクエストを処理していないときも4枠分の領域を確保する。
+    </p>
+  </section>
   <section id="verification">
     <h2>稼働確認</h2>
     <p>
