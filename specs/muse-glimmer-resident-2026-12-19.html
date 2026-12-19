@@ -16,7 +16,8 @@
       経路 <code>llm-lfm25</code> はllama-swap上の
       <code>muse-glimmer-1-5-conversation</code> を選ぶ。 Ornith STRIXの常駐を解除し、会話用swap
       groupでGlimmerを1モデル保持する。 エンジンはllama.cpp b13509、ROCm 10.0、gfx1151。公式INT4
-      GGUFと画像プロジェクターを使用する。 推論強度の既定はlow。デコードは通常方式、KVはQ8_0。
+      GGUFと画像プロジェクターを使用する。
+      推論強度の既定はlow。初回配備のデコードは通常方式。KVはQ8_0。
     </p>
   </section>
   <section id="kv-capacity">
@@ -77,6 +78,118 @@
     <p>
       画像プロジェクターの重みは約1.55 GiB。KVキャッシュは1枠あたり約0.91 GiBで、
       リクエストを処理していないときも4枠分の領域を確保する。
+    </p>
+  </section>
+  <section id="throughput-measurement">
+    <h2>1本と4本同時の生成速度</h2>
+    <p>
+      2026年12月19日23時53分から54分（日本時間）に、稼働中のMuse Glimmer 1.5 30B INT4
+      を測定した。1枠の上限は131,072トークン。各リクエストは架空のナレッジグラフの記録を
+      2,048トークン入力し、256トークンを生成した。稼働中のllama.cppの
+      <code>/completion</code
+      >にストリーミングを指定し、入力キャッシュを再利用せず、1本と4本同時を各1回測定した。
+      別リクエストと重なった試行は集計から除外した。
+    </p>
+    <table>
+      <caption>
+        全リクエストが生成中のストリーミング速度（tok/s）
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">同時リクエスト数</th>
+          <th scope="col">枠0</th>
+          <th scope="col">枠1</th>
+          <th scope="col">枠2</th>
+          <th scope="col">枠3</th>
+          <th scope="col">合計</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">1本</th>
+          <td>13.46</td>
+          <td>—</td>
+          <td>—</td>
+          <td>—</td>
+          <td>13.46</td>
+        </tr>
+        <tr>
+          <th scope="row">4本同時</th>
+          <td>9.43</td>
+          <td>9.43</td>
+          <td>9.39</td>
+          <td>9.39</td>
+          <td>37.65</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      4本同時は、全枠が最初のトークンを送出してから、いずれかの枠が生成を終えるまでの26.62秒間を集計した。
+      この区間の合計速度は1本の2.80倍。各枠の初回トークンは送信から5.74〜24.58秒で到着し、
+      最初の枠の生成開始から全枠終了までは合計22.27 tok/sだった。
+    </p>
+    <p>
+      入力処理を含めた送信から完了までは1本が24.69秒、4本が51.68秒。
+      生成トークン総数をこの時間で割ると、1本が10.37 tok/s、4本合計が19.82 tok/sだった。
+      バックエンドのカウンターで4枠の同時稼働、入力8,192トークン、生成1,024トークンを確認した。
+    </p>
+  </section>
+  <section id="dflash2-measurement">
+    <h2>DFlash-2の実測と配備候補</h2>
+    <p>
+      2026年12月20日00時00分から02分（日本時間）、同じPCの一時サーバーを使い、llama.cpp
+      b13509のROCm版で公式DFlash-2ドラフトを比較した。ドラフトの最大提案数は7。128K×4枠と本体の INT4
+      GGUF、画像プロジェクター、Q8_0 KVは同じ条件。生成速度は各リクエストの入力2,048・
+      生成256トークンで測定し、4本では全枠が生成していた共通区間を集計した。
+    </p>
+    <table>
+      <caption>
+        通常デコードとDFlash-2の比較
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">測定項目</th>
+          <th scope="col">通常デコード</th>
+          <th scope="col">DFlash-2</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">単独の生成速度</th>
+          <td>13.46 tok/s</td>
+          <td>26.77 tok/s</td>
+        </tr>
+        <tr>
+          <th scope="row">4本同時の合計生成速度</th>
+          <td>37.65 tok/s</td>
+          <td>55.31 tok/s</td>
+        </tr>
+        <tr>
+          <th scope="row">1本の送信から完了まで</th>
+          <td>24.69秒</td>
+          <td>15.54秒</td>
+        </tr>
+        <tr>
+          <th scope="row">4本の送信から全件完了まで</th>
+          <td>51.68秒</td>
+          <td>43.78秒</td>
+        </tr>
+        <tr>
+          <th scope="row">稼働プロセスのGPU共有メモリ</th>
+          <td>21.39 GiB</td>
+          <td>22.36 GiB</td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      4本同時のDFlash-2は、枠0から順に12.02、14.24、14.92、14.12
+      tok/s。架空のナレッジグラフ整理では、 同じ282生成トークンのJSON
+      Schema応答を両構成で検証し、受信完了が21.59秒から6.69秒に短縮した。
+      DFlash-2でツール呼び出しと画像応答も確認した。
+    </p>
+    <p>
+      ドラフトを検証対象のartifactに加えた <code>muse-glimmer-1-5-dflash2-conversation</code> が配備候補。
+      既存のProfileと公開モデル名で選ぶ。通常デコードのruntime releaseは切り戻し用に保管する。
     </p>
   </section>
   <section id="verification">

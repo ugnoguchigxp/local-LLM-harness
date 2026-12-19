@@ -33,7 +33,7 @@ routes:
       - llm.coding
       - llm.vision
     candidates:
-      - runtime: muse-glimmer-1-5-conversation
+      - runtime: muse-glimmer-1-5-dflash2-conversation
         purpose: primary
   llm-saaa-qwen38:
     capabilities:
@@ -64,7 +64,7 @@ routes:
       - llm.vision
     explicitOnly: true
     candidates:
-      - runtime: muse-glimmer-1-5-conversation
+      - runtime: muse-glimmer-1-5-dflash2-conversation
         purpose: primary
   llm-contextstill-ornith:
     capabilities:
@@ -74,7 +74,7 @@ routes:
       - llm.vision
     explicitOnly: true
     candidates:
-      - runtime: muse-glimmer-1-5-conversation
+      - runtime: muse-glimmer-1-5-dflash2-conversation
         purpose: primary
   llm-decision-default:
     capabilities:
@@ -281,7 +281,7 @@ routes:
       - llm.vision
     explicitOnly: true
     candidates:
-      - runtime: muse-glimmer-1-5-conversation
+      - runtime: muse-glimmer-1-5-dflash2-conversation
         purpose: primary
   llm-lfm3:
     capabilities:
@@ -299,7 +299,7 @@ routes:
       - llm.vision
     explicitOnly: true
     candidates:
-      - runtime: muse-glimmer-1-5-conversation
+      - runtime: muse-glimmer-1-5-dflash2-conversation
         purpose: primary
   system-one-router:
     capabilities:

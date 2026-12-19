@@ -323,6 +323,16 @@ runtimeReleases:
     estimatedMemoryGB: 32
     healthPath: /health
     default: true
+  muse-glimmer-1-5-dflash2-conversation-v1:
+    runtime: muse-glimmer-1-5-dflash2-conversation
+    artifacts:
+      - muse-glimmer-15-30b-int4
+      - muse-glimmer-15-vision
+      - muse-glimmer-15-dflash2
+    providerConfigRevision: llama-b13509-rocm-glimmer-p4-524288-q8-dflash2-n7-v1
+    estimatedMemoryGB: 32
+    healthPath: /health
+    default: true
   ornith15-strix-conversation-mixed-p3-ondemand-v8:
     runtime: ornith15-strix-conversation
     artifacts:

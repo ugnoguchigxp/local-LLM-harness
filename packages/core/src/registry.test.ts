@@ -113,7 +113,7 @@ test("loads the Linux production registry", () => {
   expect(agent35b?.resources.estimatedMemoryGB).toBe(32);
   expect(registry.profiles.some((profile) => profile.id === "voice-expressive")).toBe(true);
   expect(defaultRoute?.candidates[0]).toEqual({
-    runtime: "muse-glimmer-1-5-conversation",
+    runtime: "muse-glimmer-1-5-dflash2-conversation",
     purpose: "primary",
   });
   expect(defaultRoute?.candidates).toHaveLength(1);
@@ -150,7 +150,7 @@ test("loads the Linux production registry", () => {
     purpose: "primary",
   });
   expect(defaultRoute?.candidates).toEqual([
-    { runtime: "muse-glimmer-1-5-conversation", purpose: "primary" },
+    { runtime: "muse-glimmer-1-5-dflash2-conversation", purpose: "primary" },
   ]);
   expect(registry.runtimes.some((runtime) => runtime.id === "qwen-general")).toBe(false);
   expect(registry.runtimes.some((runtime) => runtime.id.includes("35b"))).toBe(true);
@@ -545,13 +545,13 @@ test("rejects a resident floor that exceeds usable node memory", () => {
 test("ContextStill resolves the default Glimmer backend shared with the distinct voice profile", () => {
   const registry = loadRegistry(repoConfig);
   const route = registry.routes.find((route) => route.id === "llm-contextstill-lfm25");
-  expect(route?.candidates).toEqual([{ runtime: "muse-glimmer-1-5-conversation", purpose: "primary" }]);
-  const runtime = registry.runtimes.find((runtime) => runtime.id === "muse-glimmer-1-5-conversation");
+  expect(route?.candidates).toEqual([{ runtime: "muse-glimmer-1-5-dflash2-conversation", purpose: "primary" }]);
+  const runtime = registry.runtimes.find((runtime) => runtime.id === "muse-glimmer-1-5-dflash2-conversation");
   expect(runtime).toMatchObject({
-    artifacts: ["muse-glimmer-15-30b-int4", "muse-glimmer-15-vision"],
+    artifacts: ["muse-glimmer-15-30b-int4", "muse-glimmer-15-vision", "muse-glimmer-15-dflash2"],
     policy: { warm: { minInstances: 1 }, swapGroup: "conversation-llm-slot" },
     resources: { maxConcurrentAllocations: 4, maxConcurrentRequests: 4 },
-    deployment: { modelId: "muse-glimmer-1-5-conversation" },
+    deployment: { modelId: "muse-glimmer-1-5-dflash2-conversation" },
   });
   const configured = parseYaml(readFileSync(join(repoConfig, "llama-swap.yaml"), "utf8"));
   if (!runtime || runtime.backend !== "llama-swap") throw new Error("expected llama-swap runtime");
@@ -611,14 +611,14 @@ test("production warm floor keeps shared Glimmer and speech warm while admitting
   expect(admitRuntimes({ registry: withoutRetention, state, allocations: [], candidateRuntimeIds: ["ornith-general"] }).ok).toBe(true);
   const context = admitRuntimes({
     registry, state, allocations: [],
-    candidateRuntimeIds: ["muse-glimmer-1-5-conversation", "laya-system-one", "multilingual-e5-small", "qwen-asr", "voicevox-tts", "kittentts-nano"],
+    candidateRuntimeIds: ["muse-glimmer-1-5-dflash2-conversation", "laya-system-one", "multilingual-e5-small", "qwen-asr", "voicevox-tts", "kittentts-nano"],
   });
   expect(context.ok).toBe(true);
   expect(context.nodes[0]?.reclaimableMemoryGB ?? 0).toBe(0);
   expect(registry.runtimes.find(runtime => runtime.id === "gemma4-26b-conversation")?.policy.warm?.minInstances).toBe(0);
   expect(registry.runtimes.find(runtime => runtime.id === "granite-asr")?.policy.warm?.minInstances).toBe(0);
   expect(registry.runtimes.find(runtime => runtime.id === "ornith15-strix-conversation")?.policy.warm?.minInstances).toBe(0);
-  for (const id of ["muse-glimmer-1-5-conversation", "qwen-asr", "voicevox-tts", "kittentts-nano"]) {
+  for (const id of ["muse-glimmer-1-5-dflash2-conversation", "qwen-asr", "voicevox-tts", "kittentts-nano"]) {
     expect(registry.runtimes.find(runtime => runtime.id === id)?.policy.warm?.minInstances).toBe(1);
   }
 });
@@ -690,19 +690,21 @@ test("the legacy vision selector keeps its Provider contract with Glimmer", () =
     contextWindow: { ...base.providers.find(provider => provider.name === "llm")!.contextWindow!, maxTokens: 131072, outputLimit: "remaining-context" },
     route: "llm-ornith15-strix",
     publicModel: "ornith-1.5-strix-lean",
-    chatInput: registry.runtimes.find(runtime => runtime.id === "muse-glimmer-1-5-conversation")!.chatInput,
+    chatInput: registry.runtimes.find(runtime => runtime.id === "muse-glimmer-1-5-dflash2-conversation")!.chatInput,
   });
   expect(catalog.profileSelectors.find(selector => selector.id === "ornith1.5Strix-vision"))
     .toMatchObject({ agentProfile: strix.id });
   const route = registry.routes.find(route => route.id === "llm-ornith15-strix")!;
   expect(route.explicitOnly).toBe(true);
-  expect(route.candidates).toEqual([{ runtime: "muse-glimmer-1-5-conversation", purpose: "primary" }]);
+  expect(route.candidates).toEqual([{ runtime: "muse-glimmer-1-5-dflash2-conversation", purpose: "primary" }]);
   const runtime = registry.runtimes.find(runtime => runtime.id === route.candidates[0]!.runtime)!;
-  expect(runtime.artifacts).toEqual(["muse-glimmer-15-30b-int4", "muse-glimmer-15-vision"]);
+  expect(runtime.artifacts).toEqual(["muse-glimmer-15-30b-int4", "muse-glimmer-15-vision", "muse-glimmer-15-dflash2"]);
   expect(runtime.resources.maxConcurrentRequests).toBe(4);
   const swap = parseYaml(readFileSync(join(repoConfig, "llama-swap.yaml"), "utf8"));
   expect(swap.models[runtime.id].cmd).toContain("Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf");
-  expect(swap.models[runtime.id].cmd).toContain("--spec-type none");
+  expect(swap.models[runtime.id].cmd).toContain("--spec-type draft-dflash2");
+  expect(swap.models[runtime.id].cmd).toContain("dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf");
+  expect(swap.models[runtime.id].cmd).toContain("--spec-draft-n-max 7");
   expect(swap.models[runtime.id].cmd).not.toContain("draft-mtp");
   expect(swap.models[runtime.id].cmd).toContain("--no-cache-prompt");
   expect(swap.models[runtime.id].cmd).toContain("--ctx-checkpoints 0");

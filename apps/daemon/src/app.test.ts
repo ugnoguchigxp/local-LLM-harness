@@ -703,7 +703,7 @@ test("E2E: explicit Ornith profile provide returns every live provider over a re
   const productionRegistry = loadStubRegistry(configDir);
   const productionCatalog = loadAgentConnectionCatalogForRegistry(configDir, productionRegistry);
   const liveRuntimeIds = new Set([
-    "muse-glimmer-1-5-conversation",
+    "muse-glimmer-1-5-dflash2-conversation",
     "qwen-asr",
     "kittentts-nano",
     "ruri-system-one",
@@ -913,7 +913,7 @@ test("E2E: Gemma releases to ContextStill and then preempts its Glimmer runtime 
   const productionRegistry = loadStubRegistry(configDir);
   const productionCatalog = loadAgentConnectionCatalogForRegistry(configDir, productionRegistry);
   const initiallyLive = new Set(productionRegistry.runtimes.filter(runtime =>
-    runtime.id !== "muse-glimmer-1-5-conversation"
+    runtime.id !== "muse-glimmer-1-5-dflash2-conversation"
     && (runtime.policy.class === "resident" || (runtime.policy.warm?.minInstances ?? 0) > 0)
   ).map(runtime => runtime.id));
   const probes = new Map(productionRegistry.runtimes.map((runtime) => [
@@ -1050,7 +1050,7 @@ test("E2E: Gemma releases to ContextStill and then preempts its Glimmer runtime 
 
     const contextStill = await createConnection("contextStill");
     expect(contextStill).toMatchObject({ profile: "contextStill", status: "ready" });
-    expect(log.ensure).toContain("muse-glimmer-1-5-conversation");
+    expect(log.ensure).toContain("muse-glimmer-1-5-dflash2-conversation");
     expect(log.ensure).toContain("laya-system-one");
     const contextClaim = await claimConnection(contextStill);
     await infer(contextClaim);
@@ -1070,7 +1070,7 @@ test("E2E: Gemma releases to ContextStill and then preempts its Glimmer runtime 
         message: "request stopped because a higher-priority foreground task requires the provider",
       },
     });
-    expect(log.stop).toContain("muse-glimmer-1-5-conversation");
+    expect(log.stop).toContain("muse-glimmer-1-5-dflash2-conversation");
 
     const contextLlm = contextClaim.providers.find((provider) => provider.name === "llm")!;
     const revokedContext = await fetch(`${contextLlm.baseUrl}/chat/completions`, {
@@ -5560,7 +5560,7 @@ test("LLM foreground fences ContextStill while independent audio leaves its back
     expect(control.getAllocation(resumed.connection.allocationId)).toMatchObject({ status: "released" });
     const again = await ready("contextStill");
     expect(again.connection.id).not.toBe(background.connection.id);
-    for (const runtime of ["muse-glimmer-1-5-conversation", "qwen-asr", "miyabi-tts", "kittentts-nano"]) expect(log.stop).not.toContain(runtime);
+    for (const runtime of ["muse-glimmer-1-5-dflash2-conversation", "qwen-asr", "miyabi-tts", "kittentts-nano"]) expect(log.stop).not.toContain(runtime);
     expect(control.getAllocation(foreground.connection.allocationId)?.status).toBe("ready");
   } finally {
     foregroundReleases.forEach(release => release());
@@ -5572,7 +5572,7 @@ test("LLM foreground fences ContextStill while independent audio leaves its back
 test("claimed image preflight exposes exact contract and retention and never bypasses model or bearer scope", async () => {
   const dir=join(import.meta.dir,"../../../config/local-node");
   const production=loadStubRegistry(dir);const catalog=loadAgentConnectionCatalogForRegistry(dir,production);
-  const live = new Set(["muse-glimmer-1-5-conversation", "qwen-asr", "kittentts-nano", "ruri-system-one", "miyabi-tts", "ruri-v3-130m"]);
+  const live = new Set(["muse-glimmer-1-5-dflash2-conversation", "qwen-asr", "kittentts-nano", "ruri-system-one", "miyabi-tts", "ruri-v3-130m"]);
   const probes=new Map(production.runtimes.map(runtime=>[runtime.id,probe(runtime.id,live.has(runtime.id))]));
   const log={ensure:[] as string[],stop:[] as string[]};const observer=new Observer(production,stubBackend(probes,log));await observer.tick();
   const control=new ControlPlane(production,stubBackend(probes,log),observer,{idleTtlMs:0});

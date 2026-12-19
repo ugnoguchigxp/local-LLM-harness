@@ -251,6 +251,17 @@ models:
     sha256: 7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827
     quantization: INT4
     runtime: llama.cpp-rocm-glimmer
+  muse-glimmer-15-dflash2:
+    kind: file
+    role: speculative-draft
+    source: https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF
+    revision: 916bf4e6737f6e99751310a7d4c569f21da516aa
+    filename: dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+    path: /srv/storage/nextorage/files/models/muse-glimmer-1.5-30b-gguf/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+    bytes: 1883980192
+    sha256: f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2
+    quantization: INT4-Q4_K
+    runtime: llama.cpp-rocm-glimmer
   ornith15-35b-speed:
     kind: file
     role: preferred-llm
