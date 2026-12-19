@@ -12,22 +12,29 @@ from train_reading import HERE, KEY, append_piece, examples
 
 class ReadingTests(unittest.TestCase):
     def test_mosezu_corpus(self):
-        path = HERE / "corpus/ja-mosezu.jsonl"
+        self.check_corpus("mosezu", "もせず", 25, 24, 19, 44,
+                          "わたくしは確認もせず景色の話に逸れてしまいました。")
+
+    def test_datoyu_corpus(self):
+        self.check_corpus("datoyu", "だという", 30, 25, 29, 48,
+                          "海辺にお住まいだという情報を確認しました。")
+
+    def check_corpus(self, name, keyword, train, iro, qwen, cases, sentence):
+        path = HERE / f"corpus/ja-{name}.jsonl"
         word, items = examples(path)
-        self.assertEqual(word, "もせず")
-        self.assertEqual(len({r[1] for r in items}), 25)
-        self.assertEqual(sum(e == "iro" for e, *_ in items), 24)
-        self.assertEqual(sum(e == "qwen" for e, *_ in items), 19)
+        self.assertEqual(word, keyword)
+        self.assertEqual(len({r[1] for r in items}), train)
+        self.assertEqual(sum(e == "iro" for e, *_ in items), iro)
+        self.assertEqual(sum(e == "qwen" for e, *_ in items), qwen)
         rows = [json.loads(s) for s in path.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(len({r["id"] for r in rows}), len(rows))
         tests = [r for r in rows if r["split"] == "test"]
-        self.assertEqual(len(tests), 44)
-        holdout = HERE / "corpus/ja-mosezu-holdout.jsonl"
+        self.assertEqual(len(tests), cases)
+        holdout = HERE / f"corpus/ja-{name}-holdout.jsonl"
         unseen = [json.loads(s) for s in holdout.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(len(unseen), 12)
         self.assertEqual(len({r["display_text"] for r in rows + unseen}), len(rows) + len(unseen))
-        self.assertIn("わたくしは確認もせず景色の話に逸れてしまいました。",
-                      [r["display_text"] for r in tests])
+        self.assertIn(sentence, [r["display_text"] for r in tests])
         for r in tests + unseen:
             self.assertEqual(r["split"], "test")
             self.assertEqual(r["display_text"], r["spoken_text"])

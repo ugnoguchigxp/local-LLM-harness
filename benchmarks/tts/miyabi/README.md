@@ -12,13 +12,16 @@ reference. See the [Miyabi API specification](../../../specs/miyabi-tts-api.html
 for the asset mapping and provenance. For ordinary phrases the provider uses
 three steps for `lady` and `maid`, and two for `dandy`. At 24 kHz it smooths
 matching periods over 56–190 samples for the female voices and 96–344 samples
-for `dandy`. On `initials17` and its successor `reading19`, `dandy` uses three steps with smoothing for phrases
+for `dandy`. On `initials17` and its successors, `dandy` uses three steps with smoothing for phrases
 containing こんにちは, こんにちわ or 落ち着いた. The worker supplies the readings
 コンニチワ and オチツイタ. The six shared guided readings take priority and use
-four steps without smoothing for all voices. On `reading19`, when a `dandy`
+four steps without smoothing for all voices. On `reading19` and `reading19b`, when a `dandy`
 phrase has at least 20 characters and 確認もせず immediately precedes a kanji,
 the worker selects the trained モセズ token and uses four steps with smoothing.
 This keeps the phrase intact and preserves the original もせず token elsewhere.
+On `reading19b`, `dandy` also selects a trained ダトユー token within
+にお住まいだという情報, using four steps, seed 43 and normal
+duration with smoothing. The next phrase starts with its own synthesis settings.
 
 ## Baseline benchmarks
 
@@ -81,6 +84,21 @@ With `--piece`, it also exports a checkpoint and tokenizer, checks token IDs on
 the corpus and appends one alternate reading. Keep the shared row intact.
 Compare the quantized tensors, test the activated phrases and controls on each
 voice, and verify the native streaming output before changing the worker pin.
+
+`ja-datoyu.jsonl` pairs 30 training sentences with 54 low male clips (25
+Irodori and 29 Qwen3) and includes 48 separate evaluation sentences. Keep
+the 12 additional sentences in `ja-datoyu-holdout.jsonl` out of training.
+To reproduce [reading19b](../../../specs/miyabi-tts-api.html#dandy-datoyu),
+start from the exported `reading19` checkpoint. Store the new teacher files by
+digest under `$TEACHERS` as above.
+
+```sh
+python benchmarks/tts/miyabi/train_reading.py \
+  --checkpoint "$EXPERIMENT/reading19" --references "$MIYABI_ROOT/avatars/references" \
+  --corpus benchmarks/tts/miyabi/corpus/ja-datoyu.jsonl \
+  --noise "$SEED42" --teachers "$TEACHERS" --out "$EXPERIMENT/reading19b" \
+  --step 20 --schedule 160 --mix 0.70 --piece ダトユー
+```
 
 `ja-maid-long.jsonl` contains five conversations for measuring streaming
 latency. Send each script as one request with voice `maid` and measure both

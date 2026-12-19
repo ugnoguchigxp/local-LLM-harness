@@ -18,14 +18,16 @@ MODEL = "miyabi-tts"
 RATE = 24000
 NATIVE_RATE = 48000
 BINARY_SHA256 = "9aebee58867b99903c3833f32b86690be3ce1d75ef0259a36b6bd2e1f37a6fb8"
-GGUF_NAME = "LARM-Miyabi-Daytrial-reading19"
+GGUF_NAME = "LARM-Miyabi-Daytrial-reading19b"
 NATURAL_SHA256 = "5de97a7ede8ddc205042bf9270f912f54a2c7652617c1b99c62e91c1a5ea0e9b"
 LEXFIT_SHA256 = "ed24733a70621a5252d3735cbf6a06460d636d3e2d162f6723c29e0f1fd6d09f"
 DIALOGUE_SHA256 = "5d12969ec68030a4a7f68ce144f682b70fe82877610ccb508ffebeca339ed776"
 INITIALISMS_SHA256 = "29cba66502fe1b01ea2a7cef464df486b3e827662befc1d1e250047d78c59c80"
 READING19_SHA256 = "0a2d0a050a7f8d781e53b636c205cf9ffbdafbed145b4e159d710730b7e804eb"
-MODEL_SHA256 = READING19_SHA256
-INITIALISM_MODELS = {INITIALISMS_SHA256, READING19_SHA256}
+READING19B_SHA256 = "b9e82fc9764125b05ac034a326ecb52c62e117d724aee700b91bd7a02d6fbeb9"
+MODEL_SHA256 = READING19B_SHA256
+MOSEZU_MODELS = {READING19_SHA256, READING19B_SHA256}
+INITIALISM_MODELS = {INITIALISMS_SHA256, *MOSEZU_MODELS}
 DIALOGUE_MODELS = {DIALOGUE_SHA256, *INITIALISM_MODELS}
 GUIDED_MODELS = {LEXFIT_SHA256, *DIALOGUE_MODELS}
 CATALOG = json.loads((Path(__file__).resolve().parents[2] /
@@ -314,19 +316,26 @@ class Worker:
         guided = MODEL_SHA256 in GUIDED_MODELS and READING_PATTERN.search(text) is not None
         dialogue = MODEL_SHA256 in DIALOGUE_MODELS and not guided
         steps = 3 if dialogue and voice != "dandy" else 2
-        greetings = 0
+        seed = preset["reading_seed"] if guided else preset["seed"]
         if voice == "dandy" and MODEL_SHA256 in INITIALISM_MODELS:
             spoken, greetings = re.subn("こんにち[はわ]", "コンニチワ", spoken)
+            if greetings:
+                seed = preset["reading_seed"]
             if greetings or "落ち着いた" in spoken:
                 steps = 3
             spoken = spoken.replace("落ち着いた", "オチツイタ")
             # モセズ is a separate trained token in reading19. Keep the original
             # token for short phrases, other verbs, and continuations like せずに.
-            if MODEL_SHA256 == READING19_SHA256 and not guided and len(text) >= 20:
+            if MODEL_SHA256 in MOSEZU_MODELS and not guided and len(text) >= 20:
                 spoken, learned = re.subn(r"確認もせず(?=[\u4e00-\u9fff])", "確認モセズ", spoken)
                 if learned:
                     steps = 4
-        seed = preset["reading_seed"] if guided or greetings else preset["seed"]
+            # The reading19b row and seed were evaluated together. Keep them
+            # local to the locative phrase so a following という stays unchanged.
+            if MODEL_SHA256 == READING19B_SHA256 and not guided:
+                spoken, locative = re.subn("にお住まいだという情報", "にお住まいダトユー情報", spoken)
+                if locative:
+                    steps, seed = 4, 43
         smoother = None
         if dialogue and rate == RATE:
             smoother = LowPitchSmoother() if voice == "dandy" else PeriodicSmoother()
